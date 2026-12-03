@@ -1,0 +1,531 @@
+// QR cards: print-ready A4 sheets at real size in three layouts (js/core/card-layouts.js): 8 cards 95×69 mm,
+// 10 bank-card-size cards 85.6×54 mm (CR80), or 20 stickers (QR + name). Scope: all students (`#/cards`), one
+// halaqa (`?halaqa=<name>`, empty = students without a halaqa), a hand-picked set (selection sheet, kept in
+// view state), or one student (`?id=`: the card centred on its own sheet, plus a high-res PNG to download or
+// share). Bulk export: browser print / PDF (named @page, margin 0, so cards land at exact mm positions) and
+// a ZIP with one high-res PNG per student. Cards always use print colours (black QR on white) in every theme.
+
+import { h, icon, emptyState, toast, modal } from '../ui/dom.js';
+import { avatar } from '../ui/avatar.js';
+import { onCleanup } from '../ui/shell.js';
+import { halaqaFilter } from '../ui/period-picker.js';
+import { qrSvg } from '../ui/qr.js';
+import { createImageShare, downloadBlob, shareOrDownload, fileSafe } from '../ui/share.js';
+import { waButton, shareToWhatsApp } from '../ui/whatsapp-share.js';
+import { renderStudentCard, buildCardsZipPart, cardsZipName, cardPngName, ZIP_PART_MAX_CARDS, ZIP_PART_MAX_BYTES } from '../ui/card-export.js';
+import { decodeLogoBitmap } from '../ui/board-canvas.js';
+import { uniqueNames } from '../core/zip.js';
+import { logoUrl, plateClass, APP_NAME } from '../ui/brand.js';
+import { listStudents, getStudent, getSettings, saveSettings } from '../data/repo.js';
+import { filterStudents } from '../core/search.js';
+import { encodeStudentQr } from '../core/qr-payload.js';
+import { countLabel, toArabicDigits } from '../core/format.js';
+import { LAYOUT_KEYS, PAGE_MM, layoutOf, sheetCount, cardSlots, cropMarks, perPage } from '../core/card-layouts.js';
+
+const MARK_SRC = 'icons/icon.svg';
+const PX_PER_MM = 96 / 25.4;
+const SINGLE_PAD_MM = 8; // single-card preview: margin shown around the card (crop marks reach 6.5 mm out)
+const PAGES = { one: 'صفحة واحدة', two: 'صفحتان', few: 'صفحات', many: 'صفحة' };
+const SIZE_LABEL = {
+  8: 'كل بطاقة ٩٥×٦٩ مم',
+  cr80: 'مقاس البطاقة البنكية ٨٥٫٦×٥٤ مم — للتغليف وحاملات البطاقات',
+  stickers: 'كل ملصق ٤٨×٥٦ مم — الرمز والاسم فقط',
+};
+// Name fitting per layout (mm): available width, largest and smallest font size; 2 lines, then an ellipsis.
+const NAME_FIT = { 8: { w: 38.5, max: 5, min: 3.3 }, cr80: { w: 36, max: 4.3, min: 3 }, stickers: { w: 41, max: 3.8, min: 2.7 } };
+const FONT_STACK = '"Fajr Sans", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif';
+
+function cardsHash(halaqa) {
+  return halaqa === null ? '#/cards' : `#/cards?halaqa=${encodeURIComponent(halaqa)}`;
+}
+
+// ---------- name fitting (canvas text metrics: no layout thrash, fast for hundreds of cards) ----------
+
+let measureCtx = null;
+function textWidthMm(text, sizeMm) {
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return text.length * sizeMm * 0.5;
+  measureCtx.font = `700 100px ${FONT_STACK}`;
+  return (measureCtx.measureText(text).width / 100) * sizeMm;
+}
+
+/** Largest font size (mm) at which `name` wraps into ≤ `lines` lines of `w` mm; else the minimum (CSS clamps + ellipsis). */
+export function fitNameSize(name, { w, max, min }, lines = 2) {
+  const words = String(name ?? '').trim().split(/\s+/).filter(Boolean);
+  for (let size = max; size >= min - 1e-9; size = Math.round((size - 0.1) * 10) / 10) {
+    let used = 1, cur = '';
+    let ok = true;
+    for (const word of words) {
+      const next = cur ? `${cur} ${word}` : word;
+      if (textWidthMm(next, size) <= w) { cur = next; continue; }
+      if (!cur || textWidthMm(word, size) > w) { ok = false; break; }
+      used++; cur = word;
+      if (used > lines) { ok = false; break; }
+    }
+    if (ok) return size;
+  }
+  return min;
+}
+
+// ---------- one card ----------
+
+/** Card header: the mosque logo (when set) before the mosque name, else the app mark before «رجال الفجر». */
+function cardHead(mosqueName, logoSrc) {
+  if (logoSrc) {
+    return h('header', { class: 'qr-card-head has-logo' },
+      h('img', { class: ['qr-card-logo', plateClass(logoSrc)], src: logoSrc, alt: '' }),
+      h('span', { class: 'qr-card-brand' }, mosqueName || APP_NAME,
+        mosqueName ? h('span', { class: 'qr-card-product' }, ` — ${APP_NAME}`) : null),
+      h('img', { class: 'qr-card-appmark', src: MARK_SRC, alt: '', title: APP_NAME }));
+  }
+  return h('header', { class: 'qr-card-head' },
+    h('img', { class: 'brand-mark qr-card-mark', src: MARK_SRC, alt: '' }),
+    h('span', { class: 'qr-card-brand' }, APP_NAME, mosqueName ? h('span', { class: 'qr-card-mosque' }, ` — ${mosqueName}`) : null));
+}
+
+/**
+ * One printable card (or sticker) in `layout` ('8' | 'cr80' | 'stickers'). `logoSrc`: object URL of the mosque
+ * logo (ui/brand.js logoUrl), or null. The QR is inline SVG (vector, 4-module quiet zone, black on white).
+ */
+export function qrCard(student, mosqueName = '', logoSrc = null, layout = '8') {
+  const L = layoutOf(layout);
+  const code = h('div', { class: 'qr-card-code' });
+  code.innerHTML = qrSvg(encodeStudentQr(student), 4);
+  const name = h('strong', { class: 'qr-card-name' }, student.name);
+  name.style.fontSize = `${fitNameSize(student.name, NAME_FIT[L.key])}mm`;
+  if (L.kind === 'sticker') {
+    return h('article', { class: 'qr-card qr-sticker', 'data-id': student.id }, code, name);
+  }
+  return h('article', { class: 'qr-card', 'data-id': student.id },
+    cardHead(mosqueName, logoSrc),
+    h('div', { class: 'qr-card-body' },
+      h('div', { class: 'qr-card-info' },
+        h('span', { class: 'qr-card-avatar' }, avatar(student, 64)),
+        name,
+        h('span', { class: ['qr-card-halaqa', !student.halaqa && 'is-none'] }, student.halaqa || 'بدون حلقة'),
+        h('span', { class: 'qr-card-id', dir: 'ltr' }, student.id)),
+      code));
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function marksSvg(layout, single, count) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'crop-marks');
+  svg.setAttribute('viewBox', `0 0 ${PAGE_MM.w} ${PAGE_MM.h}`);
+  svg.setAttribute('aria-hidden', 'true');
+  const d = cropMarks(layout, { single, count }).map((m) => `M${+m.x1.toFixed(2)} ${+m.y1.toFixed(2)}L${+m.x2.toFixed(2)} ${+m.y2.toFixed(2)}`).join('');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
+}
+
+/** One A4 sheet (210×297 mm) with the cards at their exact slots and the crop marks. */
+function sheet(students, { layout, single, mosqueName, logoSrc }) {
+  const slots = cardSlots(layout, { single });
+  const el = h('div', { class: ['card-sheet', `layout-${layout}`] });
+  students.forEach((s, i) => {
+    const card = qrCard(s, mosqueName, logoSrc, layout);
+    const r = slots[i];
+    Object.assign(card.style, { left: `${r.x}mm`, top: `${r.y}mm`, width: `${r.w}mm`, height: `${r.h}mm` });
+    el.append(card);
+  });
+  el.append(marksSvg(layout, single, students.length));
+  return el;
+}
+
+// ---------- hand-picked selection sheet ----------
+
+/** Selection sheet over `base` (the halaqa-filtered students). Resolves to a Set of ids, or undefined when cancelled. */
+async function pickStudents(base, picked) {
+  const sel = new Set(picked || []);
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'ابحث بالاسم أو الرقم أو الحلقة', 'aria-label': 'بحث', autocomplete: 'off' });
+  const count = h('span', { class: 'pick-count', 'aria-live': 'polite' });
+  const rows = base.map((s) => {
+    const cb = h('input', { type: 'checkbox', class: 'pick-check', value: s.id, checked: sel.has(s.id), 'aria-label': s.name });
+    cb.addEventListener('change', () => { if (cb.checked) sel.add(s.id); else sel.delete(s.id); sync(); });
+    const li = h('li', null, h('label', { class: 'list-item pick-item', 'data-pick': s.id },
+      cb, avatar(s, 36),
+      h('span', { class: 'list-main' }, h('span', { class: 'list-title' }, s.name), h('span', { class: 'list-sub' }, s.halaqa || 'بدون حلقة'))));
+    return { s, li, cb };
+  });
+  const list = h('ul', { class: 'list pick-list' }, rows.map((r) => r.li));
+  const none = h('p', { class: 'pick-none', hidden: true }, 'لا نتائج مطابقة');
+  const visible = () => rows.filter((r) => !r.li.hidden);
+  function sync() {
+    count.textContent = sel.size ? `المختار: ${countLabel(sel.size, { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' })}` : 'لم تختر أحداً بعد — ستُطبع بطاقات الجميع';
+  }
+  search.addEventListener('input', () => {
+    const ids = new Set(filterStudents(base, { query: search.value }).map((s) => s.id));
+    for (const r of rows) r.li.hidden = !ids.has(r.s.id);
+    none.hidden = ids.size > 0;
+  });
+  const setAll = (on) => { for (const r of visible()) { r.cb.checked = on; if (on) sel.add(r.s.id); else sel.delete(r.s.id); } sync(); };
+  const bar = h('div', { class: 'pick-bar' },
+    count,
+    h('span', { class: 'pick-bar-actions' },
+      h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'data-pick-all': '', onClick: () => setAll(true) }, 'تحديد الكل'),
+      h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'data-pick-none': '', onClick: () => setAll(false) }, 'إلغاء التحديد')));
+  sync();
+  const r = await modal({
+    title: 'اختيار الطلاب',
+    body: [h('div', { class: 'search' }, icon('search'), search), bar, list, none],
+    actions: [{ label: 'إلغاء', value: 'cancel', kind: 'ghost' }, { label: 'تم', value: 'done', kind: 'primary' }],
+    onOpen: (dialog) => dialog.classList.add('pick-modal'),
+  });
+  return r === 'done' ? sel : undefined;
+}
+
+// ---------- ZIP export dialog ----------
+
+/**
+ * ZIP export dialog. Cards are packed into parts of ≤ 50 cards / ≤ 50 MB, built one at a time: when a part is ready
+ * the user taps «تنزيل» (or «مشاركة») — a fresh gesture each time — the part is handed off and dropped, then the
+ * next one is built. Peak memory is one part, whatever the number of students. Cancel/close aborts.
+ */
+async function exportZip(students, { mosqueName, logo, scope }) {
+  const ctl = new AbortController();
+  const total = students.length;
+  const names = uniqueNames(students.map(cardPngName));
+  const fill = h('span', { class: 'zip-bar-fill' });
+  const bar = h('div', { class: 'zip-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': '0', 'aria-label': 'تقدم التجهيز' }, fill);
+  const setProgress = (n) => { fill.style.inlineSize = `${(100 * n) / Math.max(1, total)}%`; bar.setAttribute('aria-valuenow', String(n)); };
+  const label = h('p', { class: 'zip-label', 'aria-live': 'polite' }, `جارٍ تجهيز ${toArabicDigits(0)} من ${toArabicDigits(total)}…`);
+  const partsList = h('ol', { class: 'zip-parts', hidden: true });
+  const note = h('p', { class: 'field-hint' }, 'صورة عالية الدقة لكل طالب (عرض ١٢٠٠ بكسل)، جاهزة للطباعة والنشر.',
+    total > ZIP_PART_MAX_CARDS ? ` تُجهَّز في ملفات من ${toArabicDigits(ZIP_PART_MAX_CARDS)} صورة: نزّل كل ملف ليُجهَّز الذي بعده.` : '');
+  let dialog = null, closeDialog = () => {}, closed = false;
+  const done = modal({
+    title: 'تنزيل البطاقات كصور (ZIP)',
+    body: [label, bar, partsList, note],
+    actions: [{ label: 'إلغاء', value: 'cancel', kind: 'ghost' }],
+    onOpen: (d, close) => { dialog = d; closeDialog = close; d.classList.add('zip-modal'); },
+  });
+  done.then(() => { closed = true; ctl.abort(); });
+  const t0 = performance.now();
+  const canShareFile = (file) => { try { return !!(file && navigator.canShare && navigator.share && navigator.canShare({ files: [file] })); } catch { return false; } };
+  const asFile = (blob, name) => { try { return new File([blob], name, { type: 'application/zip' }); } catch { return null; } };
+  const imgs = (n) => countLabel(n, { one: 'صورة واحدة', two: 'صورتان', few: 'صور', many: 'صورة' });
+  const mbOf = (b) => (b / 1048576).toLocaleString('ar-SA', { maximumFractionDigits: 1 });
+  const rows = [];
+  const row = (k) => {
+    while (rows.length < k) {
+      const li = h('li', { class: 'zip-part', 'data-part': String(rows.length + 1) }, h('span', { class: 'zip-part-name' }), h('span', { class: 'zip-part-end' }, 'في الانتظار'));
+      rows.push(li); partsList.append(li);
+    }
+    return rows[k - 1];
+  };
+  let logoBitmap = null;
+  let start = 0, part = 0, per = ZIP_PART_MAX_CARDS, bytesAll = 0;
+  try {
+    logoBitmap = await decodeLogoBitmap(logo);
+    while (start < total) {
+      part++;
+      let parts = part - 1 + Math.ceil((total - start) / per);
+      const multi = parts > 1;
+      if (multi) {
+        partsList.hidden = false;
+        for (let k = 1; k <= parts; k++) row(k).querySelector('.zip-part-name').textContent = `الجزء ${toArabicDigits(k)} من ${toArabicDigits(parts)}`;
+        rows.slice(parts).forEach((li) => li.remove());
+        rows.length = Math.min(rows.length, parts);
+        row(part).querySelector('.zip-part-end').textContent = 'جارٍ التجهيز…';
+        row(part).classList.add('is-working');
+      }
+      const from = start;
+      const res = await buildCardsZipPart(students, {
+        start, names, maxCards: per, maxBytes: ZIP_PART_MAX_BYTES, mosqueName, logo, logoBitmap, signal: ctl.signal,
+        onProgress: (n, of) => {
+          setProgress(from + n);
+          label.textContent = multi ? `الجزء ${toArabicDigits(part)} من ${toArabicDigits(parts)}: جارٍ تجهيز ${toArabicDigits(n)} من ${toArabicDigits(of)}…`
+            : `جارٍ تجهيز ${toArabicDigits(n)} من ${toArabicDigits(total)}…`;
+        },
+      });
+      if (closed) return;
+      start += res.count;
+      bytesAll += res.blob.size;
+      if (start < total && res.count < per) { // byte cap reached: smaller parts from now on
+        per = res.count;
+        parts = part + Math.ceil((total - start) / per);
+      }
+      if (!multi && start >= total) { // everything fits in one archive: the classic ready state
+        const filename = cardsZipName({ mosqueName, scope });
+        dialog.dataset.zipMs = String(Math.round(performance.now() - t0));
+        dialog.dataset.zipBytes = String(res.blob.size);
+        dialog.dataset.zipParts = '1';
+        label.textContent = `جاهز: ${imgs(total)} (${mbOf(res.blob.size)} م.ب)`;
+        dialog.classList.add('is-ready');
+        const blob = res.blob;
+        const file = asFile(blob, filename);
+        const actions = dialog.querySelector('.modal-actions');
+        actions.replaceChildren(...[
+          h('button', { type: 'button', class: 'btn btn-ghost', 'data-action': 'close', onClick: () => closeDialog(null) }, 'إغلاق'),
+          canShareFile(file) ? h('button', { type: 'button', class: 'btn', 'data-action': 'zip-share', onClick: async () => { const r = await shareOrDownload(blob, filename, filename); if (r) closeDialog(null); } }, icon('share'), 'مشاركة') : null,
+          h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'zip-download', onClick: () => { downloadBlob(blob, filename); closeDialog(null); } }, icon('download'), 'تنزيل الملف'),
+        ].filter(Boolean));
+        actions.querySelector('[data-action="zip-download"]').focus();
+        return;
+      }
+      // one part of several: wait for the user's tap, hand it off, drop it, go on
+      const filename = cardsZipName({ mosqueName, scope, part, parts });
+      const li = row(part);
+      li.classList.remove('is-working');
+      li.classList.add('is-ready');
+      li.querySelector('.zip-part-name').textContent = `الجزء ${toArabicDigits(part)} من ${toArabicDigits(parts)} — ${imgs(res.count)} (${mbOf(res.blob.size)} م.ب)`;
+      label.textContent = `الجزء ${toArabicDigits(part)} من ${toArabicDigits(parts)} جاهز`;
+      dialog.classList.add('is-part-ready');
+      let blob = res.blob;
+      const file = asFile(blob, filename);
+      await new Promise((resolve) => {
+        const end = li.querySelector('.zip-part-end');
+        end.replaceChildren(...[
+          canShareFile(file) ? h('button', { type: 'button', class: 'btn btn-sm', 'data-action': 'zip-share', 'data-part': String(part),
+            onClick: async () => { if (await shareOrDownload(blob, filename, filename)) resolve(); } }, icon('share', 18), 'مشاركة') : null,
+          h('button', { type: 'button', class: 'btn btn-sm btn-primary', 'data-action': 'zip-download', 'data-part': String(part),
+            onClick: () => { downloadBlob(blob, filename); resolve(); } }, icon('download', 18), 'تنزيل'),
+        ].filter(Boolean));
+        end.querySelector('[data-action="zip-download"]').focus();
+        done.then(resolve);
+      });
+      blob = null; // released: the next part is built only now (bounded memory)
+      if (closed) return;
+      dialog.classList.remove('is-part-ready');
+      li.classList.replace('is-ready', 'is-done');
+      li.querySelector('.zip-part-end').replaceChildren(icon('check', 18), 'تم');
+    }
+    // all parts handed off
+    dialog.dataset.zipMs = String(Math.round(performance.now() - t0));
+    dialog.dataset.zipBytes = String(bytesAll);
+    dialog.dataset.zipParts = String(part);
+    dialog.classList.add('is-ready', 'is-done');
+    label.textContent = `تم: ${imgs(total)} في ${countLabel(part, { one: 'ملف واحد', two: 'ملفين', few: 'ملفات', many: 'ملفاً' })}`;
+    dialog.querySelector('.modal-actions').replaceChildren(
+      h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'close', onClick: () => closeDialog(null) }, 'إغلاق'));
+  } catch (err) {
+    if (err?.name !== 'AbortError') { closeDialog(null); toast('تعذّر تجهيز الصور', 'error'); }
+  } finally {
+    logoBitmap?.close?.();
+  }
+}
+
+// ---------- view ----------
+
+export async function render(root, params = {}) {
+  const settings = await getSettings(); // not appState: importing app.js would boot the app (tests)
+  const mosqueName = settings.mosqueName || '';
+  const logo = settings.mosqueLogo instanceof Blob ? settings.mosqueLogo : null;
+  const logoSrc = await logoUrl(logo);
+  const single = params.id !== undefined;
+  const state = {
+    layout: layoutOf(settings.cardLayout).key,
+    cuts: settings.cardCutMarks !== false,
+    halaqa: !single && Object.prototype.hasOwnProperty.call(params, 'halaqa') ? String(params.halaqa) : null,
+    picked: null, // Set of hand-picked ids, or null = everyone in the filter
+  };
+
+  const page = h('section', { class: ['page', 'cards-page', single && 'is-single-page'] });
+  root.append(page);
+
+  let all = [];
+  let student = null;
+  if (single) {
+    student = await getStudent(params.id);
+    if (!student) {
+      page.append(h('div', { class: 'card' }, emptyState({
+        icon: 'qr', title: 'الطالب غير موجود', text: 'ربما حُذف هذا الطالب أو أن الرابط غير صحيح.',
+        action: h('a', { href: '#/cards', class: 'btn btn-primary' }, 'كل البطاقات'),
+      })));
+      return;
+    }
+  } else {
+    all = await listStudents();
+  }
+  // Name fitting measures text with the app font: make sure it is loaded (never wait long for it).
+  try { await Promise.race([document.fonts?.load(`700 40px ${FONT_STACK}`, 'سجل حضور رجال الفجر'), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fallback metrics */ }
+
+  const base = () => (state.halaqa === null ? filterStudents(all) : filterStudents(all, { halaqa: state.halaqa }));
+  const shownNow = () => (single ? [student] : state.picked ? base().filter((s) => state.picked.has(s.id)) : base());
+
+  // ---------- toolbar ----------
+  const title = h('h2', { class: 'cards-title' });
+  const sub = h('p', { class: 'cards-sub', 'data-counts': '' });
+  const layoutHint = h('p', { class: 'cards-layout-hint' });
+  const layoutBtns = LAYOUT_KEYS.map((k) => h('button', {
+    type: 'button', 'data-layout': k, 'aria-pressed': String(k === state.layout), title: layoutOf(k).title,
+    onClick: () => {
+      if (state.layout === k) return;
+      state.layout = k;
+      layoutBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.layout === k)));
+      saveSettings({ cardLayout: k }).catch(() => {});
+      refresh();
+    },
+  }, layoutOf(k).label));
+  const layoutField = h('div', { class: 'field cards-layout' },
+    h('span', { class: 'field-label', id: 'cards-layout-label' }, 'التخطيط'),
+    h('div', { class: 'segmented is-block', role: 'group', 'aria-labelledby': 'cards-layout-label' }, layoutBtns),
+    layoutHint);
+
+  const cutsInput = h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-cuts': '', checked: state.cuts });
+  cutsInput.addEventListener('change', () => {
+    state.cuts = cutsInput.checked;
+    sheets.classList.toggle('has-cuts', state.cuts);
+    saveSettings({ cardCutMarks: state.cuts }).catch(() => {});
+  });
+  const cutsRow = h('label', { class: 'cards-cuts' },
+    h('span', { class: 'cards-cuts-text' }, h('span', { class: 'cards-cuts-label' }, 'علامات القص'), h('span', { class: 'field-hint' }, 'خطوط متقطعة حول البطاقات وعلامات في الهوامش')),
+    cutsInput);
+
+  const pickBtn = h('button', { type: 'button', class: 'btn', 'data-action': 'pick', onClick: async () => {
+    const sel = await pickStudents(base(), state.picked);
+    if (sel === undefined) return;
+    state.picked = sel.size ? sel : null;
+    refresh();
+  } }, icon('users'), h('span', { class: 'pick-label' }, 'اختيار الطلاب'));
+  const clearPick = h('button', { type: 'button', class: 'chip is-active pick-clear', 'data-action': 'clear-pick', hidden: true,
+    onClick: () => { state.picked = null; refresh(); } }, icon('x'), 'إلغاء الاختيار');
+
+  const printBtn = h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'print', onClick: () => window.print() }, icon('print'), 'طباعة / PDF');
+  const actions = h('div', { class: 'cards-actions' }, printBtn);
+  let zipBtn = null;
+  if (single) {
+    const s = student;
+    const sharer = createImageShare({ onError: () => toast('تعذّر إنشاء الصورة', 'error') });
+    onCleanup(() => sharer.dispose());
+    const pngName = `بطاقة-${fileSafe(s.name)}-${fileSafe(s.id)}.png`;
+    sharer.set({ filename: pngName, title: `بطاقة ${s.name}`, render: () => renderStudentCard(s, { mosqueName, logo }) });
+    const dl = h('button', { type: 'button', class: 'btn', 'data-action': 'download-card', onClick: async () => {
+      if (dl.getAttribute('aria-busy') === 'true') return;
+      dl.setAttribute('aria-busy', 'true');
+      try { downloadBlob(await renderStudentCard(s, { mosqueName, logo }), pngName); } catch { toast('تعذّر إنشاء الصورة', 'error'); } finally { dl.removeAttribute('aria-busy'); }
+    } }, icon('download'), 'تنزيل صورة عالية الدقة');
+    // WhatsApp: the same high-res PNG with a short caption, to the student's or parents' chat or a group.
+    const wa = waButton({ 'data-action': 'wa-card', onClick: (e) => sharer.run(e.currentTarget, (blob) => shareToWhatsApp({
+      files: [new File([blob], pngName, { type: blob.type || 'image/png' })],
+      text: `بطاقة حضور صلاة الفجر — ${s.name}${mosqueName ? ` — ${mosqueName}` : ''}\nتُمسح عند الحضور لتسجيله.`,
+      title: `بطاقة ${s.name}`,
+    })) });
+    actions.append(wa, dl, h('button', { type: 'button', class: 'btn share-btn', 'data-action': 'share-card', onClick: (e) => sharer.share(e.currentTarget) }, icon('share'), 'مشاركة'));
+  } else {
+    zipBtn = h('button', { type: 'button', class: 'btn', 'data-action': 'zip', onClick: () => {
+      const list = shownNow();
+      if (!list.length) return;
+      const scope = state.picked ? `مختارون-${list.length}` : state.halaqa === null ? 'الكل' : state.halaqa === '' ? 'بدون حلقة' : state.halaqa;
+      exportZip(list, { mosqueName, logo, scope });
+    } }, icon('download'), 'الصور (ZIP)');
+    actions.append(zipBtn);
+  }
+
+  const filters = h('div', { class: 'cards-filters' });
+  if (!single && all.length) {
+    filters.append(halaqaFilter(all, state.halaqa, (v) => {
+      state.halaqa = v;
+      history.replaceState(history.state, '', cardsHash(v)); // keep the hand-picked selection (no re-route)
+      refresh();
+    }), pickBtn, clearPick);
+  }
+  const tip = h('p', { class: 'cards-tip' }, icon('info', 18),
+    h('span', null, 'للطباعة أو الحفظ PDF: اختر ورق A4 والمقياس ١٠٠٪ (الحجم الفعلي)، وألغِ «الرؤوس والتذييلات». ',
+      h('span', { class: 'cards-tip-extra' }, 'قصّ على علامات القص، وتأكد بعد الطباعة أن جوال الماسح يقرأ الرمز.')));
+  const backLink = single ? h('a', { href: '#/cards', class: 'btn btn-sm btn-ghost cards-back' }, icon('back', 18), 'كل البطاقات') : null;
+
+  page.append(h('div', { class: ['card card-hero cards-toolbar', !single && !all.length && 'is-empty'] },
+    h('div', { class: 'cards-head' },
+      h('span', { class: 'cards-icon', 'aria-hidden': 'true' }, icon('qr')),
+      h('div', { class: 'cards-head-text' }, title, sub),
+      backLink),
+    h('div', { class: 'cards-controls' }, layoutField, (!single && all.length) ? filters : null, cutsRow),
+    actions,
+    tip));
+
+  // ---------- preview / print sheets ----------
+  const sheets = h('div', { class: ['card-sheets', single && 'is-single', state.cuts && 'has-cuts'] });
+  const emptyHost = h('div', { class: 'cards-empty-host' });
+  const caption = single ? h('p', { class: 'cards-caption' }) : null;
+  page.append(emptyHost, sheets);
+  if (caption) page.append(caption);
+
+  // Scale the real-size sheets (210 mm wide) to the preview column; single mode zooms onto the card.
+  const fit = () => {
+    const frame = sheets.querySelector('.sheet-frame');
+    if (!frame) return;
+    const L = layoutOf(state.layout);
+    const w = frame.clientWidth;
+    if (!w) return;
+    sheets.style.setProperty('--k', String(w / ((single ? L.cardW + 2 * SINGLE_PAD_MM : PAGE_MM.w) * PX_PER_MM)));
+  };
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(fit);
+    ro.observe(sheets);
+    onCleanup(() => ro.disconnect());
+  }
+  // Print page box while this view is mounted: A4 with margin 0 for browsers without named pages (@page fajr-cards).
+  const pageStyle = h('style', { 'data-cards-page': '' }, '@page { size: A4 portrait; margin: 0; }');
+  document.head.append(pageStyle);
+  onCleanup(() => pageStyle.remove());
+  // Printing (e.g. Ctrl+P) while the preview is still being built would print a partial set: warn.
+  const onBeforePrint = () => {
+    if (sheets.getAttribute('aria-busy') === 'true') toast('انتظر حتى تكتمل المعاينة ثم اطبع مرة أخرى — بعض البطاقات لم تُجهَّز بعد', 'warn');
+  };
+  window.addEventListener('beforeprint', onBeforePrint);
+  onCleanup(() => window.removeEventListener('beforeprint', onBeforePrint));
+
+  let token = 0;
+  async function refresh() {
+    const my = ++token;
+    const L = layoutOf(state.layout);
+    const shown = shownNow();
+    const n = shown.length;
+    const pages = sheetCount(n, L.key, { single });
+    title.textContent = single ? `بطاقة ${student.name}`
+      : state.picked ? 'بطاقات الطلاب المختارين'
+        : state.halaqa === null ? 'بطاقات جميع الطلاب' : state.halaqa === '' ? 'بطاقات الطلاب بدون حلقة' : `بطاقات ${state.halaqa}`;
+    sub.textContent = n ? `${countLabel(n, L.units)} — ${countLabel(pages, PAGES)}` : all.length ? 'لا يوجد طلاب في هذا الاختيار' : 'أضف طلاباً لتظهر بطاقاتهم هنا';
+    layoutHint.textContent = `${L.title} — ${SIZE_LABEL[L.key]}`;
+    if (single) caption.textContent = `تُطبع في وسط صفحة A4 بحجمها الحقيقي${state.cuts ? ' مع علامات القص' : ''}.`;
+    // the count is what is printed: picked students that are also in the current halaqa filter
+    pickBtn.querySelector('.pick-label').textContent = !state.picked ? 'اختيار الطلاب'
+      : n === state.picked.size ? `اختيار الطلاب (${toArabicDigits(n)})` : `اختيار الطلاب (${toArabicDigits(n)} من ${toArabicDigits(state.picked.size)})`;
+    pickBtn.classList.toggle('is-picked', !!state.picked);
+    clearPick.hidden = !state.picked;
+    printBtn.disabled = !n;
+    if (zipBtn) zipBtn.disabled = !n;
+
+    emptyHost.replaceChildren();
+    sheets.replaceChildren();
+    if (!n) {
+      sheets.removeAttribute('aria-busy');
+      emptyHost.append(h('div', { class: 'card cards-empty' }, emptyState({
+        icon: 'users',
+        title: !all.length ? 'لا يوجد طلاب بعد' : state.picked ? 'لا يوجد طلاب مختارون في هذه التصفية' : 'لا يوجد طلاب في هذه الحلقة',
+        action: !all.length ? h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب')
+          : state.picked ? h('button', { type: 'button', class: 'btn', onClick: () => { state.picked = null; refresh(); } }, 'إلغاء الاختيار')
+            : h('a', { href: '#/cards', class: 'btn' }, 'كل البطاقات'),
+      })));
+      return;
+    }
+    // Sheets are built a few at a time with a yield in between, so hundreds of cards never freeze the page.
+    sheets.setAttribute('aria-busy', 'true');
+    printBtn.disabled = true;
+    const per = single ? 1 : perPage(L.key);
+    if (single) {
+      const [slot] = cardSlots(L.key, { single: true });
+      // the zoomed preview keeps a margin around the card so its crop marks show too
+      sheets.style.setProperty('--cx', `${slot.x - SINGLE_PAD_MM}mm`);
+      sheets.style.setProperty('--cy', `${slot.y - SINGLE_PAD_MM}mm`);
+      sheets.style.setProperty('--frame-ratio', `${L.cardW + 2 * SINGLE_PAD_MM} / ${L.cardH + 2 * SINGLE_PAD_MM}`);
+    }
+    for (let i = 0; i < n; i += per) {
+      const frame = h('div', { class: 'sheet-frame', 'aria-label': `صفحة ${toArabicDigits(i / per + 1)}` },
+        sheet(shown.slice(i, i + per), { layout: L.key, single, mosqueName, logoSrc }));
+      sheets.append(frame);
+      if (i === 0) fit();
+      if ((i / per) % 3 === 2) {
+        await new Promise((r) => setTimeout(r, 0));
+        if (my !== token) return;
+      }
+    }
+    fit();
+    sheets.removeAttribute('aria-busy');
+    printBtn.disabled = false;
+  }
+  await refresh();
+}

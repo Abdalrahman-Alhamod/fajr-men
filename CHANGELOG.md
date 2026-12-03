@@ -1,0 +1,87 @@
+# Changelog
+
+All notable changes to «رجال الفجر» are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version string shipped to phones is
+`APP_VERSION` in `js/version.js`, which must equal `VERSION` in `sw.js` (see CONTRIBUTING.md → Releasing).
+
+## [Unreleased]
+
+<!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
+
+## [1.0.0] — 2026-12-03
+
+First release.
+
+### Added
+- **Students:** add/edit/delete with optional photo (camera or gallery, resized to ~20 KB), parent phone, birth
+  date and halaqa (suggested from existing names); registration date chosen at creation (default today, past allowed,
+  never in the future); short unique ids (e.g. `F7K3M9`); Arabic-aware search (hamza, alef, ta-marbuta and harakat
+  folding, Arabic-Indic or Latin digits) by name, id, halaqa or phone; halaqa filter; per-month present count.
+- **Scanning:** continuous camera QR scanning (BarcodeDetector, jsQR fallback for iPhone) with colour, sound and
+  vibration feedback, one record per student per day, 3-second cooldown for a card held in view, torch button,
+  live counter and recent list, manual entry (with a shortcut «تسجيل لتاريخ سابق» to back-dated entry), automatic
+  creation of unknown students from their card, iOS audio unlock chip.
+- **Attendance rules:** session days, fair absence counting from the registration date, editable registration date
+  (with a warning when existing attendance would be excluded), manual attendance and cancellation from the student
+  calendar with warnings. One predicate (`countsAsPresent`) drives statistics, honor boards, the daily report and
+  the Excel log. A deleted student who scans their card again is registered from the day of the scan.
+- **Back-dated attendance entry:** on the daily report, «تعديل حضور هذا اليوم» (today or any past day) opens a
+  searchable checklist of every student (halaqa filter, select all / none, live «يُضاف N · يُلغى M»). Saving
+  applies only what changed (a delta, so changes made meanwhile in another tab are kept) in one transaction, warns
+  when the day becomes a session day, and offers to move back the registration date of students registered after
+  that day. Future days are refused. Entries for an earlier day are stored without a time and show «يدوي». Deep link
+  `#/today?date=YYYY-MM-DD`.
+- **Calendars:** Hijri (Umm al-Qura, ±1 day offset) and Gregorian everywhere; primary calendar setting; Saturday–Friday
+  weeks.
+- **Student page:** monthly colour calendar with present/absent/rate/longest streak, month navigation, Excel report.
+- **Daily report:** «حضر ١٨ من ٢٥», present students with scan times, absent students, halaqa filter, shareable PNG.
+- **Honor boards:** participants (alphabetical) and top attendees (top 10, ties share a rank, medals), weekly or
+  monthly, halaqa filter, printable PNG with the mosque name and logo.
+- **Reports:** month/week/all-time summary, sortable table, real `.xlsx` export (RTL, Latin digits) with summary,
+  grid and log sheets and a title row.
+- **QR cards:** print-grade A4 sheets in three layouts (8 cards, CR80 bank cards, 20 stickers) with crop marks,
+  selection (all, halaqa, no halaqa, hand-picked), single-card sheet, high-resolution PNG per card, bulk ZIP export in
+  bounded parts (≤ 50 cards / 50 MB) for phones.
+- **Mosque identity:** name and logo (PNG/JPEG/WebP, normalized to a 512 px PNG) on the shell, boards, cards, reports
+  and Excel; light logos get a night-blue plate.
+- **WhatsApp:** «إرسال عبر واتساب» for the daily report, honor boards, reports (Excel), single cards and student
+  reports, through the system share sheet or wa.me links so any chat or group can be chosen; parent messages
+  (absence, attendance, monthly report) with editable templates and placeholders; country calling code setting.
+- **Data safety:** immediate saving, soft deletes, backup to one JSON file (photos and logo included), restore by
+  replace or merge (newest wins, deletions and `resetAt` respected; a merge that would remove local data shows a
+  preview and asks first), automatic backup before reset, replace and such a merge, typed confirmation for reset,
+  7-day backup reminder, persistent-storage request.
+- **PWA:** installable on Android, iPhone and desktop, works fully offline (precached, self-healing service worker),
+  update toast with a single reload, install guide page, scoped caches for GitHub Pages sub-paths. Browsers older
+  than iOS 15.4 get a page asking to update the system or browser.
+- **Design:** «dawn» identity, light and dark themes (scan screen always dark), mobile bottom navigation and desktop
+  side rail, IBM Plex Sans Arabic, Arabic-Indic digits in the UI and Latin digits in exports.
+- **Accessibility:** WCAG AA text contrast in both themes (enforced by `tests/contrast.test.js`), ≥ 44 px touch
+  targets, accessible names, focus management, skip link, reduced motion, separate live regions for status and
+  error toasts.
+- **Performance:** in-memory attendance cache and lazy-rendered student rows; every main screen renders within
+  300 ms on desktop with 1000 students × 365 days (`tests/perf/perf.mjs`).
+- **Engineering:** node unit tests, in-browser unit tests, end-to-end UI verification (screens, flows, printed PDFs
+  with every QR decoded, ZIP contents, logo, WhatsApp payloads, accessibility, theme × calendar × period matrix,
+  back-dated entry), offline and update checks, Firefox print check, GitHub Actions CI, JSDoc types, architecture
+  and user documentation. Third-party licence texts ship in `vendor/licenses/` and `fonts/OFL.txt`.
+
+### Fixed
+Notable issues found and fixed during pre-release testing:
+- Dates are validated as real calendar days (`2026-02-30` is rejected) in the repository and in backup files.
+- Restore accepts large backups from years of use (cap 300 MB, `MAX_BACKUP_BYTES` in `core/backup.js`).
+- Changing the Hijri offset resets the remembered month on the honor board, reports and student calendar.
+- Another tab upgrading the database shows «تم تحديث قاعدة البيانات في نافذة أخرى — أعد تحميل التطبيق» instead of
+  failing with obscure errors.
+- A failed (not cancelled) WhatsApp share offers «فتح واتساب» in a sticky toast for a fresh tap.
+- Merge fills an empty local mosque name from the file.
+- Toasts move to the top of the screen while a dialog is open, so they no longer cover its buttons on phones.
+- No horizontal scrolling on the reports screen at 360–390 px.
+
+### Security
+- Backup validation checks optional student fields: `halaqa` / `parentPhone` / `birthDate` must be strings (or
+  absent), and a `photo` must be absent/null or a base64 JPEG/PNG/WebP data URL (no SVG or other types).
+- Names read from QR codes are cleaned: whitespace collapsed, control / zero-width / bidi-override characters
+  (U+200B–U+202E, U+2066–U+2069) removed, at most 80 characters; a name that is empty after cleaning is rejected.
+  File names also drop bidi controls, so a crafted name cannot reorder a file name's extension.

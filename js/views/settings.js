@@ -1,0 +1,820 @@
+// Settings: عام (name, logo, theme, sound, vibration) · التقويم (primary month, Hijri offset) · واتساب (country
+// code, message templates) · الحلقات (rename/merge) · البيانات (backup, restore replace/merge, reset with auto-backup) · تثبيت التطبيق · معلومات.
+// Every change saves immediately; app.js hears 'fajr:settings' and re-applies theme/branding.
+// Does not import app.js (that would boot the app inside the browser tests).
+
+import { h, icon, mount, toast, modal, confirmDialog } from '../ui/dom.js';
+import { backupNow, announceSettings, announceDataChange, prepareBackup, safeguardBackup } from '../ui/backup-flow.js';
+import { onCleanup } from '../ui/shell.js';
+import { normalizeLogo } from '../ui/image.js';
+import { logoUrl, plateClass } from '../ui/brand.js';
+import {
+  getSettings, saveSettings, listStudents, listAttendance, importBackup, resetAttendance,
+  renameHalaqa, storageInfo, requestPersistence, previewMerge,
+} from '../data/repo.js';
+import { validateBackup, MAX_BACKUP_BYTES } from '../core/backup.js';
+import {
+  TEMPLATE_KEYS, TEMPLATE_INFO, DEFAULT_TEMPLATES, PLACEHOLDERS, MAX_TEMPLATE_CHARS, templatesOf, cleanTemplates,
+  isTemplateSet, normalizeCountryCode, toIntlPhone, dailySummaryText, parentMessage,
+} from '../core/whatsapp.js';
+import { listHalaqat } from '../core/search.js';
+import { todayYmd, formatHijri, formatGreg } from '../core/dates.js';
+import { toArabicDigits, countLabel, formatTime } from '../core/format.js';
+import { APP_VERSION } from '../version.js';
+
+const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
+const RECORDS = { one: 'سجل حضور واحد', two: 'سجلا حضور', few: 'سجلات حضور', many: 'سجل حضور' };
+const OFFSET_WARNING = 'تغيير التعديل يعيد حساب حدود الأشهر الهجرية السابقة';
+let uid = 0;
+
+const num = (n) => toArabicDigits(n);
+const count = (n, forms) => (n === 0 ? `${num(0)} ${forms.many}` : countLabel(n, forms));
+
+const ARABIC = /[\u0600-\u06FF]/;
+
+/** "تم الدمج: أضيف ٣ طلاب و١٢ سجل حضور" — counts of live (not deleted) records that are new after a merge. */
+export function mergeStatsText({ studentsAdded = 0, attendanceAdded = 0 } = {}) {
+  const added = [
+    studentsAdded ? countLabel(studentsAdded, STUDENTS) : null,
+    attendanceAdded ? countLabel(attendanceAdded, RECORDS) : null,
+  ].filter(Boolean);
+  if (!added.length) return 'تم الدمج: لم يُضف طلاب أو سجلات جديدة';
+  return 'تم الدمج: أضيف ' + added.join(' و');
+}
+
+/**
+ * Confirmation text when a merge would delete or hide live data on this device (a newer reset or newer
+ * deletions in the file): the counts, and that a safeguard backup is made first.
+ * @param {{studentsRemoved?: number, attendanceRemoved?: number}} preview
+ * @returns {string}
+ */
+export function mergeRemovalMessage({ studentsRemoved = 0, attendanceRemoved = 0 } = {}) {
+  const parts = [
+    studentsRemoved ? countLabel(studentsRemoved, STUDENTS) : null,
+    attendanceRemoved ? countLabel(attendanceRemoved, RECORDS) : null,
+  ].filter(Boolean);
+  return `في الملف حذف أو تصفير أحدث مما على هذا الجهاز، فسيُحذف منه ${parts.join(' و')}. ستُحفظ نسخة احتياطية من بياناتك الحالية أولاً.`;
+}
+
+/** Errors from the repository are Arabic; anything else (IDB/DOM internals) gets a generic message. */
+export function restoreErrorText(err) {
+  const m = err && typeof err.message === 'string' ? err.message : '';
+  return ARABIC.test(m) ? m : 'تعذّرت الاستعادة';
+}
+
+async function liveIds() {
+  const [st, rec] = await Promise.all([listStudents(), listAttendance()]);
+  return { students: new Set(st.map((x) => x.id)), attendance: new Set(rec.map((x) => x.id)) };
+}
+
+function formatStamp(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return { ymd: todayYmd(d), time: formatTime(`${pad(d.getHours())}:${pad(d.getMinutes())}`) };
+}
+
+function megabytes(bytes) {
+  const mb = bytes / (1024 * 1024);
+  return toArabicDigits(mb < 10 ? mb.toFixed(1) : String(Math.round(mb))).replace('.', '٫') + ' ميغابايت';
+}
+
+/** Radio-like group of buttons: segmented({label, options:[{value,label,attr}], value, onChange}). */
+function segmented({ label, options, value, onChange, attr }) {
+  const labelId = `seg-${++uid}`;
+  const buttons = options.map((o) => h('button', {
+    type: 'button', 'aria-pressed': String(o.value === value), [attr]: String(o.value),
+    onClick: () => { if (current !== o.value) { set(o.value); onChange(o.value); } },
+  }, o.ltr ? h('span', { dir: 'ltr' }, o.label) : o.label));
+  let current = value;
+  function set(v) {
+    current = v;
+    options.forEach((o, i) => buttons[i].setAttribute('aria-pressed', String(o.value === v)));
+  }
+  const el = h('div', { class: 'field' },
+    h('span', { class: 'field-label', id: labelId }, label),
+    h('div', { class: 'segmented is-block', role: 'group', 'aria-labelledby': labelId }, buttons));
+  return { el, set };
+}
+
+function toggleRow({ label, hint, checked, onChange }) {
+  const input = h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !!checked });
+  input.addEventListener('change', () => onChange(input.checked));
+  return h('label', { class: 'setting-row' },
+    h('span', { class: 'setting-row-text' }, h('span', { class: 'setting-row-label' }, label),
+      hint ? h('span', { class: 'field-hint' }, hint) : null),
+    input);
+}
+
+function cardTitle(iconName, text) {
+  return h('h2', { class: 'card-title settings-title' },
+    h('span', { class: 'info-icon', 'aria-hidden': 'true' }, icon(iconName, 18)), text);
+}
+
+export async function render(root) {
+  const page = h('section', { class: 'page settings-page' });
+  root.append(page);
+  let busy = false; // one data operation (backup / restore / reset / rename) at a time
+  /** Enter/leave a data operation: disables every data button; optional label on one button. */
+  function setBusy(on, btn = null, label = null) {
+    busy = on;
+    for (const b of page.querySelectorAll('[data-act]')) b.disabled = on;
+    if (btn) {
+      if (on) {
+        btn.setAttribute('aria-busy', 'true');
+        if (label) { btn.dataset.label = btn.lastChild.textContent; btn.lastChild.textContent = label; }
+      } else {
+        btn.removeAttribute('aria-busy');
+        if (btn.dataset.label) { btn.lastChild.textContent = btn.dataset.label; delete btn.dataset.label; }
+      }
+    }
+  }
+
+  async function save(patch) {
+    try {
+      const next = await saveSettings(patch);
+      announceSettings(next);
+      return next;
+    } catch (err) {
+      console.error(err);
+      toast('تعذّر حفظ الإعداد', 'error');
+      return null;
+    }
+  }
+
+  const fileInput = h('input', { type: 'file', accept: '.json,application/json,text/plain,application/octet-stream', class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', 'data-file': 'restore' });
+  fileInput.addEventListener('change', onRestoreFile);
+
+  // Nodes showing the last backup time, repainted after a backup without re-rendering the page.
+  let lastBackupNodes = [];
+  let settings = null;
+
+  async function draw() {
+    const [s, students, records] = await Promise.all([getSettings(), listStudents(), listAttendance()]);
+    settings = s;
+    lastBackupNodes = [];
+    mount(page,
+      h('div', { class: 'settings-col' }, generalCard(), calendarCard(), whatsappCard(), halaqatCard(students)),
+      h('div', { class: 'settings-col' }, dataCard(), installCard(), infoCard(students, records)),
+      fileInput);
+    paintLastBackup();
+  }
+
+  function lastBackupText() {
+    if (!settings?.lastBackupAt) return 'لم تُحفظ نسخة بعد';
+    const { ymd, time } = formatStamp(settings.lastBackupAt);
+    const cal = settings.primaryCalendar === 'greg' ? 'greg' : 'hijri';
+    const date = cal === 'greg' ? formatGreg(ymd) : formatHijri(ymd, Number(settings.hijriOffset) || 0) + 'هـ';
+    return `${toArabicDigits(date)} — ${time}`;
+  }
+  function paintLastBackup() {
+    for (const n of lastBackupNodes) n.textContent = lastBackupText();
+  }
+
+  // ---------- عام ----------
+  function generalCard() {
+    const nameId = `set-name-${++uid}`;
+    const nameInput = h('input', {
+      id: nameId, class: 'input', type: 'text', dir: 'auto', autocomplete: 'off', maxlength: '60',
+      value: settings.mosqueName || '', placeholder: 'مثال: جامع النور',
+    });
+    let timer = 0;
+    const flush = () => {
+      clearTimeout(timer);
+      const v = nameInput.value.trim();
+      if (v !== (settings.mosqueName || '')) {
+        settings.mosqueName = v;
+        save({ mosqueName: v });
+      }
+    };
+    nameInput.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(flush, 500); });
+    nameInput.addEventListener('change', flush);
+
+    const theme = segmented({
+      label: 'المظهر', attr: 'data-theme-pref', value: settings.theme || 'auto',
+      options: [
+        { value: 'auto', label: 'تلقائي' },
+        { value: 'light', label: 'فاتح' },
+        { value: 'dark', label: 'داكن' },
+      ],
+      onChange: (v) => { settings.theme = v; save({ theme: v }); },
+    });
+
+    const canVibrate = typeof navigator.vibrate === 'function';
+    return h('div', { class: 'card' },
+      cardTitle('settings', 'عام'),
+      h('div', { class: 'form-fields' },
+        h('div', { class: 'field' },
+          h('label', { class: 'field-label', for: nameId }, 'اسم المسجد/البرنامج'),
+          nameInput,
+          h('span', { class: 'field-hint' }, 'يظهر في لوحات الشرف والتقارير وبطاقات QR.')),
+        logoField(),
+        theme.el,
+        h('div', { class: 'setting-rows' },
+          toggleRow({ label: 'الصوت عند المسح', checked: settings.sound !== false, onChange: (v) => save({ sound: v }) }),
+          toggleRow({
+            label: 'الاهتزاز عند المسح', checked: settings.vibrate !== false, onChange: (v) => save({ vibrate: v }),
+            hint: canVibrate ? null : 'هذا الجهاز لا يدعم الاهتزاز من المتصفح.',
+          }))));
+  }
+
+  // ---------- شعار المسجد ----------
+  function logoField() {
+    const labelId = `logo-${++uid}`;
+    const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', 'data-file': 'logo' });
+    const pickLabel = h('span', null, 'رفع الشعار');
+    const pickBtn = h('button', { type: 'button', class: 'btn btn-sm', 'data-act': 'logo-pick', onClick: () => { if (!busyLogo) input.click(); } },
+      icon('upload'), pickLabel);
+    const removeBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost logo-remove', 'data-act': 'logo-remove', hidden: true, onClick: onRemove },
+      icon('trash'), 'إزالة');
+    const previews = h('div', { class: 'logo-previews', 'aria-live': 'polite' });
+    const field = h('div', { class: 'field logo-field', role: 'group', 'aria-labelledby': labelId },
+      h('span', { class: 'field-label', id: labelId }, 'شعار المسجد'),
+      previews,
+      h('div', { class: 'logo-actions' }, pickBtn, removeBtn),
+      h('span', { class: 'field-hint' }, 'صورة PNG أو JPEG أو WebP (حتى ٥ ميغابايت)، والأجمل PNG بخلفية شفافة. تُصغَّر تلقائياً وتظهر في الشريط الجانبي ولوحات الشرف والتقارير وبطاقات QR.'),
+      input);
+    let busyLogo = false;
+    let paintId = 0;
+
+    async function paint() {
+      const id = ++paintId;
+      const blob = settings.mosqueLogo instanceof Blob ? settings.mosqueLogo : null;
+      const src = blob ? await logoUrl(blob) : null; // no await without a logo: the empty state paints at once
+      if (id !== paintId) return;
+      const tile = (cls, label) => h('figure', { class: ['logo-preview', cls] },
+        h('span', { class: ['logo-plate', plateClass(src)] }, h('img', { src, alt: `معاينة الشعار على خلفية ${label}` })),
+        h('figcaption', null, label));
+      if (src) mount(previews, tile('is-light', 'فاتحة'), tile('is-dark', 'داكنة'));
+      else {
+        mount(previews, h('button', { type: 'button', class: 'logo-empty', onClick: () => { if (!busyLogo) input.click(); } },
+          icon('image', 28), h('span', null, 'لم يُضف شعار بعد')));
+      }
+      pickLabel.textContent = src ? 'تغيير الشعار' : 'رفع الشعار';
+      removeBtn.hidden = !src;
+    }
+
+    function setBusyLogo(on) {
+      busyLogo = on;
+      field.classList.toggle('is-busy', on);
+      if (on) pickBtn.setAttribute('aria-busy', 'true'); else pickBtn.removeAttribute('aria-busy');
+    }
+
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file || busyLogo) return;
+      setBusyLogo(true);
+      try {
+        const blob = await normalizeLogo(file);
+        const next = await save({ mosqueLogo: blob });
+        if (!next) return;
+        settings.mosqueLogo = next.mosqueLogo;
+        await paint();
+        toast('تم حفظ الشعار', 'success');
+      } catch (err) {
+        const known = ARABIC.test(err?.message || ''); // normalizeLogo's own messages: the user picked a bad file
+        if (!known) console.error(err);
+        toast(known ? err.message : 'تعذّر قراءة الصورة', 'error');
+      } finally {
+        setBusyLogo(false);
+      }
+    });
+
+    async function onRemove() {
+      if (busyLogo) return;
+      setBusyLogo(true);
+      try {
+        const ok = await confirmDialog({
+          title: 'إزالة الشعار؟',
+          message: 'سيختفي الشعار من التطبيق ولوحات الشرف والتقارير وبطاقات QR. يمكنك رفعه مجدداً في أي وقت.',
+          confirmLabel: 'إزالة', danger: true,
+        });
+        if (!ok) return;
+        const next = await save({ mosqueLogo: null });
+        if (!next) return;
+        settings.mosqueLogo = null;
+        await paint();
+        toast('أُزيل الشعار');
+      } finally {
+        setBusyLogo(false);
+      }
+    }
+
+    paint();
+    return field;
+  }
+
+  // ---------- التقويم ----------
+  function calendarCard() {
+    const today = todayYmd();
+    const primary = segmented({
+      label: 'الشهر الأساسي', attr: 'data-cal', value: settings.primaryCalendar === 'greg' ? 'greg' : 'hijri',
+      options: [{ value: 'hijri', label: 'هجري' }, { value: 'greg', label: 'ميلادي' }],
+      onChange: (v) => { settings.primaryCalendar = v; save({ primaryCalendar: v }); paintLastBackup(); },
+    });
+    const preview = h('strong', { class: 'hijri-preview-date' });
+    const warn = h('p', { class: 'field-warn', hidden: true, role: 'status' }, icon('alert', 16), OFFSET_WARNING);
+    const paintPreview = () => {
+      preview.textContent = toArabicDigits(formatHijri(today, Number(settings.hijriOffset) || 0)) + 'هـ';
+    };
+    const offset = segmented({
+      label: 'تعديل التاريخ الهجري', attr: 'data-offset', value: Number(settings.hijriOffset) || 0,
+      options: [
+        { value: -1, label: '−١', ltr: true },
+        { value: 0, label: '٠', ltr: true },
+        { value: 1, label: '+١', ltr: true },
+      ],
+      onChange: (v) => { settings.hijriOffset = v; paintPreview(); warn.hidden = false; save({ hijriOffset: v }); paintLastBackup(); },
+    });
+    paintPreview();
+    return h('div', { class: 'card' },
+      cardTitle('calendar', 'التقويم'),
+      h('div', { class: 'form-fields' },
+        primary.el,
+        h('p', { class: 'field-hint settings-hint' }, 'يحدد حدود «الشهر» في الروزنامة ولوحات الشرف والتقارير. كل تاريخ يُعرض بالتقويمين معاً.'),
+        offset.el,
+        h('div', { class: 'hijri-preview' },
+          h('span', { class: 'muted' }, 'اليوم: '), preview,
+          h('span', { class: 'muted' }, ` (${toArabicDigits(formatGreg(today))}م)`)),
+        h('p', { class: 'field-hint settings-hint' }, 'لمطابقة رؤية الهلال المحلية؛ التعديل يُطبَّق على كل التواريخ.'),
+        warn));
+  }
+
+  // ---------- واتساب: رمز الدولة + قوالب الرسائل ----------
+  function whatsappCard() {
+    return h('div', { class: 'card wa-settings' },
+      cardTitle('whatsapp', 'واتساب'),
+      h('div', { class: 'form-fields' },
+        countryCodeField(),
+        h('p', { class: 'notice wa-groups-note' }, icon('users', 18),
+          h('span', null, h('strong', null, 'الإرسال إلى مجموعة: '),
+            'اضغط «إرسال عبر واتساب» في تقرير اليوم أو لوحة الشرف أو التقارير، ثم اختر المجموعة (مثل مجموعة الحلقة أو أولياء الأمور) من قائمة واتساب. لا يستطيع أي تطبيق النشر في مجموعة تلقائياً، فالاختيار والإرسال يكونان منك.')),
+        templatesField()));
+  }
+
+  function countryCodeField() {
+    const id = `set-cc-${++uid}`;
+    const hintId = `${id}-hint`;
+    const input = h('input', {
+      id, class: 'input input-ltr cc-input', type: 'text', inputmode: 'numeric', dir: 'ltr', autocomplete: 'off',
+      maxlength: '6', placeholder: '966', value: settings.countryCode || '', 'aria-describedby': hintId,
+    });
+    const error = h('span', { class: 'field-error', hidden: true, role: 'alert' }, 'رمز الدولة أرقام فقط، من رقم إلى ٤ أرقام، مثل ٩٦٦');
+    const example = h('span', { class: 'field-hint cc-example', id: hintId });
+    const paintExample = (code) => {
+      const intl = code ? toIntlPhone('0501234567', code) : null;
+      mount(example, intl
+        ? ['أرقام أولياء الأمور التي تبدأ بـ ٠ تُحوَّل هكذا: ', h('span', { dir: 'ltr', class: 'num' }, `0501234567 → +${intl}`)]
+        : 'دون رمز الدولة يُسأل عنه عند أول رسالة لولي أمر رقمه يبدأ بـ ٠.');
+    };
+    let timer = 0;
+    const flush = () => {
+      clearTimeout(timer);
+      const v = normalizeCountryCode(input.value);
+      const bad = v === null;
+      error.hidden = !bad;
+      input.setAttribute('aria-invalid', String(bad));
+      if (bad) return;
+      paintExample(v);
+      if (v !== (settings.countryCode || '')) {
+        // The in-memory copy changes only once the value is stored.
+        save({ countryCode: v }).then((next) => { if (next) settings.countryCode = next.countryCode; });
+      }
+    };
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      const v = normalizeCountryCode(input.value);
+      if (v === null) { error.hidden = false; input.setAttribute('aria-invalid', 'true'); return; }
+      error.hidden = true;
+      input.setAttribute('aria-invalid', 'false');
+      timer = setTimeout(flush, 500);
+    });
+    input.addEventListener('change', () => {
+      flush();
+      const v = normalizeCountryCode(input.value);
+      if (v !== null && v !== input.value) input.value = v; // «+966» / «٩٦٦» are shown as 966
+    });
+    onCleanup(() => { if (timer) flush(); });
+    paintExample(settings.countryCode || '');
+    return h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: id }, 'رمز الدولة'),
+      h('span', { class: 'cc-wrap', dir: 'ltr' }, h('span', { class: 'cc-plus', 'aria-hidden': 'true' }, '+'), input),
+      error,
+      example);
+  }
+
+  function templatesField() {
+    const labelId = `tpl-${++uid}`;
+    return h('div', { class: 'field tpl-field', role: 'group', 'aria-labelledby': labelId },
+      h('span', { class: 'field-label', id: labelId }, 'قوالب الرسائل'),
+      h('span', { class: 'field-hint' }, 'اضغط على عنصر مثل {اسم_الطالب} لإدراجه؛ يُستبدل عند الإرسال. يمكنك تعديل الرسالة أيضاً في واتساب قبل إرسالها.'),
+      h('div', { class: 'tpl-list' }, TEMPLATE_KEYS.map(templateEditor)));
+  }
+
+  // Sample values for the live preview under each template.
+  function previewOf(key, text) {
+    const today = todayYmd();
+    const date = `${toArabicDigits(formatHijri(today, Number(settings.hijriOffset) || 0))}هـ`;
+    const sample = {
+      studentName: 'سالم أحمد', halaqa: 'حلقة أبي بكر', mosqueName: settings.mosqueName || '', dateLabel: `الخميس ${date}`,
+      periodLabel: 'هذا الشهر', presentCount: 12, absentCount: 3, rate: 0.8,
+    };
+    if (key === 'groupDaily') {
+      return dailySummaryText({ template: text, mosqueName: settings.mosqueName || '', dateLabel: `الخميس ${date}`,
+        filterLabel: 'جميع الطلاب', present: ['سالم أحمد', 'بلال خالد', 'عمر يوسف'], absent: ['—'], total: 4 });
+    }
+    return parentMessage({ parentAbsent: 'absent', parentPresent: 'present', parentReport: 'report' }[key], { ...sample, template: text });
+  }
+
+  function templateEditor(key) {
+    const info = TEMPLATE_INFO[key];
+    const id = `tpl-${key}-${++uid}`;
+    const input = h('textarea', {
+      id, class: 'input tpl-input', dir: 'auto', rows: key === 'groupDaily' ? '3' : '6', maxlength: String(MAX_TEMPLATE_CHARS),
+      'data-template': key, value: templatesOf(settings)[key], spellcheck: 'false',
+    });
+    const badge = h('span', { class: 'badge' });
+    const counter = h('span', { class: 'tpl-count num' });
+    const preview = h('div', { class: 'tpl-preview', dir: 'auto' });
+    const reset = h('button', { type: 'button', class: 'btn btn-sm btn-ghost tpl-reset', 'data-reset': key, onClick: () => {
+      input.value = DEFAULT_TEMPLATES[key];
+      persist();
+      input.focus();
+    } }, icon('undo', 16), 'استعادة الافتراضي');
+    const chips = h('div', { class: 'tpl-chips', role: 'group', 'aria-label': 'إدراج عنصر' }, info.placeholders.map((p) => h('button', {
+      type: 'button', class: 'chip tpl-chip', 'data-ph': p, title: `إدراج ${PLACEHOLDERS[p]}`,
+      onClick: () => {
+        const at = input.selectionStart ?? input.value.length;
+        input.setRangeText(`{${p}}`, at, input.selectionEnd ?? at, 'end');
+        input.focus();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      },
+    }, `{${p}}`)));
+
+    const paint = () => {
+      const custom = isTemplateSet(settings, key);
+      badge.className = ['badge', custom ? 'badge-gold' : 'badge-muted'].join(' ');
+      badge.textContent = custom ? 'معدَّل' : 'افتراضي';
+      reset.hidden = !custom;
+      counter.textContent = `${toArabicDigits(input.value.length)} / ${toArabicDigits(MAX_TEMPLATE_CHARS)}`;
+      paintPreview();
+    };
+    // WhatsApp shows *text* in bold: the preview does too (text nodes only, never HTML).
+    function paintPreview() {
+      const parts = previewOf(key, input.value).split(/\*([^*\n]+)\*/);
+      mount(preview, parts.map((t, i) => (i % 2 ? h('strong', null, t) : t)));
+    }
+    let timer = 0;
+    async function persist() {
+      clearTimeout(timer);
+      timer = 0;
+      const next = cleanTemplates({ ...(settings.messageTemplates || {}), [key]: input.value });
+      if (JSON.stringify(next) !== JSON.stringify(cleanTemplates(settings.messageTemplates))) {
+        // The in-memory copy changes only once the templates are stored (a failed save keeps the old state).
+        const saved = await save({ messageTemplates: next });
+        if (saved) settings.messageTemplates = saved.messageTemplates;
+      }
+      paint();
+    }
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(persist, 600);
+      counter.textContent = `${toArabicDigits(input.value.length)} / ${toArabicDigits(MAX_TEMPLATE_CHARS)}`;
+      paintPreview();
+    });
+    input.addEventListener('change', persist);
+    // An emptied box means "use the default": show it again when leaving the field.
+    input.addEventListener('blur', () => { if (!input.value.trim()) { input.value = DEFAULT_TEMPLATES[key]; persist(); } });
+    onCleanup(() => { if (timer) persist(); });
+    paint();
+
+    return h('details', { class: 'tpl', 'data-tpl': key },
+      h('summary', { class: 'tpl-summary' },
+        h('span', { class: 'tpl-title' }, info.label), badge,
+        h('span', { class: 'row-chevron tpl-chevron', 'aria-hidden': 'true' }, icon('forward', 18))),
+      h('div', { class: 'tpl-body' },
+        h('label', { class: 'sr-only', for: id }, info.label),
+        h('span', { class: 'field-hint' }, info.hint),
+        input,
+        h('div', { class: 'tpl-tools' }, chips, counter),
+        h('div', { class: 'tpl-preview-box' }, h('span', { class: 'tpl-preview-label' }, 'معاينة'), preview),
+        reset));
+  }
+
+  // ---------- الحلقات ----------
+  function halaqatCard(students) {
+    const names = listHalaqat(students);
+    const countOf = (name) => students.filter((s) => (s.halaqa || '') === name).length;
+    const none = countOf('');
+    const rows = names.map((name) => h('li', { 'data-halaqa': name },
+      h('div', { class: 'list-item halaqa-row' },
+        h('span', { class: 'halaqa-mark', 'aria-hidden': 'true' }, icon('users', 18)),
+        h('div', { class: 'list-main' },
+          h('span', { class: 'list-title' }, name),
+          h('span', { class: 'list-sub' }, countLabel(countOf(name), STUDENTS))),
+        h('div', { class: 'list-end' },
+          h('button', {
+            type: 'button', class: 'btn btn-icon btn-ghost', 'data-act': 'rename',
+            'aria-label': `إعادة تسمية ${name}`, title: 'إعادة تسمية', onClick: () => onRename(name, names, countOf(name)),
+          }, icon('edit'))))));
+    if (none) {
+      rows.push(h('li', null, h('div', { class: 'list-item halaqa-row is-none' },
+        h('span', { class: 'halaqa-mark', 'aria-hidden': 'true' }, icon('user', 18)),
+        h('div', { class: 'list-main' },
+          h('span', { class: 'list-title' }, 'بدون حلقة'),
+          h('span', { class: 'list-sub' }, countLabel(none, STUDENTS))))));
+    }
+    return h('div', { class: 'card' },
+      cardTitle('users', 'الحلقات'),
+      names.length
+        ? h('ul', { class: 'list halaqa-list' }, rows)
+        : h('p', { class: 'muted' }, 'لا توجد حلقات بعد. أضف اسم الحلقة عند إضافة طالب أو تعديله.'),
+      names.length ? h('p', { class: 'field-hint settings-hint' }, 'إعادة التسمية تُطبَّق على كل طلاب الحلقة.') : null);
+  }
+
+  async function onRename(oldName, names, n) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const inputId = `ren-${++uid}`;
+      const input = h('input', { id: inputId, class: 'input', type: 'text', dir: 'auto', autocomplete: 'off', maxlength: '60', value: oldName });
+      const err = h('p', { class: 'field-error', hidden: true }, 'الاسم مطلوب');
+      const choice = await modal({
+        title: 'إعادة تسمية الحلقة',
+        body: [
+          h('p', { class: 'muted' }, `«${oldName}» — ${countLabel(n, STUDENTS)}`),
+          h('div', { class: 'field' }, h('label', { class: 'field-label', for: inputId }, 'الاسم الجديد'), input, err),
+        ],
+        actions: [{ label: 'إلغاء', value: 'cancel', kind: 'ghost' }, { label: 'حفظ', value: 'save', kind: 'primary' }],
+        onOpen(dialog) {
+          const btn = dialog.querySelector('[data-action="save"]');
+          const sync = () => { const empty = !input.value.trim(); btn.disabled = empty; err.hidden = !empty; };
+          input.addEventListener('input', sync);
+          input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !btn.disabled) btn.click(); });
+          setTimeout(() => input.select(), 40);
+        },
+      });
+      const to = input.value.trim();
+      if (choice !== 'save' || !to || to === oldName) return;
+      if (names.includes(to)) {
+        const ok = await confirmDialog({
+          title: 'دمج الحلقتين؟',
+          message: `توجد حلقة باسم «${to}». سيُنقل ${countLabel(n, STUDENTS)} من «${oldName}» إليها وتصبحان حلقة واحدة.`,
+          confirmLabel: 'دمج',
+        });
+        if (!ok) return;
+      }
+      const moved = await renameHalaqa(oldName, to);
+      toast(names.includes(to) ? `تم دمج الحلقتين (${countLabel(moved, STUDENTS)})` : `تمت إعادة التسمية (${countLabel(moved, STUDENTS)})`, 'success');
+      await draw();
+    } catch (err) {
+      console.error(err);
+      toast('تعذّرت إعادة التسمية', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ---------- البيانات ----------
+  function dataCard() {
+    const last = h('span', { class: 'last-backup' });
+    lastBackupNodes.push(last);
+    return h('div', { class: 'card' },
+      cardTitle('database', 'البيانات'),
+      h('div', { class: 'data-actions' },
+        h('div', { class: 'data-action' },
+          h('div', { class: 'data-action-text' },
+            h('strong', null, 'نسخة احتياطية'),
+            h('span', { class: 'muted' }, 'ملف واحد يحوي الطلاب وصورهم والحضور والإعدادات. احفظه خارج الجهاز.'),
+            h('span', { class: 'data-action-meta' }, 'آخر نسخة: ', last)),
+          h('button', { type: 'button', class: 'btn btn-primary', 'data-act': 'backup', onClick: (e) => onBackup(e.currentTarget) },
+            icon('download'), 'نسخة احتياطية الآن')),
+        h('div', { class: 'data-action' },
+          h('div', { class: 'data-action-text' },
+            h('strong', null, 'استعادة من ملف'),
+            h('span', { class: 'muted' }, 'استبدال البيانات الحالية بملف نسخة احتياطية، أو دمجه معها.')),
+          h('button', { type: 'button', class: 'btn', 'data-act': 'restore', onClick: () => { if (!busy) fileInput.click(); } },
+            icon('upload'), h('span', null, 'استعادة'))),
+        h('div', { class: 'data-action is-danger' },
+          h('div', { class: 'data-action-text' },
+            h('strong', null, 'تصفير الحضور'),
+            h('span', { class: 'muted' }, 'يحذف كل سجلات الحضور ويُبقي الطلاب. تُحفظ نسخة احتياطية تلقائياً قبل التصفير.')),
+          h('button', { type: 'button', class: 'btn btn-danger-soft', 'data-act': 'reset', onClick: onReset },
+            icon('trash'), 'تصفير الحضور'))));
+  }
+
+  async function onBackup(btn) {
+    if (busy) return;
+    setBusy(true, btn);
+    try {
+      if (await backupNow()) {
+        settings = await getSettings();
+        paintLastBackup();
+        toast('تم حفظ النسخة الاحتياطية', 'success');
+      }
+    } catch (err) {
+      console.error(err);
+      toast('تعذّر إنشاء النسخة الاحتياطية', 'error');
+    } finally {
+      setBusy(false, btn);
+    }
+  }
+
+  async function afterDataChange() {
+    announceSettings(await getSettings());
+    announceDataChange();
+    await draw();
+  }
+
+  async function onRestoreFile() {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    if (!file || busy) return;
+    const btn = page.querySelector('[data-act="restore"]');
+    setBusy(true);
+    try {
+      if (file.size > MAX_BACKUP_BYTES) { toast('الملف كبير جداً (أكثر من ٣٠٠ ميغابايت)', 'error'); return; }
+      let obj;
+      try { obj = JSON.parse(await file.text()); } catch { toast('الملف تالف', 'error'); return; }
+      const v = validateBackup(obj);
+      if (!v.ok) { toast(v.error, 'error'); return; }
+      const preview = await previewMerge(obj); // dry run: what a merge would add and take away
+      const removes = preview.studentsRemoved > 0 || preview.attendanceRemoved > 0;
+      const mode = await chooseRestoreMode(obj, removes);
+      if (!mode) return;
+      const before = await liveIds();
+      if (mode === 'merge' && removes) {
+        const prepared = prepareBackup(); // ready before the tap that confirms
+        const ok = await confirmDialog({
+          title: 'الدمج سيحذف بيانات من هذا الجهاز',
+          message: mergeRemovalMessage(preview),
+          confirmLabel: 'دمج', danger: true,
+        });
+        if (!ok) return;
+        if (!(await safeguardBackup(prepared, { action: 'الدمج', label: 'دمج' }))) {
+          toast('أُلغيت الاستعادة ولم يتغير شيء');
+          return;
+        }
+      }
+      if (mode === 'replace') {
+        const hasData = before.students.size > 0 || before.attendance.size > 0;
+        const prepared = hasData ? prepareBackup() : null; // ready before the tap that confirms
+        const ok = await confirmDialog({
+          title: 'استبدال كل البيانات؟',
+          message: replaceMessage(before, obj, hasData),
+          confirmLabel: 'استبدال', danger: true,
+        });
+        if (!ok) return;
+        if (prepared && !(await safeguardBackup(prepared, { action: 'الاستبدال', label: 'استبدال' }))) {
+          toast('أُلغيت الاستعادة ولم يتغير شيء');
+          return;
+        }
+      }
+      setBusy(true, btn, 'جارٍ الاستعادة…');
+      await importBackup(obj, mode);
+      const after = await liveIds();
+      if (mode === 'merge') {
+        const fresh = (set, old) => [...set].filter((id) => !old.has(id)).length;
+        toast(mergeStatsText({
+          studentsAdded: fresh(after.students, before.students),
+          attendanceAdded: fresh(after.attendance, before.attendance),
+        }), 'success');
+      } else {
+        toast(`تمت الاستعادة: ${count(after.students.size, STUDENTS)} و${count(after.attendance.size, RECORDS)}`, 'success');
+      }
+      await afterDataChange();
+    } catch (err) {
+      console.error(err);
+      toast(restoreErrorText(err), 'error');
+    } finally {
+      setBusy(false, btn);
+    }
+  }
+
+  function replaceMessage(before, obj, hasData) {
+    const fileSt = obj.students.filter((x) => !x.deleted).length;
+    const fileRec = obj.attendance.filter((x) => !x.deleted).length;
+    return [
+      'سيُحذف كل ما على هذا الجهاز ويحل محله محتوى الملف. لا يمكن التراجع عن ذلك.',
+      h('span', { class: 'compare' },
+        h('span', null, h('strong', null, 'الآن على الجهاز: '), `${count(before.students.size, STUDENTS)} و${count(before.attendance.size, RECORDS)}`),
+        h('span', null, h('strong', null, 'في الملف: '), `${count(fileSt, STUDENTS)} و${count(fileRec, RECORDS)}`)),
+      hasData ? h('span', { class: 'compare-note' }, 'ستُحفظ نسخة احتياطية من بياناتك الحالية أولاً.') : null,
+    ];
+  }
+
+  function chooseRestoreMode(obj, mergeRemoves) {
+    const st = obj.students.filter((s) => !s.deleted).length;
+    const rec = obj.attendance.filter((r) => !r.deleted).length;
+    const when = Number.isFinite(obj.exportedAt) ? formatStamp(obj.exportedAt) : null;
+    const option = (value, title, text, iconName) => h('button', { type: 'button', class: ['restore-option', value === 'replace' && 'is-danger'], 'data-action': value },
+      h('span', { class: 'restore-option-icon', 'aria-hidden': 'true' }, icon(iconName, 20)),
+      h('span', { class: 'restore-option-text' }, h('strong', null, title), h('span', null, text)));
+    return modal({
+      title: 'استعادة نسخة احتياطية',
+      body: [
+        h('p', { class: 'restore-summary' },
+          `الملف يحوي ${count(st, STUDENTS)} و${count(rec, RECORDS)}`,
+          when ? h('span', { class: 'muted' }, ` — حُفظ في ${toArabicDigits(formatGreg(when.ymd))}م ${when.time}`) : null),
+        h('div', { class: 'restore-options' },
+          option('merge', 'دمج', mergeRemoves
+            ? 'يجمع الملف مع البيانات الحالية دون تكرار، لكنه سيحذف بعض البيانات الحالية (يُعرض العدد قبل التنفيذ).'
+            : 'يضيف ما في الملف إلى البيانات الحالية دون تكرار.', 'plus'),
+          option('replace', 'استبدال', 'يمسح البيانات الحالية ويضع محتوى الملف مكانها.', 'upload')),
+      ],
+      actions: [{ label: 'إلغاء', value: 'cancel', kind: 'ghost' }],
+      onOpen(dialog, close) {
+        for (const b of dialog.querySelectorAll('.restore-option')) b.addEventListener('click', () => close(b.dataset.action));
+      },
+    }).then((v) => (v === 'merge' || v === 'replace' ? v : null));
+  }
+
+  async function onReset() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (!(await listAttendance()).length) { toast('لا توجد سجلات حضور'); return; }
+      const prepared = prepareBackup(); // ready before the tap that confirms
+      const ok = await confirmDialog({
+        title: 'تصفير الحضور',
+        message: 'سيُحذف كل سجل الحضور ويبقى الطلاب كما هم. ستُحفظ نسخة احتياطية تلقائياً قبل التصفير.',
+        confirmLabel: 'تصفير', danger: true, requireText: 'تصفير',
+      });
+      if (!ok) return;
+      if (!(await safeguardBackup(prepared, { action: 'التصفير', label: 'تصفير' }))) {
+        toast('أُلغي التصفير ولم يُحذف شيء');
+        return;
+      }
+      await resetAttendance();
+      toast('تم تصفير الحضور', 'success');
+      await afterDataChange();
+    } catch (err) {
+      console.error(err);
+      toast('تعذّر تصفير الحضور', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ---------- تثبيت التطبيق ----------
+  function installCard() {
+    return h('div', { class: 'card' },
+      cardTitle('device', 'تثبيت التطبيق'),
+      h('p', { class: 'muted settings-text' }, 'ثبّت التطبيق على الشاشة الرئيسية ليعمل دون إنترنت ويحافظ المتصفح على بياناته.'),
+      h('a', { href: '#/install', class: 'btn btn-block' }, 'طريقة التثبيت', h('span', { class: 'row-chevron' }, icon('forward', 18))));
+  }
+
+  // ---------- معلومات ----------
+  function infoCard(students, records) {
+    const storage = h('dd', { class: 'num' }, '…');
+    const persisted = h('dd', null, '…');
+    const last = h('dd');
+    lastBackupNodes.push(last);
+    const row = (iconName, label, dd) => h('div', { class: 'info-row' },
+      h('dt', null, h('span', { class: 'info-icon', 'aria-hidden': 'true' }, icon(iconName, 18)), label), dd);
+
+    async function paintStorage() {
+      let info = { persisted: false, usage: 0 };
+      try { info = await storageInfo(); } catch (err) { console.error(err); }
+      storage.textContent = megabytes(info.usage || 0);
+      if (info.persisted) {
+        mount(persisted, h('span', { class: 'badge badge-present' }, icon('check', 14), 'مفعّل'));
+      } else {
+        const btn = h('button', {
+          type: 'button', class: 'btn btn-sm', 'data-act': 'persist',
+          onClick: async () => {
+            btn.disabled = true;
+            let ok = false;
+            try { ok = await requestPersistence(); } catch (err) { console.error(err); }
+            toast(ok ? 'تم تفعيل الحفظ الدائم' : 'لم يوافق المتصفح على الحفظ الدائم. تثبيت التطبيق على الشاشة الرئيسية يساعد على ذلك.', ok ? 'success' : 'warn');
+            await paintStorage();
+          },
+        }, 'طلب الحفظ الدائم');
+        mount(persisted, h('span', { class: 'persist-cell' }, h('span', { class: 'badge badge-muted' }, 'غير مفعّل'), btn));
+      }
+    }
+    paintStorage();
+
+    return h('div', { class: 'card' },
+      cardTitle('info', 'معلومات'),
+      h('dl', { class: 'info-list' },
+        row('users', 'عدد الطلاب', h('dd', { class: 'num' }, num(students.length))),
+        row('calendar', 'سجلات الحضور', h('dd', { class: 'num' }, num(records.length))),
+        row('database', 'المساحة المستخدمة', storage),
+        row('shield', 'الحفظ الدائم', persisted),
+        row('download', 'آخر نسخة احتياطية', last),
+        row('info', 'الإصدار', h('dd', { dir: 'ltr' }, APP_VERSION))),
+      h('p', { class: 'field-hint info-hint' }, 'الحفظ الدائم يمنع المتصفح من حذف البيانات عند امتلاء المساحة.'));
+  }
+
+  // A backup taken from the reminder banner while this page is open updates "آخر نسخة".
+  const onSettings = (e) => {
+    if (!settings || !e.detail || e.detail.lastBackupAt === settings.lastBackupAt) return;
+    settings.lastBackupAt = e.detail.lastBackupAt;
+    paintLastBackup();
+  };
+  window.addEventListener('fajr:settings', onSettings);
+  onCleanup(() => window.removeEventListener('fajr:settings', onSettings));
+
+  await draw();
+}

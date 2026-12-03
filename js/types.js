@@ -1,0 +1,120 @@
+// Shared JSDoc type definitions (documentation only: this file exports nothing at runtime and is never loaded
+// by the app — editors and `tsc --checkJs` read it through `import('../types.js').Student`-style references).
+// The data model and its invariants are described in docs/ARCHITECTURE.md.
+
+/**
+ * Calendar date in the device's local time zone, 'YYYY-MM-DD' (attendance is stored by Gregorian date only;
+ * the Hijri date is computed for display).
+ * @typedef {string} Ymd
+ */
+
+/**
+ * A student (IndexedDB store `students`, keyPath `id`). Never physically deleted: `deleted: true` is a
+ * tombstone so an older backup cannot bring the student back on merge.
+ * @typedef {object} Student
+ * @property {string} id            6 characters from ids.ID_ALPHABET (e.g. 'F7K3M9'); also inside the QR code
+ * @property {string} name          required, trimmed
+ * @property {Blob|null} photo      256×256 JPEG (ui/image.resizePhoto); a data URL inside backup files
+ * @property {string} parentPhone   optional, as typed ('' when absent)
+ * @property {string} birthDate     optional 'YYYY-MM-DD' or ''
+ * @property {string} halaqa        optional group name ('' = without halaqa)
+ * @property {Ymd} registeredOn     absences count from this day on (editable; merge keeps the earlier one)
+ * @property {number} createdAt     epoch ms
+ * @property {number} updatedAt     epoch ms of the last change (newest wins on merge)
+ * @property {boolean} deleted      tombstone flag
+ * @property {string|null} deviceId the device that made the last change
+ */
+
+/**
+ * One student present on one day (IndexedDB store `attendance`, keyPath `id`, indexes `studentId`, `date`).
+ * At most one record per student per day, on every device: `id` is always `${studentId}_${date}`.
+ * Cancelling attendance keeps a tombstone (`deleted: true`); "reset" is the only hard delete.
+ * @typedef {object} Attendance
+ * @property {string} id            `${studentId}_${date}`
+ * @property {string} studentId
+ * @property {Ymd} date
+ * @property {string} time          local 'HH:MM' of the scan / manual entry; '' for a manual entry made on a later day
+ * @property {'scan'|'manual'} method
+ * @property {string|null} deviceId
+ * @property {number} createdAt     epoch ms; records created before settings.resetAt are dropped on merge
+ * @property {number} updatedAt     epoch ms
+ * @property {boolean} deleted
+ */
+
+/**
+ * Message templates the user changed (missing keys = the default text, core/whatsapp.DEFAULT_TEMPLATES).
+ * @typedef {{groupDaily?: string, parentAbsent?: string, parentPresent?: string, parentReport?: string}} MessageTemplates
+ */
+
+/**
+ * App settings: one row `{key: 'app', ...}` in the IndexedDB store `settings` (repo.getSettings fills defaults).
+ * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks) never go into a
+ * backup file and survive a replace-restore.
+ * @typedef {object} Settings
+ * @property {string} mosqueName                 shown on boards, reports, cards, Excel title
+ * @property {Blob|null} mosqueLogo              ≤ 512 px square PNG (ui/image.normalizeLogo)
+ * @property {'hijri'|'greg'} primaryCalendar    month boundaries of calendars, boards and reports
+ * @property {-1|0|1} hijriOffset                days added to the Umm al-Qura date (local moon sighting)
+ * @property {'auto'|'light'|'dark'} theme       local
+ * @property {boolean} sound                     scan beeps (local)
+ * @property {boolean} vibrate                   scan vibration (local)
+ * @property {string|null} deviceId              random UUID created on first launch (local)
+ * @property {number|null} lastBackupAt          epoch ms of the last confirmed backup (local)
+ * @property {number|null} resetAt               epoch ms of the last "reset attendance" (travels in backups)
+ * @property {CardLayoutKey} cardLayout          QR cards print layout (local)
+ * @property {boolean} cardCutMarks              crop marks on printed cards (local)
+ * @property {string} countryCode                '' or 1–4 digits, for parent numbers written with a leading 0
+ * @property {MessageTemplates|null} messageTemplates
+ */
+
+/**
+ * Backup file, format version 1 (JSON; core/backup.buildBackup / validateBackup). Photos and the logo are
+ * base64 data URLs; settings carry only the shared keys.
+ * @typedef {object} BackupV1
+ * @property {'fajr-attendance'} app
+ * @property {1} version
+ * @property {number} exportedAt   epoch ms
+ * @property {{mosqueName?: string, mosqueLogo?: string|null, primaryCalendar?: 'hijri'|'greg',
+ *   hijriOffset?: -1|0|1, resetAt?: number|null, countryCode?: string,
+ *   messageTemplates?: MessageTemplates}} [settings]
+ * @property {Array<Omit<Student, 'photo'> & {photo: string|null}>} students
+ * @property {Attendance[]} attendance
+ */
+
+/** @typedef {{start: Ymd, end: Ymd}} DateRange  inclusive range of days */
+
+/** @typedef {{cal: 'hijri'|'greg', y: number, m: number}} MonthRef  a month of one calendar (m = 1–12) */
+
+/**
+ * @typedef {object} StudentStats
+ * @property {Ymd[]} present   session days the student attended
+ * @property {Ymd[]} absent    session days (on/after registration, not in the future) without attendance
+ * @property {number} presentCount
+ * @property {number} absentCount
+ * @property {number|null} rate          present / (present + absent); null when there is no session day
+ * @property {number} longestStreak      most consecutive session days present
+ */
+
+/** @typedef {'8'|'cr80'|'stickers'} CardLayoutKey */
+
+/**
+ * A QR card print layout on A4 (core/card-layouts.LAYOUTS). Lengths in millimetres.
+ * @typedef {object} CardLayout
+ * @property {CardLayoutKey} key
+ * @property {string} label       short label (segmented control)
+ * @property {string} title       full name shown in the toolbar
+ * @property {number} cols
+ * @property {number} rows
+ * @property {number} cardW
+ * @property {number} cardH
+ * @property {number} qrMm        QR box including its 4-module quiet zone
+ * @property {number} safeMm      content inset for cutting
+ * @property {'card'|'sticker'} kind
+ * @property {{one: string, two: string, few: string, many: string}} units  Arabic count words
+ */
+
+/** @typedef {{x: number, y: number, w: number, h: number}} Slot  a card's box on the page, mm from top-left */
+
+/** @typedef {{size: number, dark: (row: number, col: number) => boolean}} QrMatrix  modules without quiet zone */
+
+export {};

@@ -1,0 +1,123 @@
+/**
+ * 0-9 → ٠-٩ (the UI shows Arabic-Indic digits; exports keep Latin ones).
+ * @param {string|number} x
+ * @returns {string}
+ */
+export function toArabicDigits(x) {
+  return String(x).replace(/[0-9]/g, d => String.fromCharCode(0x0660 + Number(d)));
+}
+
+/**
+ * Arabic-Indic (٠-٩) and Eastern Arabic-Indic (۰-۹) digits → 0-9 (exports such as Excel use Latin digits).
+ * @param {unknown} x
+ * @returns {string}
+ */
+export function toLatinDigits(x) {
+  return String(x ?? '').replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) & 0xF));
+}
+
+/**
+ * First character of the (trimmed) name, for avatars without a photo; '' for an empty name.
+ * @param {unknown} name
+ * @returns {string}
+ */
+export function initials(name) {
+  const t = String(name ?? '').trim();
+  return t ? Array.from(t)[0] : '';
+}
+
+/**
+ * Stable hue 0–359 derived from a student id (so a student's avatar colour never changes).
+ * @param {string} id
+ * @returns {number}
+ */
+export function avatarHue(id) {
+  let h = 0;
+  for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return h % 360;
+}
+
+/**
+ * Rate 0..1 → "٨٧٪"; "—" for null/undefined/NaN (no session day).
+ * @param {number|null|undefined} rate
+ * @returns {string}
+ */
+export function formatPercent(rate) {
+  if (rate === null || rate === undefined || Number.isNaN(rate)) return '—';
+  return toArabicDigits(Math.round(rate * 100)) + '٪';
+}
+
+/**
+ * Arabic count phrase with the right plural form: countLabel(n, {one:'طالب واحد', two:'طالبان', few:'طلاب',
+ * many:'طالباً'}) → «طالب واحد» · «طالبان» · «٥ طلاب» · «١٢ طالباً».
+ * @param {number} n
+ * @param {{one: string, two: string, few: string, many: string}} forms
+ * @returns {string}
+ */
+export function countLabel(n, { one, two, few, many }) {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  const r = n % 100;
+  return `${toArabicDigits(n)} ${r >= 3 && r <= 10 ? few : many}`;
+}
+
+/**
+ * "05:07" → "٥:٠٧ ص", "18:40" → "٦:٤٠ م" (12-hour clock, Arabic digits). Empty for missing input.
+ * @param {string|null|undefined} hhmm
+ * @returns {string}
+ */
+export function formatTime(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm ?? ''));
+  if (!m) return '';
+  const hr = Number(m[1]);
+  const h12 = hr % 12 === 0 ? 12 : hr % 12;
+  return toArabicDigits(`${h12}:${m[2]}`) + (hr < 12 ? ' ص' : ' م');
+}
+
+/**
+ * HSL → sRGB bytes.
+ * @param {number} h hue in degrees (any number; wrapped to 0–360)
+ * @param {number} s saturation in percent (0–100)
+ * @param {number} l lightness in percent (0–100)
+ * @returns {[number, number, number]} red, green, blue (0–255)
+ */
+export function hslToRgb(h, s, l) {
+  const S = s / 100, L = l / 100;
+  const k = (n) => (n + ((h % 360) + 360) % 360 / 30) % 12;
+  const a = S * Math.min(L, 1 - L);
+  const f = (n) => L - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return [f(0), f(8), f(4)].map((v) => Math.round(v * 255));
+}
+
+const channel = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const luminance = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+
+/**
+ * WCAG 2 contrast ratio of two sRGB colours (1–21; text needs ≥ 4.5, large text and UI parts ≥ 3).
+ * @param {[number, number, number]} a
+ * @param {[number, number, number]} b
+ * @returns {number}
+ */
+export function contrastRatio(a, b) {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/**
+ * Background of a student's initial avatar: hue from avatarHue(), saturation 55%, and the lightest lightness
+ * ≤ 45% at which the white initial keeps a 4.5:1 contrast (yellows and greens get darker, blues stay as is).
+ * @param {number} hue 0–359 (see avatarHue)
+ * @returns {{h: number, s: number, l: number, css: string}}
+ */
+export function avatarColor(hue) {
+  let c = avatarColors.get(hue);
+  if (!c) {
+    const s = 55;
+    let l = 45;
+    while (l > 20 && contrastRatio([255, 255, 255], hslToRgb(hue, s, l)) < 4.5) l--;
+    c = Object.freeze({ h: hue, s, l, css: `hsl(${hue} ${s}% ${l}%)` });
+    avatarColors.set(hue, c);
+  }
+  return c;
+}
+const avatarColors = new Map();

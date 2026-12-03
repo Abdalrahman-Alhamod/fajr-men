@@ -1,0 +1,380 @@
+# Architecture — رجال الفجر (Fajr attendance PWA)
+
+> **ملخص بالعربية.** «رجال الفجر» تطبيق ويب تقدّمي (PWA) من ملفات ثابتة فقط — HTML وCSS وJavaScript (وحدات ES) — دون
+> خطوة بناء ودون خادم ودون أي مكتبة تُحمَّل من الإنترنت. تُحفظ كل البيانات في IndexedDB على جهاز المشرف، ويعمل التطبيق
+> كاملاً دون إنترنت بعد أول فتح عبر Service Worker يخزّن كل الملفات مسبقاً. الشيفرة مقسّمة إلى طبقات: منطق بحت بلا
+> واجهة (`js/core`) يُختبر في Node، ومستودع بيانات وحيد يكتب في IndexedDB (`js/data`)، وأدوات واجهة (`js/ui`)،
+> وشاشات (`js/views`) يحمّلها موجّه بسيط بالـ hash. الحضور سجل واحد لكل طالب في اليوم (`studentId_date`)، والحذف
+> «ناعم» بعلامة، والدمج يعتمد الأحدث `updatedAt`، فيمكن دمج نسخ عدة أجهزة دون تكرار. واتساب مجرد وجهة مشاركة
+> (قائمة المشاركة في النظام أو رابط wa.me)، فلا خوادم ولا واجهات مدفوعة. هذه الوثيقة للمطوّرين (بالإنجليزية)؛ دليل
+> المستخدم بالعربية في [USER-GUIDE.md](USER-GUIDE.md).
+
+This document explains how the code is organised and the rules it implements. User-visible behaviour is described in
+the user guide ([USER-GUIDE.md](USER-GUIDE.md)); section references below (§3.2 …) point to sections of this document.
+
+## 1. Constraints that shape everything
+
+| Constraint | Consequence in the code |
+|---|---|
+| Zero cost, no accounts, no server | Static files on GitHub Pages; all data in the browser (IndexedDB); WhatsApp only as a share target. |
+| Works offline at Fajr | Service worker precaches every file (`sw.js` `ASSETS`); fonts and libraries are vendored (`fonts/`, `vendor/`). |
+| No build step (simplicity, easy hosting and contribution) | Native ES modules, plain CSS, JSDoc for types; `index.html` loads `js/app.js` directly. |
+| Minimum: iOS/iPadOS 15.4 or a current browser | `index.html` feature-checks `crypto.randomUUID` and `structuredClone` before the app boots and otherwise shows «حدّث نظام الجهاز أو المتصفح»; `BroadcastChannel` and `inert` are optional. |
+| iPhone (Safari) is a first-class target | jsQR fallback (no `BarcodeDetector` on iOS), audio unlock on first tap, Web Share for files, `navigator.storage.persist()`. |
+| Arabic, right-to-left | `<html lang="ar" dir="rtl">`, CSS logical properties, Arabic-Indic digits in the UI, Latin digits in exports (Excel, file names). |
+| Data must never be lost | Every change is saved immediately; soft deletes; validated backups; automatic backup before reset/replace; reminder after 7 days. |
+
+## 2. Layers
+
+```
+index.html ── js/app.js (boot, theme, shell, brand, router wiring, ?seed dev hooks)
+                │
+                ├── js/router.js + js/routes.js      hash routes → lazy-loaded views
+                ├── js/views/*.js                   one module per screen: render(root, params) → cleanup?
+                │      │ uses
+                ├── js/ui/*.js                      DOM helpers, canvas/PNG, camera, share, PWA glue
+                │      │ uses
+                ├── js/data/repo.js → js/data/db.js  the ONLY reader/writer of IndexedDB
+                │      │ uses
+                └── js/core/*.js                    pure logic: no DOM, no IndexedDB, no globals (node-tested)
+sw.js  (service worker: precache + offline + update flow)          vendor/ (jsQR, qrcode, SheetJS: classic scripts)
+```
+
+Dependency rule: **core ← data ← ui ← views ← app**. `js/core` never imports from the other layers and runs in Node
+(`npm test`). Views never touch IndexedDB directly; they call `repo`. Views also never import `app.js` (that would
+boot the app inside the browser tests) — the exceptions read `appState.settings` only.
+
+### 2.1 Module map
+
+| Module | Responsibility |
+|---|---|
+| **core** | |
+| `core/dates.js` | `YYYY-MM-DD` arithmetic in UTC, Saturday–Friday weeks, Umm al-Qura Hijri via `Intl` (`islamic-umalqura`) with the ±1 offset, month ranges in both calendars. |
+| `core/attendance.js` | Session days, presence index, the shared `countsAsPresent` predicate, per-student stats (present/absent/rate/streak), calendar day status, daily report, the plan of a bulk day edit (`planDayAttendance`). |
+| `core/honor.js` | Honor boards: participants (≥ 1 day) and top attendees (competition ranking, ties may exceed 10). |
+| `core/report.js` | Excel sheet rows (summary, grid, log, single student), report title, "all time" range. |
+| `core/merge.js` | Merge two data sets (newest `updatedAt` wins, earliest `registeredOn`, `resetAt` rule) and count what a merge would remove (preview). |
+| `core/backup.js` | Backup format v1: build, validate, file name, reminder rule, logo data-URL check. |
+| `core/ids.js`, `core/qr-payload.js` | Student ids (6 chars, no look-alikes) and the QR text `FAJR1|<id>|<name>`. |
+| `core/search.js` | Arabic-normalized search (hamza/alef/ta-marbuta/harakat folding) and halaqa filters. |
+| `core/scan-gate.js` | 3-second cooldown per QR text for the camera loop. |
+| `core/card-layouts.js` | A4 card layouts in millimetres: slots, crop marks, pages, printed QR size. |
+| `core/whatsapp.js` | wa.me links, phone normalization to international digits, message templates and message texts. |
+| `core/zip.js` | Store-only ZIP writer (CRC-32, UTF-8 names, Blob parts). |
+| `core/format.js` | Arabic digits, plural phrases, percent, 12-hour time, avatar colours (WCAG contrast helper). |
+| **data** | |
+| `data/db.js` | `openDb` (schema v1; another tab's upgrade closes the connection and calls back), `req`, `withTx` (resolves only after commit; aborts on throw). |
+| `data/repo.js` | Settings, students, attendance, scan flow, bulk day edit (`setDayAttendance`), reset, export/import (+ `previewMerge` dry run), storage info, attendance read cache. Another tab's database upgrade drops the handle (writes fail with «تم تحديث قاعدة البيانات في نافذة أخرى — أعد تحميل التطبيق») and fires `fajr:db-closed` (app.js shows a sticky reload toast). |
+| **ui** | |
+| `ui/dom.js` | `h()` element builder (no string handlers, unsafe URLs dropped), icons, toasts, accessible modals. |
+| `ui/shell.js` | Page title, view cleanup registry. |
+| `ui/period-picker.js` | Week/month picker in both calendars, halaqa filter select. |
+| `ui/avatar.js`, `ui/image.js`, `ui/brand.js` | Avatars, photo/logo normalization, the shared logo object URL. |
+| `ui/board-canvas.js` | Canvas renderer of the honor boards, the daily board and the QR card PNG. |
+| `ui/qr.js`, `ui/scanner.js`, `ui/feedback.js` | QR generation (SVG/matrix), camera scanning, beeps/vibration with iOS unlock. |
+| `ui/share.js`, `ui/whatsapp-share.js` | Web Share / download, pre-rendered images for share buttons, WhatsApp flows. |
+| `ui/excel.js` | SheetJS workbooks (RTL, column widths) and file names. |
+| `ui/card-export.js` | Card PNGs and bounded ZIP parts. |
+| `ui/backup-flow.js`, `ui/backup-banner.js` | Backup now, safeguard backup before destructive actions, the 7-day reminder. |
+| `ui/pwa.js` | Service-worker registration and update toast, install prompt, standalone detection. |
+| **views** | `scan`, `students`, `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings`, `install`. |
+| `js/types.js` | JSDoc typedefs only (`Student`, `Attendance`, `Settings`, `BackupV1`, `CardLayout`, …). Never loaded. |
+| `js/dev-seed.js` | Dev-only demo data (`?seed=1`) and the performance data set (`?seed=perf`); localhost only, not precached. |
+
+### 2.2 Router and views
+
+`js/routes.js` is a pure table (`path`, `view`, `title`, `nav`, `back`) with `matchRoute(hash)` (query string after
+`?` becomes params, e.g. `#/honor?tab=top`, `#/cards?halaqa=…`, `#/cards?id=…`). `js/router.js` serializes
+navigations: each waits for the previous render **and its cleanup** (e.g. stopping the camera) before the next view
+renders, and a superseded render is discarded. A view is `export async function render(root, params)`; it may return
+a cleanup function or register cleanups early with `onCleanup()` (so resources are released even if render throws).
+After each render the router moves focus to `#view` (screen readers announce the new page; the next Tab goes into
+the content) and scrolls to the top.
+
+Cross-view events on `window`: `fajr:settings` (settings saved → theme, brand, backup banner) and `fajr:data`
+(students/attendance changed → backup reminder).
+
+## 3. Data model
+
+IndexedDB database `fajr-attendance`, schema version 1 (`js/data/db.js`). Typedefs: `js/types.js`.
+
+| Store | Key | Indexes | Record |
+|---|---|---|---|
+| `students` | `id` | — | `Student` |
+| `attendance` | `id` = `studentId_date` | `studentId`, `date` | `Attendance` |
+| `settings` | `key` (single row `'app'`) | — | `Settings` |
+
+**Student** — `id` (6 chars from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`), `name` (required), `photo` (Blob, 256×256 JPEG, or
+null), `parentPhone`, `birthDate`, `halaqa` (optional strings, `''` when absent), `registeredOn` (`YYYY-MM-DD`),
+`createdAt`, `updatedAt` (epoch ms), `deleted` (tombstone), `deviceId`.
+
+**Attendance** — `id`, `studentId`, `date`, `time` (`HH:MM` local; `''` for a manual entry made on a later day — a
+back-dated entry has no real time), `method` (`scan` | `manual`), `deviceId`, `createdAt`, `updatedAt`, `deleted`.
+
+**Settings** — shared (travel in backups): `mosqueName`, `mosqueLogo` (Blob ≤ 512 px PNG; data URL in files),
+`primaryCalendar` (`hijri` default | `greg`), `hijriOffset` (−1/0/+1), `resetAt`, `countryCode` (`''` or 1–4 digits),
+`messageTemplates` (only the templates that differ from the defaults). **Device-local** (never in a backup, kept on
+replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout`, `cardCutMarks`. The theme is
+also mirrored in `localStorage['fajr-theme']` so `index.html` can paint the right theme before the app boots.
+
+### 3.1 Invariants
+
+1. **One record per student per day, everywhere.** The attendance id is `${studentId}_${date}`; two devices that scan
+   the same student on the same day produce the same id, so merges never duplicate (§3.2).
+2. **Dates are local Gregorian `YYYY-MM-DD`.** The Hijri date is computed for display only (`core/dates.js`), so
+   changing the Hijri offset re-labels history without rewriting it.
+3. **Session day** = a date with at least one live attendance record (any student). **Absent** = a session day on or
+   after the student's `registeredOn`, not in the future, without a record. Other days are neither. A manual
+   entry on a past non-session day turns it into a session day (the UI warns). Attendance is never recorded for a
+   future day.
+   **Counts as present** = `countsAsPresent(student, rec)`: `!rec.deleted && rec.date >= student.registeredOn`
+   (`core/attendance.js`). Every present counter uses it — per-student stats, honor boards, the daily report and the
+   Excel log — so moving `registeredOn` later hides earlier records everywhere at once (they stay stored; the form
+   warns «سيُستبعد N أيام حضور قبل هذا التاريخ»). Session days are still computed from all live records.
+4. **Soft delete.** Deleting a student or cancelling a day writes a tombstone (`deleted: true`, new `updatedAt`), so an
+   older backup cannot bring it back. Views only see live records. The only hard delete is **reset attendance**, which
+   clears the store and records `resetAt`.
+5. **`resetAt`.** On merge, attendance records with `createdAt < resetAt` (the later `resetAt` of both sides) are
+   dropped, so reset attendance never returns from an older file. Reviving a tombstone sets a fresh `createdAt` for
+   the same reason.
+6. **Every write stamps `updatedAt` and `deviceId`** (repo), and runs in one transaction that resolves only after it
+   has committed (`withTx`).
+7. **Scan of an unknown card creates the student** from the QR (name + id), registered today; a deleted student is
+   restored and **re-registered today** (days while deleted are not absences). When the stored name differs from the
+   QR name, the stored one wins. QR names are cleaned (whitespace collapsed; control, zero-width and bidi
+   characters removed; ≤ 80 characters).
+
+**Back-dated bulk entry** (`repo.setDayAttendance(ymd, {add, remove}, {moveRegistration})`, the daily report's
+«تعديل حضور هذا اليوم»). The view sends a **delta** — `add` = students the user checked, `remove` = students the user
+unchecked, relative to what the edit screen showed — never the whole day: students the user did not touch are never
+written, so a scan or a cancellation made meanwhile (another tab) survives, and a record cancelled elsewhere is not
+revived. `ymd` is today or earlier (a future day throws; so does `markPresent`). Inside one readwrite transaction over
+`students` + `attendance`, `core/attendance.planDayAttendance` re-plans the delta against the stored records of that
+day: adding a student already present or removing one not present is a no-op; added students get a new or revived
+record (`manual`, fresh `createdAt`, `time` = now's `HH:MM` only when `ymd` is today, else `''`); removed students lose
+only a record that counts as present (a hidden record before `registeredOn` is left alone); with `moveRegistration`,
+added students registered after `ymd` have `registeredOn` moved back to `ymd` (otherwise they are skipped and counted).
+Deleted/unknown ids are ignored. The view confirms first when the day was not a session day or when registrations
+would move, and asks before leaving with unsaved changes (`shell.setLeaveGuard`, consulted by `app.js` on every hash
+change; `beforeunload` for reloads). Records without a time sort after the timed ones (`byTime`) in the daily report
+and the Excel log. Dates are validated as real calendar days (`dates.isValidYmd`: repository, deep link, backup files).
+
+### 3.2 Merge rules (`core/merge.js`, restore → «دمج»)
+
+- Per id (students and attendance): the newer `updatedAt` wins; ties keep the local record.
+- Students keep the **earlier** `registeredOn` of both sides.
+- `resetAt` = max of both; attendance created before it is dropped (invariant 5).
+- Settings: this device's choices win; the file only fills in what is missing (logo when there is none locally,
+  mosque name and country code when empty; templates: file ∪ local with local priority).
+- **Merge preview.** The restore screen first runs the merge as a dry run (`repo.previewMerge` → `mergeData` stats
+  `studentsRemoved` / `attendanceRemoved`): live local records the file would delete or hide (newer `resetAt`, newer
+  tombstones). If any, the merge option says so, a danger confirmation shows the counts, and a safeguard backup is
+  made first — exactly like «استبدال».
+- «استبدال» (replace) takes the file as it is (including its `resetAt` and logo) but keeps device-local settings.
+- Both run in **one transaction**: a failure leaves the database untouched. The file is validated first.
+
+### 3.3 Attendance read cache
+
+Reading all attendance is the most frequent query (every screen, the backup reminder after every scan) and the slowest
+one (~0.8 s for 1000 students × 1 year). `repo.listAttendance()` keeps the records in memory after the first read:
+
+- records are **frozen** and shared between callers (copy before changing);
+- this tab's writes (`markPresent`, `unmarkPresent`, `recordScan`, `setDayAttendance`) update the cache after commit; `deleteStudent`,
+  `resetAttendance` and `importBackup` drop it;
+- other tabs announce their writes on a `BroadcastChannel('fajr-data:<db>')`, which drops the cache; without
+  `BroadcastChannel` nothing is cached;
+- a generation counter prevents a read that overlapped a write from installing a stale snapshot;
+- memory cost is the records themselves (a few hundred bytes each: tens of MB for 187k records, a few MB for 300
+  students over a year) — every screen already held a full copy while rendering before the cache existed.
+
+## 4. Backup format v1
+
+One JSON file, `fajr-backup-YYYY-MM-DD-HHMM.json` (`core/backup.js`, `repo.exportBackup`):
+
+```json
+{
+  "app": "fajr-attendance",
+  "version": 1,
+  "exportedAt": 1764730000000,
+  "settings": { "mosqueName": "…", "mosqueLogo": "data:image/png;base64,…", "primaryCalendar": "hijri",
+                "hijriOffset": 0, "resetAt": null, "countryCode": "966", "messageTemplates": {} },
+  "students":   [ { "id": "F7K3M9", "name": "…", "photo": "data:image/jpeg;base64,…", "parentPhone": "", "birthDate": "",
+                    "halaqa": "", "registeredOn": "2026-11-01", "createdAt": 0, "updatedAt": 0, "deleted": false, "deviceId": "…" } ],
+  "attendance": [ { "id": "F7K3M9_2026-12-03", "studentId": "F7K3M9", "date": "2026-12-03", "time": "05:12",
+                    "method": "scan", "deviceId": "…", "createdAt": 0, "updatedAt": 0, "deleted": false } ]
+}
+```
+
+`validateBackup` rejects (with an Arabic message, before anything is written): another `app`, a `version` other than 1,
+non-array students/attendance, a file over 300 MB (`MAX_BACKUP_BYTES`, checked by the restore screen; the app's
+own backups reach ~60–75 MB after years), bad settings types (`hijriOffset` ∉ {−1, 0, 1}, unknown calendar, invalid country
+code, templates that are not strings ≤ 1000 chars), a logo that is not a base64 **PNG/JPEG/WebP** data URL ≤ 2 MB
+(never SVG), any student without `id`/`name`/`registeredOn`/timestamps/`deleted` or with a duplicate id, optional
+student fields of the wrong type (`halaqa`/`parentPhone`/`birthDate` must be strings or absent; `photo` absent/null or a
+base64 JPEG/PNG/WebP data URL), and any
+attendance record whose `id` is not `studentId_date` or is duplicated. Unknown template keys from a newer version are
+ignored. Tombstones are included in files so deletes propagate through merges.
+
+A future format change must bump `version`, keep reading v1, and add node tests in `tests/backup.test.js`.
+
+## 5. Sharing, WhatsApp and the user-activation rule
+
+Browsers only open the share sheet (`navigator.share`), start a download or open a window **during a user gesture**
+(a tap), and iOS Safari is strict about it. Rendering a board PNG or building a backup can take longer than that
+activation lasts, so the app prepares the payload *before* the tap:
+
+- `createImageShare()` pre-renders the current board/day PNG ~600 ms after the view settles; the share button awaits
+  that cached promise (normally already resolved).
+- `prepareBackup()` starts exporting while a confirmation dialog is open; the share happens on the confirm tap.
+- The Excel file is built synchronously inside the tap (`fullReportFile`).
+- If a share still fails (lost activation, platform refusal), the file is downloaded instead; a cancelled share sheet
+  (`AbortError`) is silent. A WhatsApp share that fails this way cannot open wa.me any more (the tap is used up and
+  the popup would be blocked), so a sticky toast offers «فتح واتساب» for a fresh tap.
+
+WhatsApp (`ui/whatsapp-share.js`, `core/whatsapp.js`) is only a share target — no API, no server:
+
+| Action | Mechanism |
+|---|---|
+| Image/file + caption to any chat or **group** (daily report, honor boards, reports Excel, single card) | System share sheet with `{files, text}` → the user picks WhatsApp, then the chat/group. |
+| Same on desktop / browsers that cannot share files | The file downloads, then `https://wa.me/?text=…` opens WhatsApp Web/Desktop to pick the chat; the user attaches the file. |
+| Text to any chat or group (student report) | `https://wa.me/?text=…` (chat chooser). |
+| Message to a parent | `https://wa.me/<international digits>?text=…`. Local numbers (`05…`) use `settings.countryCode`; if it is empty the app asks once and saves it. |
+
+The app never claims a message was sent (it cannot know). Long lists are cut to fit a 4000-character wa.me link
+(«… و٢٠ آخرون»); the image carries the full list. Group messages name the present students only (absentees are
+counted, never named). Templates support `{اسم_الطالب} {اسم_المسجد} {التاريخ} {الفترة} {عدد_الحضور} {عدد_الغياب}
+{النسبة} {الحلقة}`; values are inserted as plain text and never re-expanded. Posting into a group automatically is
+impossible without WhatsApp's paid Business API, so the app does not pretend to (the user guide explains the chooser).
+
+## 6. QR cards
+
+- QR text `FAJR1|<id>|<name>` (UTF-8, error correction M), drawn as SVG on screen/print (black on white, 4-module
+  quiet zone, crisp edges) and module-by-module on whole pixels in PNGs.
+- Layouts (`core/card-layouts.js`, all on A4, real millimetres, cards share cut lines, crop marks in the margins):
+
+| Key | Layout | Card | Grid | Printed QR (verified) |
+|---|---|---|---|---|
+| `8` | «٨ بطاقات» | 95 × 69 mm | 2 × 4 | ≥ 34 mm |
+| `cr80` | «بطاقة بنكية» (CR80) | 85.6 × 54 mm | 2 × 5 | ≥ 29 mm |
+| `stickers` | «ملصقات» (QR + name) | 48 × 56 mm | 4 × 5 | ≥ 29 mm |
+
+- Print uses a named page `@page fajr-cards { size: A4; margin: 0 }` plus an injected unnamed `@page` while the
+  cards view is mounted (browsers without named pages); the sheet height is 296.5 mm to avoid a blank trailing page.
+- The preview builds sheets three at a time with a yield in between (hundreds of cards never freeze the page).
+- **ZIP export** (`ui/card-export.js`): one ≥ 1200 px PNG per student named `<name>-<id>.png` (sanitized, unique),
+  stored (no compression; PNG is already compressed) by `core/zip.js`. Large selections are split into **parts of at
+  most 50 cards and 50 MB** (`…-جزء-k-من-n.zip`); a part is built, handed to the user (tap to download/share), then
+  dropped before the next is built, so peak memory is one part whatever the class size (iOS-safe). Each PNG stays a
+  Blob; only its CRC is computed from the bytes.
+
+## 7. Service worker, offline and updates
+
+- `sw.js` precaches every app file listed in `ASSETS` into `fajr-<scope-path>-<VERSION>` (`cache: 'reload'` bypasses
+  the HTTP cache). Cache names include the scope path, so several apps can live on one `github.io` origin.
+- Fetch: navigations to the app root are answered with the cached `index.html`; other same-origin GETs are cache-first
+  with network fallback; cross-origin requests and `/tests/` are never handled. **Self-heal:** a cache miss for a URL in
+  `ASSETS` (an evicted entry) is fetched and put back, so the next offline launch is complete again
+  (`tests/offline-check.mjs` evicts two files and checks).
+- **Update flow:** a changed `sw.js` installs in the background and *waits*. `ui/pwa.js` shows the sticky toast
+  «يوجد تحديث جديد للتطبيق» with «تحديث»; tapping it posts `SKIP_WAITING` to the waiting worker, which activates,
+  deletes old caches and claims the clients; every open tab reloads exactly once on `controllerchange`. Updates are
+  also checked whenever the app returns to the foreground. Data (IndexedDB) is untouched.
+- **Release procedure:** bump `VERSION` in `sw.js` **and** `APP_VERSION` in `js/version.js` to the same value
+  (`tests/sw-assets.test.js` fails if they differ); add every new runtime file to `ASSETS` (the same test fails if a
+  file under `js/ css/ vendor/ fonts/ icons/` is missing, except `js/dev-seed.js` and `js/types.js`). Without a
+  version bump installed apps keep the old files.
+
+## 8. Testing strategy
+
+| Layer | Tool | Command | What it proves |
+|---|---|---|---|
+| Pure logic | `node:test` | `npm test` | dates/Hijri, absence rules, ranking, merge, backup validation, ZIP, WhatsApp texts and phones, card geometry, routes, `sw.js` asset list + versions, colour contrast of the design tokens. |
+| Browser units | in-page harness (`tests/browser/*.btest.js`) in headless Chromium | `bash tests/run-browser.sh` | repo/IndexedDB (incl. the read cache), router, shell, views (scan, reports, boards, cards, settings, WhatsApp payloads with stubbed `navigator.share`/`window.open`), images, logo. |
+| End-to-end UI | CDP, no deps | `node tests/e2e/verify-ui.mjs` (`ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate`) | every route × 390 light/dark, 1280, 360, empty DB (no JS errors, no overflow, Arabic digits); user flows; real PDF printing with every QR decoded; ZIP contents; logo everywhere; WhatsApp payloads; accessibility audit; option matrix (theme × calendar × offset incl. month boundaries, period × halaqa vs the raw DB, Excel parsed, data shapes, overlap check); back-dated bulk entry vs the raw DB. |
+| Offline | CDP | `node tests/offline-check.mjs` | every route works with the network cut, all responses from the SW. |
+| Update | CDP | `node tests/update-check.mjs` | update toast → one reload → new cache, data kept. |
+| Firefox print | WebDriver BiDi | `node tests/e2e/firefox-print.mjs` | the card sheets print and decode in Firefox too. |
+| Performance | CDP | `node tests/perf/perf.mjs` | render budgets with 1000 students × 365 days (below). |
+| Devices | manual | [`docs/TESTING.md`](TESTING.md) | install, camera at dawn, iOS sound, airplane mode, WhatsApp on real phones. |
+
+CI (`.github/workflows/test.yml`) runs node tests, browser tests, offline, update and a11y checks on every push in
+the runner's Google Chrome (`CHROME_BIN`). Results of the full manual + automated sweep: [`UI-VERIFICATION.md`](UI-VERIFICATION.md).
+
+## 9. Performance
+
+Budget: every main screen renders in **≤ 300 ms on a desktop** with 1000 students and a year of history, and long
+work (card previews, ZIP, board PNGs) never blocks the page for long.
+
+`tests/perf/perf.mjs` seeds 1000 students × 365 days (≈ 187,000 attendance records) through the dev-only `?seed=perf`
+hook and measures hash change → content painted (median of 3), plus the longest main-thread task:
+
+| Screen | Desktop (CPU ×1) | Longest task | Phone-class (CPU ×4) |
+|---|---|---|---|
+| Students list (1000 rows) | 121 ms | 73 ms | 414 ms |
+| Student page (calendar) | 38 ms | — | 144 ms |
+| Today (≈ 700 present, 300 absent) | 189 ms | 141 ms | 779 ms |
+| Honor — participants (month) | 130 ms | 98 ms | 562 ms |
+| Honor — top 10 (month) | 35 ms | — | 143 ms |
+| Reports (month, 1000-row table) | 212 ms | 144 ms | 765 ms |
+| QR cards preview — first sheet / all 125 sheets | 147 ms / 2.2 s | 66 ms | 573 ms / 8.7 s |
+| Honor board PNG, 1000 participants (share/download) | 509 ms | — | 2.0 s |
+
+Measured 2026-12-03 with headless Chromium on the development machine (`node tests/perf/perf.mjs`; phone-class with
+`CPU_THROTTLE=4`); all desktop numbers are within the 300 ms budget. Seeding the data set takes ~14 s. The one full
+IndexedDB read of a session (~0.8 s for 187k records) happens at launch, off the critical path (the backup-reminder
+check warms the cache); the first screen after a relaunch measured 171 ms. The cards preview is built in chunks, so
+the page stays responsive while it completes (longest main-thread task: 66 ms). On phone-class CPUs the busiest screens (today,
+reports, participants) take 0.6–0.8 s with this extreme data set; at the intended size of one mosque (≈ 300 students) they
+scale down roughly linearly.
+
+Two hotspots shape the design: reading all attendance from IndexedDB would take ~800 ms per screen (hence the read
+cache, §3.3), and laying out 1000 student rows ~200 ms (hence `content-visibility: auto` on the rows).
+
+Other budgets already enforced by tests: QR card preview of 300 students ≈ 1 s, 300-card ZIP in 6 parts of ≈ 11 MB
+with ≈ 14 MB JS heap, board PNGs capped at 16 megapixels (`MAX_HEIGHT`), photos ~20 KB, logo ≤ 512 px.
+
+## 10. Accessibility
+
+- Text colours meet **WCAG AA 4.5:1** on every surface in both themes (`tests/contrast.test.js` reads the tokens from
+  `css/app.css`); white-on-colour fills use the `-strong` tokens; avatar colours are darkened per hue until the white
+  initial reaches 4.5:1 (`avatarColor`).
+- Touch targets are **≥ 44 × 44 px**; compact controls keep their look and get an invisible `::after` hit area.
+- Every control has an accessible name (icon buttons use `aria-label`), dialogs trap focus and restore it, the
+  background is `inert` while a dialog is open, toasts are announced through two separate live regions (polite
+  `role="status"` and, for errors, `role="alert"` — never nested), tabs use roving `tabindex`, `:focus-visible`
+  shows a ring, a skip link leads to `#view`, `prefers-reduced-motion` disables animations.
+- `verify-ui.mjs` phase `a11y` checks names, positive `tabindex`, `alt`, `role="img"` labels, target sizes, focus
+  after navigation and visible focus on Tab, on every route at 390 (light and dark) and 1280, plus two dialogs.
+
+## 11. Scaling notes
+
+- **Many students.** The data path is linear in records; 1000 students × 1 year stays within budget (§9). Beyond
+  that, next steps in order: query attendance by date range through the `date` index for period screens; virtualize
+  very long lists (the student list already skips off-screen layout); move PNG/ZIP rendering to a worker with
+  `OffscreenCanvas` where Safari supports it.
+- **Several devices / supervisors.** The model is merge-ready: globally unique ids, one record per student per day,
+  tombstones, `updatedAt`/`deviceId` on every record, `resetAt`. Today devices sync by exchanging backup files
+  (restore → «دمج»). A sync service would only have to exchange records changed since a timestamp and apply
+  `mergeData` — no schema change. Conflict policy (last writer wins per record) is documented in §3.2.
+- **Other languages (future i18n).** Out of scope for now; strings are Arabic literals in views and
+  `core/whatsapp.js`. The path: move strings into a per-locale dictionary module, keep logical CSS properties (RTL/LTR
+  already work), make `toArabicDigits` locale-aware, and keep Excel/file names Latin. Hijri/Gregorian handling and
+  the Saturday week start would become settings.
+- **Hosting elsewhere.** All paths are relative (`./`), so any static host or sub-path works; HTTPS is required for
+  the camera and the service worker (or `localhost`).
+
+## 12. Known limitations
+
+- Data lives on one device; losing the phone without a backup loses the data. Safari may evict data of non-installed
+  sites after weeks without use — the app asks for persistent storage, encourages installing and reminds about
+  backups.
+- No automatic sync between devices (merge via backup files only).
+- WhatsApp cannot be posted to automatically (no free API); the user picks the chat/group. Some iOS WhatsApp versions
+  drop the caption when a file is shared — the text must then be pasted.
+- Hijri dates follow Umm al-Qura with one global ±1 day offset; a local sighting that differs within a month is not
+  modelled per month.
+- The camera needs HTTPS (or localhost) and permission; scanning in very dark places needs the torch (not all
+  phones/browsers expose it).
+- Board PNGs with very many entries are capped in height (16 megapixels) and shrink avatars; a 1000-name board is
+  large (~9 MB).
+- Strings are Arabic only.

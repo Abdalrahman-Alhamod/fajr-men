@@ -1,0 +1,19 @@
+{
+  "name": "fajr-attendance",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "رجال الفجر — offline Arabic PWA for recording Fajr prayer attendance with QR cards",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\"",
+    "test:browser": "bash tests/run-browser.sh",
+    "test:e2e": "node tests/e2e/verify-ui.mjs",
+    "test:offline": "node tests/offline-check.mjs",
+    "test:update": "node tests/update-check.mjs",
+    "test:perf": "node tests/perf/perf.mjs"
+  }
+}

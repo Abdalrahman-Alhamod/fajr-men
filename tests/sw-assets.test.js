@@ -1,0 +1,99 @@
+// Guards offline mode: every file the app needs must be precached by sw.js, and sw.js VERSION must
+// match APP_VERSION (js/version.js) so a release bump reaches phones and shows in Settings.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join, relative, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const sw = readFileSync(join(ROOT, 'sw.js'), 'utf8');
+
+// Files deliberately NOT precached: dev-only (loaded on localhost with ?seed=1 / ?seed=perf) or never loaded.
+const EXCLUDED = new Set(['js/dev-seed.js', 'js/types.js']); // types.js: JSDoc typedefs only
+// Docs/licence files that ship in a folder but are not loaded by the app.
+const IGNORED_EXT = /\.(md|txt)$/i;
+
+function assets() {
+  const m = sw.match(/const ASSETS\s*=\s*\[([\s\S]*?)\];/);
+  assert.ok(m, 'ASSETS array not found in sw.js');
+  return [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]);
+}
+
+function walk(dir) {
+  const out = [];
+  for (const name of readdirSync(join(ROOT, dir))) {
+    const rel = `${dir}/${name}`;
+    if (statSync(join(ROOT, rel)).isDirectory()) out.push(...walk(rel));
+    else out.push(rel);
+  }
+  return out;
+}
+
+test('every ASSETS entry is relative and exists', () => {
+  const list = assets();
+  assert.ok(list.length > 10);
+  assert.equal(new Set(list).size, list.length, 'duplicate entries');
+  for (const a of list) {
+    assert.ok(a.startsWith('./'), `not relative: ${a}`);
+    if (a === './') continue;
+    assert.ok(existsSync(join(ROOT, a)), `listed but missing: ${a}`);
+  }
+});
+
+test('app shell, start URL and manifest are precached', () => {
+  const list = assets();
+  for (const a of ['./', './index.html', './manifest.webmanifest']) assert.ok(list.includes(a), `missing ${a}`);
+});
+
+test('every file under js/ css/ vendor/ fonts/ icons/ is precached (except dev-only)', () => {
+  const list = new Set(assets().map((a) => a.slice(2)));
+  for (const dir of ['js', 'css', 'vendor', 'fonts', 'icons']) {
+    for (const f of walk(dir)) {
+      if (EXCLUDED.has(f) || IGNORED_EXT.test(f)) continue;
+      assert.ok(list.has(f), `not precached: ${f}`);
+    }
+  }
+  for (const f of EXCLUDED) assert.ok(!list.has(f), `dev-only file must not be precached: ${f}`);
+});
+
+test('sw.js VERSION equals APP_VERSION', () => {
+  const swVer = sw.match(/const VERSION\s*=\s*'([^']+)'/)?.[1];
+  const appVer = readFileSync(join(ROOT, 'js/version.js'), 'utf8').match(/APP_VERSION\s*=\s*'([^']+)'/)?.[1];
+  assert.ok(swVer, 'VERSION not found in sw.js');
+  assert.equal(swVer, appVer);
+});
+
+test('manifest has the required fields', () => {
+  const m = JSON.parse(readFileSync(join(ROOT, 'manifest.webmanifest'), 'utf8'));
+  assert.equal(m.name, 'رجال الفجر');
+  assert.equal(m.short_name, 'رجال الفجر');
+  assert.equal(m.lang, 'ar');
+  assert.equal(m.dir, 'rtl');
+  assert.equal(m.start_url, './#/scan');
+  assert.equal(m.scope, './');
+  assert.equal(m.display, 'standalone');
+  assert.equal(m.background_color, '#0B1B33');
+  assert.equal(m.theme_color, '#0B1B33');
+  // Separate entries per purpose ("any maskable" in one entry makes some launchers crop the "any" icon).
+  for (const size of ['192x192', '512x512']) {
+    for (const purpose of ['any', 'maskable']) {
+      const ic = m.icons.find((i) => i.sizes === size && i.purpose === purpose);
+      assert.ok(ic, `icon ${size} ${purpose}`);
+      assert.ok(existsSync(join(ROOT, ic.src)), `icon file ${ic.src}`);
+    }
+  }
+  for (const ic of m.icons) assert.ok(!/\s/.test(ic.purpose || 'any'), `one purpose per entry: ${ic.src} "${ic.purpose}"`);
+});
+
+test('cache name is scoped to the app path (several apps can share a github.io origin)', () => {
+  assert.match(sw, /new URL\(self\.registration\.scope\)\.pathname/);
+  assert.match(sw, /const CACHE = PREFIX \+ VERSION/);
+  assert.ok(!/key\.startsWith\('fajr-'\)/.test(sw), 'activate must not delete other apps\' caches');
+});
+
+test('SW self-heals: a cache miss for one of the ASSETS is fetched and put back', () => {
+  assert.match(sw, /const ASSET_URLS = new Set\(ASSETS\.map\(scopeUrl\)\)/);
+  assert.match(sw, /cache\.put\(key, res\.clone\(\)\)/);
+  assert.match(sw, /hit \|\| fetchAndHeal\(event, cache, req, url\.href\)/);
+});

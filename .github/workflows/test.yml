@@ -1,0 +1,64 @@
+# Runs every automated check that needs no paid service: node unit tests, the browser unit tests in headless
+# Chrome, the offline (service worker) check, the update flow check and the accessibility audit.
+# GitHub-hosted runners are free for public repositories.
+name: tests
+
+on:
+  # pushes to main, plus pull requests (a PR branch is tested once, through pull_request)
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # ubuntu-latest ships Google Chrome; every browser script reads CHROME_BIN (default: chromium).
+      CHROME_BIN: google-chrome
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Node unit tests (pure logic, sw.js asset list, colour contrast)
+        run: npm test
+
+      - name: Browser version
+        run: "$CHROME_BIN --version"
+
+      - name: Browser unit tests (headless Chrome)
+        run: bash tests/run-browser.sh
+
+      - name: Start a static server for the app
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/server.log 2>&1 &
+          for i in $(seq 1 50); do curl -sf http://127.0.0.1:8765/index.html > /dev/null && exit 0; sleep 0.2; done
+          echo "server did not start"; exit 1
+
+      - name: Offline check (service worker precache, every route without network)
+        run: node tests/offline-check.mjs http://127.0.0.1:8765/
+
+      - name: Update flow check («يوجد تحديث» → one reload, data kept)
+        run: node tests/update-check.mjs http://127.0.0.1:8765/
+
+      - name: Accessibility audit (names, targets, focus, both themes)
+        run: ONLY=a11y node tests/e2e/verify-ui.mjs http://127.0.0.1:8765/ "$RUNNER_TEMP/verify-ui"
+
+      - name: Upload screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-ui
+          path: ${{ runner.temp }}/verify-ui
+          if-no-files-found: ignore
