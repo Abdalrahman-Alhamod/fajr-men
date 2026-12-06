@@ -13,6 +13,31 @@ export const MAX_LOGO_CHARS = 2 * 1024 * 1024;
 // use (300 students × 900 session days + photos), so the cap leaves room; it only refuses absurd files.
 export const MAX_BACKUP_BYTES = 300 * 1024 * 1024;
 
+/** Where student photos can be shown (settings.photoDisplay): scan screen, printed cards, boards/daily report, lists. */
+export const PHOTO_CONTEXTS = Object.freeze(['scan', 'cards', 'boards', 'lists']);
+
+/**
+ * settings.photoDisplay with every context present: missing or non-boolean values are `true` (photos shown).
+ * @param {unknown} v
+ * @returns {{scan: boolean, cards: boolean, boards: boolean, lists: boolean}}
+ */
+export function cleanPhotoDisplay(v) {
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  return Object.fromEntries(PHOTO_CONTEXTS.map((k) => [k, o[k] !== false]));
+}
+
+/**
+ * True for an acceptable `settings.photoDisplay` in a backup file: absent/null, or an object whose known keys
+ * hold booleans (unknown keys from a newer version are ignored).
+ * @param {unknown} v
+ * @returns {boolean}
+ */
+export function isPhotoDisplay(v) {
+  if (v == null) return true;
+  if (typeof v !== 'object' || Array.isArray(v)) return false;
+  return PHOTO_CONTEXTS.every((k) => !Object.prototype.hasOwnProperty.call(v, k) || typeof v[k] === 'boolean');
+}
+
 /**
  * True for a value acceptable as `settings.mosqueLogo` in a backup file: a base64 PNG/JPEG/WebP data URL
  * (never SVG, which can carry script) of at most MAX_LOGO_CHARS characters.
@@ -45,11 +70,12 @@ export function buildBackup({ settings = {}, students, attendance }, now = Date.
   // WhatsApp configuration of the mosque: country calling code and the customised message templates.
   const countryCode = isValidCountryCode(settings.countryCode) ? settings.countryCode : '';
   const messageTemplates = cleanTemplates(settings.messageTemplates);
+  const photoDisplay = cleanPhotoDisplay(settings.photoDisplay);
   return {
     app: 'fajr-attendance',
     version: 1,
     exportedAt: now,
-    settings: { mosqueName, mosqueLogo, primaryCalendar, hijriOffset, resetAt, countryCode, messageTemplates },
+    settings: { mosqueName, mosqueLogo, primaryCalendar, hijriOffset, resetAt, countryCode, messageTemplates, photoDisplay },
     students,
     attendance,
   };
@@ -78,6 +104,7 @@ export function validateBackup(obj) {
     if (st.mosqueLogo != null && !isLogoDataUrl(st.mosqueLogo)) return bad;
     if (st.countryCode !== undefined && !isValidCountryCode(st.countryCode)) return bad;
     if (!templatesOk(st.messageTemplates)) return bad;
+    if (!isPhotoDisplay(st.photoDisplay)) return bad;
   }
   const str = (v) => typeof v === 'string' && v.length > 0;
   const ymd = isValidYmd;

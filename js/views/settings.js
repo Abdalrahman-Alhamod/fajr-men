@@ -153,7 +153,7 @@ export async function render(root) {
     settings = s;
     lastBackupNodes = [];
     mount(page,
-      h('div', { class: 'settings-col' }, generalCard(), calendarCard(), whatsappCard(), halaqatCard(students)),
+      h('div', { class: 'settings-col' }, generalCard(), photosCard(students), calendarCard(), whatsappCard(), halaqatCard(students)),
       h('div', { class: 'settings-col' }, dataCard(), installCard(), infoCard(students, records)),
       fileInput);
     paintLastBackup();
@@ -215,6 +215,33 @@ export async function render(root) {
             label: 'الاهتزاز عند المسح', checked: settings.vibrate !== false, onChange: (v) => save({ vibrate: v }),
             hint: canVibrate ? null : 'هذا الجهاز لا يدعم الاهتزاز من المتصفح.',
           }))));
+  }
+
+  // ---------- الصور ----------
+  // Where student photos appear (settings.photoDisplay; shared, travels in backups). Off = no avatar at all there.
+  function photosCard(students) {
+    const pd = settings.photoDisplay || {};
+    const row = (key, label, hint) => {
+      const el = toggleRow({
+        label, hint, checked: pd[key] !== false,
+        onChange: (v) => { settings.photoDisplay = { ...settings.photoDisplay, [key]: v }; save({ photoDisplay: { [key]: v } }); },
+      });
+      el.querySelector('input').dataset.photo = key;
+      return el;
+    };
+    const missing = students.filter((x) => !(x.photo instanceof Blob)).length;
+    return h('div', { class: 'card', 'data-card': 'photos' },
+      cardTitle('image', 'الصور'),
+      h('p', { class: 'field-hint' }, 'اختر أين تظهر صور الطلاب. عند الإيقاف لا تظهر الصورة ولا الحرف الأول، ويتسع المكان لبقية المحتوى.'),
+      h('div', { class: 'setting-rows' },
+        row('scan', 'شاشة المسح', 'شريط النتيجة وقائمة آخر المسجَّلين'),
+        row('cards', 'البطاقات المطبوعة وصورها', 'بطاقات QR وبطاقات التعليق وصورها عالية الدقة'),
+        row('boards', 'لوحات الشرف وتقرير اليوم (الصور والمشاركة)', 'على الشاشة وفي الصور المشارَكة'),
+        row('lists', 'قوائم الطلاب والتقارير على الشاشة', 'قائمة الطلاب وصفحة الطالب وقوائم الاختيار')),
+      h('div', { class: 'photo-missing', 'data-photo-missing': String(missing) },
+        h('span', null, !students.length ? 'لا يوجد طلاب بعد'
+          : missing ? `بدون صورة: ${countLabel(missing, STUDENTS)} من ${num(students.length)}` : 'لكل الطلاب صور'),
+        missing ? h('a', { class: 'btn btn-sm', href: '#/students/photos' }, icon('camera', 18), 'إضافة الصور بسرعة') : null));
   }
 
   // ---------- شعار المسجد ----------

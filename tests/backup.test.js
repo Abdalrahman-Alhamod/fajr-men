@@ -13,7 +13,9 @@ test('buildBackup shape and excludes device-local settings', () => {
   assert.equal(b.app, 'fajr-attendance');
   assert.equal(b.version, 1);
   assert.equal(b.exportedAt, 1764633600000);
-  assert.deepEqual(Object.keys(b.settings).sort(), ['countryCode', 'hijriOffset', 'messageTemplates', 'mosqueLogo', 'mosqueName', 'primaryCalendar', 'resetAt']);
+  assert.deepEqual(Object.keys(b.settings).sort(), ['countryCode', 'hijriOffset', 'messageTemplates', 'mosqueLogo', 'mosqueName', 'photoDisplay', 'primaryCalendar', 'resetAt']);
+  assert.deepEqual(b.settings.photoDisplay, { scan: true, cards: true, boards: true, lists: true });
+  assert.ok(!('cardLayout' in b.settings) && !('cardHalaqa' in b.settings) && !('cardPunchMark' in b.settings));
   assert.equal(b.settings.countryCode, '');
   assert.deepEqual(b.settings.messageTemplates, {});
   assert.equal(b.settings.mosqueLogo, null);
@@ -195,4 +197,23 @@ test('validateBackup: impossible dates are refused (attendance date, registeredO
   const corrupt = 'الملف تالف';
   assert.equal(validateBackup({ ...valid(), students: [{ ...S, registeredOn: '2026-02-30' }] }).error, corrupt);
   assert.equal(validateBackup({ ...valid(), attendance: [{ ...A, date: '2026-13-01', id: `${A.studentId}_2026-13-01` }] }).error, corrupt);
+});
+
+test('photoDisplay: optional object of booleans in backups; older files without it stay valid', async () => {
+  const { cleanPhotoDisplay, isPhotoDisplay } = await import('../js/core/backup.js');
+  const v = (photoDisplay) => validateBackup({ ...valid(), settings: { ...valid().settings, photoDisplay } });
+  assert.deepEqual(validateBackup(valid()), { ok: true }); // no photoDisplay at all (v1.0.0 files)
+  assert.deepEqual(v(undefined), { ok: true });
+  assert.deepEqual(v(null), { ok: true });
+  assert.deepEqual(v({}), { ok: true });
+  assert.deepEqual(v({ scan: false, cards: true, boards: false, lists: true }), { ok: true });
+  assert.deepEqual(v({ cards: false, future: 'x' }), { ok: true }); // unknown keys are ignored
+  for (const bad of ['yes', 5, [], { scan: 'no' }, { lists: 0 }, { cards: null }]) {
+    assert.equal(v(bad).error, 'الملف تالف', JSON.stringify(bad));
+  }
+  assert.equal(isPhotoDisplay({ boards: true }), true);
+  assert.deepEqual(cleanPhotoDisplay(undefined), { scan: true, cards: true, boards: true, lists: true });
+  assert.deepEqual(cleanPhotoDisplay({ cards: false, scan: 'x', extra: 1 }), { scan: true, cards: false, boards: true, lists: true });
+  const b = buildBackup({ settings: { photoDisplay: { lists: false } }, students: [], attendance: [] }, 1);
+  assert.deepEqual(b.settings.photoDisplay, { scan: true, cards: true, boards: true, lists: false });
 });

@@ -1,6 +1,7 @@
 // QR card print layouts on A4 (pure geometry, millimetres; no DOM). The cards view positions every card and
 // crop mark from these numbers, both on screen (scaled preview) and in print (@page margin 0, real size).
 // Cards in a grid share their edges (one guillotine cut per line); crop marks sit in the page margins.
+// Badge layouts (kind 'badge') are portrait cards worn on a lanyard: badgeBoxes() places their content.
 
 export const PAGE_MM = Object.freeze({ w: 210, h: 297 });
 /** Printers rarely print closer than ~5 mm to the edge; every card stays ≥ 8 mm inside the page. */
@@ -11,9 +12,19 @@ const QUIET = 4; // quiet-zone modules on each side (ui/qr.js qrSvg)
 
 /**
  * key → {key, label (segmented control), title (full name), cols, rows, cardW, cardH (mm), qrMm (QR box incl.
- * quiet zone), safeMm (content inset for cutting), kind: 'card' | 'sticker', units (Arabic count words)}.
+ * quiet zone), safeMm (content inset for cutting), kind: 'badge' | 'card' | 'sticker', minQrVersion/minSymbolMm (badges), units (Arabic count words)}.
  */
 export const LAYOUTS = Object.freeze({
+  badge: Object.freeze({
+    key: 'badge', label: 'تعليق — قياسية', title: 'بطاقة تعليق — قياسية', cols: 3, rows: 3, cardW: 54, cardH: 85.6, qrMm: 37.5, safeMm: 2.6, kind: 'badge',
+    minQrVersion: 4, minSymbolMm: 30,
+    units: { one: 'بطاقة واحدة', two: 'بطاقتان', few: 'بطاقات', many: 'بطاقة' },
+  }),
+  'badge-lg': Object.freeze({
+    key: 'badge-lg', label: 'تعليق — كبيرة', title: 'بطاقة تعليق — كبيرة', cols: 2, rows: 2, cardW: 70, cardH: 100, qrMm: 50, safeMm: 3, kind: 'badge',
+    minQrVersion: 4, minSymbolMm: 40,
+    units: { one: 'بطاقة واحدة', two: 'بطاقتان', few: 'بطاقات', many: 'بطاقة' },
+  }),
   8: Object.freeze({
     key: '8', label: '٨ بطاقات', title: 'A4 — ٨ بطاقات', cols: 2, rows: 4, cardW: 95, cardH: 69, qrMm: 44, safeMm: 3, kind: 'card',
     units: { one: 'بطاقة واحدة', two: 'بطاقتان', few: 'بطاقات', many: 'بطاقة' },
@@ -27,11 +38,12 @@ export const LAYOUTS = Object.freeze({
     units: { one: 'ملصق واحد', two: 'ملصقان', few: 'ملصقات', many: 'ملصقاً' },
   }),
 });
-export const LAYOUT_KEYS = Object.freeze(['8', 'cr80', 'stickers']);
-const DEFAULT_LAYOUT = '8';
+export const LAYOUT_KEYS = Object.freeze(['badge', 'badge-lg', '8', 'cr80', 'stickers']);
+/** Layout of a new install (existing installs keep the layout stored in their settings). */
+export const DEFAULT_LAYOUT = 'badge';
 
 /**
- * The layout for a key; unknown keys fall back to the 8-card layout.
+ * The layout for a key; unknown keys fall back to the standard badge (DEFAULT_LAYOUT).
  * @param {string} key
  * @returns {import('../types.js').CardLayout}
  */
@@ -128,5 +140,74 @@ export function cropMarks(key, { single = false, count = Infinity } = {}) {
  * @returns {number}
  */
 export function qrSymbolMm(layout, modules) {
-  return (layout.qrMm * modules) / (modules + 2 * QUIET);
+  return symbolMmInBox(layout.qrMm, modules);
+}
+
+/** Height of the lanyard-safe band at the top of a badge (mm): only the punch-hole guide is drawn there. */
+export const BADGE_BAND_MM = 8;
+
+/**
+ * Content boxes of a badge (portrait lanyard card), in mm from the card's top-left corner. Shared by the printed
+ * card (views/cards.js) and the PNG (ui/board-canvas.js), so both look the same.
+ * - `photo: true`: the photo (or initials) beside a night-blue brand panel (logo + mosque name); the name runs
+ *   below at full width (standard) or beside the photo under the brand block (large, where the 40 mm QR leaves
+ *   no room for a full-width row). `photo: false` (photos turned off for cards): no photo box at all — a
+ *   full-width brand header, a bigger name and a bigger QR.
+ * - `halaqa`: room for the halaqa pill (only when it is shown and the student has one); null otherwise.
+ * @param {string} key 'badge' | 'badge-lg'
+ * @param {{photo?: boolean, halaqa?: boolean}} [opts]
+ * @returns {{band: Box, hole: Box, photo: Box|null, panel: Box, panelMode: 'column'|'header', name: Box,
+ *   nameMax: number, halaqa: Box|null, qr: Box, id: Box}} nameMax: largest name font size (mm)
+ * @typedef {{x: number, y: number, w: number, h: number}} Box
+ */
+export function badgeBoxes(key, { photo = true, halaqa = true } = {}) {
+  const L = layoutOf(key);
+  const W = L.cardW, H = L.cardH;
+  const large = L.key === 'badge-lg';
+  const p = L.safeMm;
+  const top = BADGE_BAND_MM + 0.8;
+  const band = { x: 0, y: 0, w: W, h: BADGE_BAND_MM };
+  const hole = { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 }; // standard 13 × 3 mm badge slot, centred in the band
+  const idH = large ? 2.8 : 2.6;
+  const id = { x: p, y: H - (large ? 1.6 : 1.6) - idH, w: W - 2 * p, h: idH };
+  const qrBottom = id.y - 0.2;
+  if (photo) {
+    const ph = large ? 36 : 26;
+    const ph0 = { x: W - p - ph, y: top, w: ph, h: ph };
+    const colW = ph0.x - 2.2 - p;
+    const qr = { x: (W - L.qrMm) / 2, y: qrBottom - L.qrMm, w: L.qrMm, h: L.qrMm };
+    if (large) {
+      const panel = { x: p, y: top, w: colW, h: 13.2 };
+      const hal = halaqa ? { x: p, y: top + ph - 7, w: colW, h: 7 } : null; // up to 2 lines
+      const nameY = panel.y + panel.h + 0.6;
+      const name = { x: p, y: nameY, w: colW, h: (hal ? hal.y - 0.4 : top + ph) - nameY };
+      return { band, hole, photo: ph0, panel, panelMode: 'column', name, nameMax: 6, halaqa: hal, qr, id };
+    }
+    const panel = { x: p, y: top, w: colW, h: ph };
+    const hal = halaqa ? { x: panel.x + 1, y: panel.y + panel.h - 7.2, w: panel.w - 2, h: 6 } : null; // inside the panel, 2 lines
+    const nameY = top + ph + 0.5;
+    const name = { x: p, y: nameY, w: W - 2 * p, h: qr.y - 0.2 - nameY };
+    return { band, hole, photo: ph0, panel, panelMode: 'column', name, nameMax: 5.2, halaqa: hal, qr, id };
+  }
+  // photos off: brand header across the card, then name, halaqa and a larger QR
+  const panel = { x: p, y: top, w: W - 2 * p, h: large ? 11 : 9.5 };
+  const qrMm = large ? 56 : 46;
+  const qr = { x: (W - qrMm) / 2, y: qrBottom - qrMm, w: qrMm, h: qrMm };
+  const nameY = panel.y + panel.h + 1;
+  const halH = large ? 4.6 : 4;
+  const nameH = (large ? 13 : 11) + (halaqa ? 0 : halH);
+  const name = { x: p, y: nameY, w: W - 2 * p, h: nameH };
+  const hal = halaqa ? { x: p, y: nameY + nameH + 0.4, w: W - 2 * p, h: halH } : null;
+  return { band, hole, photo: null, panel, panelMode: 'header', name, nameMax: large ? 8 : 6.5, halaqa: hal, qr, id };
+}
+
+/**
+ * Printed size (mm) of a QR symbol with `modules` modules per side in a QR box of `boxMm` (the box includes the
+ * 4-module quiet zone on each side).
+ * @param {number} boxMm
+ * @param {number} modules
+ * @returns {number}
+ */
+export function symbolMmInBox(boxMm, modules) {
+  return (boxMm * modules) / (modules + 2 * QUIET);
 }

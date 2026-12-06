@@ -5,6 +5,7 @@ import { h, icon, mount, emptyState, toast } from './ui/dom.js';
 import { createBackupBanner } from './ui/backup-banner.js';
 import { setPageTitle, getLeaveGuard, setLeaveGuard } from './ui/shell.js';
 import { logoUrl, plateClass, APP_NAME } from './ui/brand.js';
+import { setPhotoDisplay } from './ui/avatar.js';
 import { matchRoute, DEFAULT_HASH } from './routes.js';
 import { createRouter } from './router.js';
 import { registerServiceWorker } from './ui/pwa.js';
@@ -215,6 +216,7 @@ async function boot() {
   try {
     await initRepo();
     appState.settings = await getSettings();
+    setPhotoDisplay(appState.settings.photoDisplay);
   } catch (err) {
     console.error('storage unavailable', err);
     renderFatal();

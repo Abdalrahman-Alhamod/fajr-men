@@ -1194,6 +1194,15 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .is-single-page .cards-actions { grid-template-columns: minmax(0, 1fr); }
 .cards-controls { display: grid; gap: 14px; }
 .cards-layout .segmented > button { padding-inline: 8px; }
+/* five layouts: the two lanyard badges on the first row, the three A4 card layouts below */
+.cards-layout .segmented.is-block { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.cards-layout .segmented > button { grid-column: span 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cards-layout .segmented > button[data-layout^="badge"] { grid-column: span 3; }
+.cards-options { display: grid; gap: 10px; }
+.cards-options > [hidden] { display: none; }
+.cards-photo-filter { flex: 1 1 100%; flex-wrap: wrap; }
+.pick-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+.pick-item .badge { flex: none; }
 .cards-layout-hint { font-size: .8125rem; color: var(--c-muted); line-height: 1.5; }
 .cards-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .cards-filters .halaqa-filter { flex: 1 1 100%; }
@@ -1213,7 +1222,7 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 @media (max-width: 599px) { .cards-tip-extra { display: none; } }
 @media (min-width: 900px) and (max-width: 1099px) {
   .cards-controls { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
-  .cards-controls .cards-cuts { grid-column: 1 / -1; }
+  .cards-controls .cards-cuts, .cards-controls .cards-options { grid-column: 1 / -1; }
   .cards-filters .halaqa-filter { flex: 1 1 12rem; }
   .cards-actions { grid-template-columns: repeat(auto-fit, minmax(170px, max-content)); }
 }
@@ -1260,8 +1269,9 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .qr-card-mosque { color: #E8EEF7; font-weight: 500; }
 .qr-card-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3mm; padding: 3mm 4mm; min-height: 0; }
 .qr-card-info { display: grid; justify-items: start; align-content: center; gap: 1.4mm; min-width: 0; }
-.qr-card-avatar { display: inline-grid; padding: .5mm; border-radius: 50%; background: linear-gradient(135deg, #F6C35A, #F2B544 35%, #F08A6B); }
-.qr-card-avatar .avatar { width: 13mm !important; height: 13mm !important; font-size: 5.6mm !important; box-shadow: 0 0 0 .5mm #FFFFFF; color: #fff; }
+.qr-card-avatar { display: inline-grid; padding: .45mm; border-radius: 2.6mm; background: linear-gradient(135deg, #F6C35A, #F2B544 35%, #F08A6B); }
+.qr-card-avatar .avatar { width: 21mm !important; height: 21mm !important; font-size: 9mm !important; border-radius: 2.2mm; box-shadow: 0 0 0 .45mm #FFFFFF; color: #fff; }
+.qr-card-avatar .avatar img { border-radius: inherit; }
 .qr-card-name { max-inline-size: 100%; font-weight: 700; line-height: 1.28; color: #0F1E36; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .qr-card-halaqa { max-inline-size: 100%; padding: .3mm 2.2mm; border-radius: 99px; background: #FCEFD2; color: #8A5205; font-size: 2.9mm; font-weight: 600; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1284,10 +1294,62 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .layout-cr80 .qr-card-appmark { inline-size: 4.2mm; block-size: 4.2mm; border-radius: 1.1mm; }
 .layout-cr80 .qr-card-body { gap: 2.6mm; padding: 2.2mm 3.5mm; }
 .layout-cr80 .qr-card-info { gap: 1mm; }
-.layout-cr80 .qr-card-avatar .avatar { width: 9mm !important; height: 9mm !important; font-size: 4mm !important; }
+.layout-cr80 .qr-card-avatar .avatar { width: 16mm !important; height: 16mm !important; font-size: 7mm !important; border-radius: 1.8mm; }
+.layout-cr80 .qr-card-avatar { border-radius: 2.2mm; }
 .layout-cr80 .qr-card-halaqa { font-size: 2.5mm; padding-inline: 1.8mm; }
 .layout-cr80 .qr-card-id { font-size: 2.7mm; }
 .layout-cr80 .qr-card-code { inline-size: 38mm; }
+
+/* lanyard badges (portrait 54×85.6 / 70×100 mm): every part sits at a box from core/card-layouts badgeBoxes (mm,
+   inline styles), so the PNG renderer (ui/board-canvas.js drawBadge) draws the same card */
+.qr-badge { display: block; }
+.qr-badge > * { position: absolute; box-sizing: border-box; }
+.badge-band { background: #F3EEE4; }
+.badge-band::after { content: ''; position: absolute; inset-inline: 0; inset-block-end: 0; block-size: .7mm; background: linear-gradient(90deg, #F08A6B, #F2B544 50%, #F08A6B); }
+.badge-hole { position: absolute; box-sizing: border-box; border: .25mm solid #A79C8A; border-radius: 99px; background: #FFFFFF; }
+.badge-photo { border-radius: 2.4mm; padding: .5mm; background: linear-gradient(135deg, #F6C35A, #F2B544 40%, #F08A6B); }
+.badge-photo .avatar { inline-size: 100% !important; block-size: 100% !important; border-radius: 2mm; font-size: 12mm !important; color: #FFFFFF; }
+.badge-photo .avatar img { border-radius: inherit; }
+.badge-panel {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2mm; padding: 1.4mm 1.2mm;
+  border-radius: 2.4mm; background: linear-gradient(160deg, #0B1B33 0%, #1F3263 100%); color: #FFFFFF; text-align: center; overflow: hidden;
+}
+.badge-logo { flex: none; inline-size: 9mm; block-size: 9mm; padding: .5mm; border-radius: 1.8mm; object-fit: contain; background: #FFFFFF; box-sizing: border-box; box-shadow: 0 0 0 .25mm rgba(242, 181, 68, .7); }
+.badge-logo.plate-dark { background: #0B1B33; }
+.badge-logo.is-mark { padding: 0; background: none; }
+.badge-brand { max-inline-size: 100%; font-size: 2.5mm; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.badge-product { font-size: 2mm; font-weight: 600; color: #F2B544; line-height: 1.2; }
+.badge-panel.is-header { flex-direction: row; gap: 2mm; padding: 1mm 2.4mm; }
+.badge-panel.is-header .badge-logo { inline-size: 7mm; block-size: 7mm; }
+.badge-panel.is-header .badge-brand { font-size: 2.9mm; -webkit-line-clamp: 2; line-clamp: 2; }
+.badge-name { display: flex; align-items: center; justify-content: center; text-align: center; }
+.qr-badge .qr-card-name { line-height: 1.22; text-align: center; }
+.badge-halaqa { display: flex; align-items: center; justify-content: center; }
+.qr-badge .qr-card-halaqa { font-size: 2.8mm; padding: .2mm 2.4mm; }
+.layout-badge .has-photo .badge-halaqa { border-block-start: .25mm solid rgba(242, 181, 68, .55); }
+.layout-badge .has-photo .badge-halaqa .qr-card-halaqa { padding: 0; border-radius: 0; background: none; color: #F6C35A; font-size: 2.2mm; font-weight: 700;
+  line-height: 1.25; white-space: normal; text-align: center; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.layout-badge .badge-panel.has-halaqa { justify-content: flex-start; padding-block: 1.4mm 7.4mm; gap: .9mm; }
+.layout-badge .badge-panel.has-halaqa .badge-logo { inline-size: 8mm; block-size: 8mm; }
+.layout-badge .badge-panel.has-halaqa .badge-brand { -webkit-line-clamp: 2; line-clamp: 2; }
+.qr-badge .qr-card-code { inline-size: auto; }
+.qr-badge .qr-card-code svg { inline-size: 100%; block-size: 100%; }
+.qr-badge .qr-card-id { display: flex; align-items: center; justify-content: center; font-size: 2.3mm; line-height: 1; }
+/* large badge (70×100 mm) */
+.layout-badge-lg .badge-panel { gap: .6mm; padding: 1mm 1.2mm; border-radius: 2.6mm; }
+.layout-badge-lg .badge-panel.is-column .badge-logo { inline-size: 6.2mm; block-size: 6.2mm; border-radius: 1.4mm; }
+.layout-badge-lg .badge-panel.is-column .badge-brand { font-size: 2.2mm; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.25; }
+.layout-badge-lg .badge-panel.is-header .badge-logo { inline-size: 8.5mm; block-size: 8.5mm; }
+.layout-badge-lg .badge-panel.is-header .badge-brand { font-size: 3.4mm; }
+.layout-badge-lg .badge-photo { border-radius: 3mm; padding: .6mm; }
+.layout-badge-lg .badge-photo .avatar { border-radius: 2.5mm; font-size: 16mm !important; }
+.layout-badge-lg .qr-badge .qr-card-halaqa { font-size: 3mm; }
+.layout-badge-lg .has-photo .badge-halaqa .qr-card-halaqa { font-size: 2.7mm; padding: .5mm 1.6mm; border-radius: 1.6mm; background: #FCEFD2; color: #8A5205; font-weight: 700;
+  line-height: 1.25; white-space: normal; text-align: center; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.layout-badge-lg .qr-badge .qr-card-id { font-size: 2.6mm; }
 
 /* stickers (48×56 mm): QR + name only */
 .qr-sticker { grid-template-rows: auto minmax(0, 1fr); justify-items: center; padding: 3.5mm 3mm 2.5mm; }

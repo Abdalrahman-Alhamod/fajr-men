@@ -5,7 +5,7 @@ import { openDb, req, withTx } from './db.js';
 import { todayYmd, compareYmd, isValidYmd } from '../core/dates.js';
 import { newStudentId, isStudentId } from '../core/ids.js';
 import { parseStudentQr } from '../core/qr-payload.js';
-import { buildBackup, validateBackup, isLogoDataUrl, isPhotoDataUrl, MAX_LOGO_CHARS } from '../core/backup.js';
+import { buildBackup, validateBackup, isLogoDataUrl, isPhotoDataUrl, MAX_LOGO_CHARS, cleanPhotoDisplay } from '../core/backup.js';
 import { mergeData } from '../core/merge.js';
 import { planDayAttendance } from '../core/attendance.js';
 import { isValidCountryCode, cleanTemplates } from '../core/whatsapp.js';
@@ -18,15 +18,19 @@ const FUTURE = 'لا يمكن تسجيل الحضور في تاريخ لاحق';
 const DEFAULTS = Object.freeze({
   mosqueName: '', mosqueLogo: null, primaryCalendar: 'hijri', hijriOffset: 0, theme: 'auto',
   sound: true, vibrate: true, deviceId: null, lastBackupAt: null, resetAt: null,
-  cardLayout: '8', cardCutMarks: true, // QR cards page: print layout ('8' | 'cr80' | 'stickers') and crop marks
+  // QR cards page (device-local): print layout (new installs: the standard badge; existing installs keep the
+  // layout stored in their settings row), crop marks, halaqa on the card, lanyard punch-hole guide on badges.
+  cardLayout: 'badge', cardCutMarks: true, cardHalaqa: true, cardPunchMark: true,
+  // Where student photos are shown (shared, travels in backups): scan screen, printed cards, boards, lists.
+  photoDisplay: Object.freeze({ scan: true, cards: true, boards: true, lists: true }),
   // WhatsApp: country calling code ('' | 1–4 digits) for parent numbers written with a leading 0, and the
   // user's message templates ({groupDaily?, parentAbsent?, parentPresent?, parentReport?}; missing = default).
   countryCode: '', messageTemplates: null,
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
-const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates'];
+const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay'];
 
 let db = null;
 let deviceId = null;
@@ -86,7 +90,9 @@ function checkName(name) {
 async function readSettingsIn(t) {
   const row = await req(t.objectStore('settings').get(SETTINGS_KEY));
   const { key, ...rest } = row || {};
-  return { ...DEFAULTS, ...rest };
+  const s = { ...DEFAULTS, ...rest };
+  s.photoDisplay = cleanPhotoDisplay(s.photoDisplay);
+  return s;
 }
 function writeSettingsIn(t, s) {
   return req(t.objectStore('settings').put({ ...s, key: SETTINGS_KEY }));
@@ -163,6 +169,7 @@ export function saveSettings(patch = {}) {
     if ('mosqueLogo' in rest) rest.mosqueLogo = rest.mosqueLogo instanceof Blob && rest.mosqueLogo.size ? rest.mosqueLogo : null;
     if ('countryCode' in rest && !isValidCountryCode(rest.countryCode)) throw new Error('رمز الدولة غير صالح');
     if ('messageTemplates' in rest) rest.messageTemplates = cleanTemplates(rest.messageTemplates);
+    if ('photoDisplay' in rest) rest.photoDisplay = cleanPhotoDisplay({ ...cur.photoDisplay, ...(rest.photoDisplay || {}) });
     const next = { ...cur, ...rest };
     await writeSettingsIn(t, next);
     return next;

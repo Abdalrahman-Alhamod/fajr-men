@@ -8,6 +8,8 @@ import { renderCardPng, decodeLogoBitmap, CARD_PNG_WIDTH } from './board-canvas.
 import { qrMatrix } from './qr.js';
 import { fileSafe } from './share.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
+import { layoutOf } from '../core/card-layouts.js';
+import { photosShown } from './avatar.js';
 import { zipParts, crc32, uniqueNames } from '../core/zip.js';
 import { APP_NAME } from './brand.js';
 
@@ -35,13 +37,22 @@ export const ZIP_PART_MAX_CARDS = 50;
 export const ZIP_PART_MAX_BYTES = 50 * 1024 * 1024;
 
 /**
- * A student's print-grade card PNG (download, share and ZIP image).
+ * A student's print-grade card PNG (download, share and ZIP image). With a badge `layout` ('badge' | 'badge-lg')
+ * the PNG is that badge at its exact proportions (≥ 1200 px wide, ≈ 560 / 435 dpi); any other layout gives the
+ * portrait share card. `showHalaqa`, `punch` and `photo` follow the cards page options (photo: Settings → الصور).
  * @param {import('../types.js').Student} student
- * @param {{mosqueName?: string, logo?: Blob|null, logoBitmap?: ImageBitmap|null, width?: number}} [opts]
+ * @param {{mosqueName?: string, logo?: Blob|null, logoBitmap?: ImageBitmap|null, width?: number, layout?: string,
+ *   showHalaqa?: boolean, punch?: boolean, photo?: boolean}} [opts]
  * @returns {Promise<Blob>}
  */
-export function renderStudentCard(student, { mosqueName = '', logo = null, logoBitmap = null, width = CARD_PNG_WIDTH } = {}) {
-  return renderCardPng({ student, mosqueName, logo, logoBitmap, qr: qrMatrix(encodeStudentQr(student)), width });
+export function renderStudentCard(student, {
+  mosqueName = '', logo = null, logoBitmap = null, width = CARD_PNG_WIDTH, layout = '', showHalaqa = true, punch = true,
+  photo = photosShown('cards'),
+} = {}) {
+  const L = layout ? layoutOf(layout) : null;
+  const badge = L && L.kind === 'badge' ? L.key : null;
+  const qr = qrMatrix(encodeStudentQr(student), { minVersion: badge ? L.minQrVersion : 0 });
+  return renderCardPng({ student, mosqueName, logo, logoBitmap, qr, width, badge, showHalaqa, punch, photo });
 }
 
 const nextTask = () => new Promise((r) => setTimeout(r, 0));
@@ -53,13 +64,13 @@ const nextTask = () => new Promise((r) => setTimeout(r, 0));
  * @param {import('../types.js').Student[]} students
  * @param {{start?: number, names?: string[]|null, maxCards?: number, maxBytes?: number, mosqueName?: string,
  *   logo?: Blob|null, logoBitmap?: ImageBitmap|null, onProgress?: ((done: number, total: number) => void)|null,
- *   signal?: AbortSignal|null, width?: number}} [opts]
+ *   signal?: AbortSignal|null, width?: number, card?: object}} [opts] card: renderStudentCard layout options
  * @returns {Promise<{{blob: Blob, count: number, bytes: number}}>}
  * @throws {DOMException} AbortError when `signal` is aborted between two cards
  */
 export async function buildCardsZipPart(students, {
   start = 0, names = null, maxCards = Infinity, maxBytes = Infinity, mosqueName = '', logo = null, logoBitmap = null,
-  onProgress = null, signal = null, width = CARD_PNG_WIDTH,
+  onProgress = null, signal = null, width = CARD_PNG_WIDTH, card = {},
 } = {}) {
   const list = students;
   const allNames = names || uniqueNames(list.map(cardPngName));
@@ -70,7 +81,7 @@ export async function buildCardsZipPart(students, {
   const end = Math.min(list.length, start + maxCards);
   for (let i = start; i < end; i++) {
     abort();
-    const blob = await renderStudentCard(list[i], { mosqueName, logo, logoBitmap, width });
+    const blob = await renderStudentCard(list[i], { ...card, mosqueName, logo, logoBitmap, width });
     abort();
     const nameLen = new TextEncoder().encode(allNames[i]).length;
     const add = blob.size + 30 + 46 + 2 * nameLen;

@@ -2,9 +2,10 @@
 // Layout: night-to-dawn sky header with a sun rising behind a mosque silhouette, a summary line,
 // the entries (avatar grid or ranked rows) on a warm "paper" body, and a night footer.
 
-import { toArabicDigits, initials, avatarHue } from '../core/format.js';
+import { toArabicDigits, initials, avatarHue, avatarColor } from '../core/format.js';
 import { todayYmd, formatHijri, formatGreg } from '../core/dates.js';
 import { isLightLogo } from './image.js';
+import { layoutOf, badgeBoxes } from '../core/card-layouts.js';
 
 const BOARD_WIDTH = 1080;
 const W = BOARD_WIDTH;
@@ -775,15 +776,25 @@ export const CARD_PNG_WIDTH = 1200; // print-grade default (≥ 1200 px wide)
  * the avatar, name, halaqa, id and the QR code drawn module by module on whole device pixels (black on white,
  * 4-module quiet zone) so it scans reliably from a phone screen or print. Laid out on the 1080-wide board grid
  * and scaled to `width`; the QR is drawn unscaled with an integer module size, its origin on an 8-px grid.
+ * With `badge` ('badge' | 'badge-lg') the PNG is instead that lanyard badge at its exact proportions (see drawBadge).
+ * `showHalaqa` (a student without a halaqa never shows one) and `photo` (false: no photo/initials at all) follow the
+ * cards page.
  * @param {{student: import('../types.js').Student, mosqueName?: string, logo?: Blob|null, logoBitmap?: ImageBitmap|null,
- *   qr: import('../types.js').QrMatrix, width?: number}} opts logoBitmap: pre-decoded logo (bulk export)
+ *   qr: import('../types.js').QrMatrix, width?: number, badge?: string|null, showHalaqa?: boolean, punch?: boolean,
+ *   photo?: boolean}} opts logoBitmap: pre-decoded logo (bulk export)
  * @returns {Promise<Blob>} image/png
  */
-export async function renderCardPng({ student, mosqueName = '', logo = null, logoBitmap = null, qr, width = CARD_PNG_WIDTH } = {}) {
+export async function renderCardPng({
+  student, mosqueName = '', logo = null, logoBitmap = null, qr, width = CARD_PNG_WIDTH, badge = null, showHalaqa = true,
+  punch = true, photo = true,
+} = {}) {
   const own = !logoBitmap; // a caller-decoded logo (bulk export: decoded once) is not closed here
   const [, mark, logoBmp] = await Promise.all([ensureFonts(), loadBrandMark(), own ? decodeLogo(logo) : logoBitmap]);
   try {
-    return await drawCard({ student, mosqueName, qr, mark, badge: logoBadge(logo, logoBmp, mark), width });
+    if (badge) {
+      return await drawBadge({ student, mosqueName, qr, mark, logoBmp, key: badge, showHalaqa, punch, photo, width });
+    }
+    return await drawCard({ student, mosqueName, qr, mark, badge: logoBadge(logo, logoBmp, mark), width, showHalaqa, photo });
   } finally {
     if (own) logoBmp?.close?.();
   }
@@ -796,8 +807,9 @@ export async function renderCardPng({ student, mosqueName = '', logo = null, log
  */
 export function decodeLogoBitmap(blob) { return decodeLogo(blob); }
 
-async function drawCard({ student, mosqueName, qr, mark, badge, width }) {
+async function drawCard({ student, mosqueName, qr, mark, badge, width, showHalaqa = true, photo = true }) {
   const s = student || {};
+  const hal = showHalaqa ? String(s.halaqa ?? '').trim() : '';
   const k = Math.max(0.25, Math.min(4, (Number(width) || W) / W)); // layout → device px
   const head = { mosqueName, title: 'رجال الفجر', subtitle: 'بطاقة الطالب', badge, flat: true };
   const probe = document.createElement('canvas');
@@ -813,12 +825,12 @@ async function drawCard({ student, mosqueName, qr, mark, badge, width }) {
   const n = qr.size + 8;
   const cell = Math.max(1, Math.floor(CARD_QR * k / n)); // device px per module (integer)
   const qrPx = (cell * n) / k; // QR edge in layout px
-  const AV = 176;
+  const AV = photo ? 176 : 0;
   const panelTop = headerH + 8;
-  const nameTop = panelTop + 48 + AV + 34;
+  const nameTop = panelTop + (photo ? 48 + AV + 34 : 56);
   const lineH = 76;
   const pillY = nameTop + nameLines.length * lineH + 24;
-  const idY = pillY + 66;
+  const idY = hal ? pillY + 66 : pillY + 10;
   // QR origin on an 8-px grid: module edges stay on whole pixels when a phone halves/quarters the image
   // (an odd offset blurs every edge at half size, whatever the header height).
   const qrTop = Math.ceil((idY + 50) / 8) * 8;
@@ -827,7 +839,7 @@ async function drawCard({ student, mosqueName, qr, mark, badge, width }) {
   const height = panelBottom + 56 + 132;
 
   let bitmap = null;
-  if (s.photo instanceof Blob) { try { bitmap = await createImageBitmap(s.photo); } catch { bitmap = null; } }
+  if (photo && s.photo instanceof Blob) { try { bitmap = await createImageBitmap(s.photo); } catch { bitmap = null; } }
   const canvas = document.createElement('canvas');
   try {
     canvas.width = Math.round(W * k); canvas.height = Math.round(height * k);
@@ -854,18 +866,20 @@ async function drawCard({ student, mosqueName, qr, mark, badge, width }) {
     ctx.restore();
 
     const cx = W / 2;
-    drawAvatar(ctx, s, bitmap, cx, panelTop + 48 + AV / 2, AV, ['#F6C35A', '#F2B544', '#F08A6B'], true);
+    if (photo) drawAvatar(ctx, s, bitmap, cx, panelTop + 48 + AV / 2, AV, ['#F6C35A', '#F2B544', '#F08A6B'], true);
     ctx.textBaseline = 'middle';
     ctx.font = nameFont;
     nameLines.forEach((l, i) => text(ctx, l, cx, nameTop + lineH / 2 + i * lineH, { color: C.text }));
 
-    // halaqa pill
-    ctx.font = font(500, 32);
-    const hal = ellipsize(ctx, toArabicDigits(s.halaqa || 'بدون حلقة'), pw - 200);
-    const hw = ctx.measureText(hal).width + 60, hh = 58;
-    rrect(ctx, cx - hw / 2, pillY - hh / 2, hw, hh, hh / 2);
-    ctx.fillStyle = s.halaqa ? 'rgba(242, 181, 68, .18)' : '#F3EEE6'; ctx.fill();
-    text(ctx, hal, cx, pillY + 1, { color: s.halaqa ? C.accent : C.muted });
+    // halaqa pill (only when shown and the student has one)
+    if (hal) {
+      ctx.font = font(500, 32);
+      const label = ellipsize(ctx, toArabicDigits(hal), pw - 200);
+      const hw = ctx.measureText(label).width + 60, hh = 58;
+      rrect(ctx, cx - hw / 2, pillY - hh / 2, hw, hh, hh / 2);
+      ctx.fillStyle = 'rgba(242, 181, 68, .18)'; ctx.fill();
+      text(ctx, label, cx, pillY + 1, { color: C.accent });
+    }
 
     // id (literal Latin characters, never converted to Arabic digits)
     ctx.font = `700 34px ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace`;
@@ -904,4 +918,203 @@ async function drawCard({ student, mosqueName, qr, mark, badge, width }) {
   } finally {
     canvas.width = canvas.height = 0; // free the backing store now (bulk ZIP export renders hundreds)
   }
+}
+
+// ---------- lanyard badge PNG ----------
+
+const BADGE_MIN_WIDTH = 1200; // px (54 mm → ≥ 560 dpi, 70 mm → ≥ 435 dpi)
+const BADGE_NAME_LH = 1.22; // = views/cards.js
+const MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
+
+/** Lines of `s` (≤ maxLines) fitted in a w×h px box: the largest size from maxPx down to minPx; else ellipsized at minPx. */
+function fitBox(ctx, s, w, h, weight, maxPx, minPx, maxLines, lh) {
+  const step = Math.max(0.5, maxPx / 60);
+  for (let px = maxPx; px >= minPx; px -= step) {
+    ctx.font = font(weight, px);
+    const lines = wrapLines(ctx, s, w, maxLines);
+    if (!lines.some((l) => l.endsWith('…')) && lines.length * px * lh <= h) return { lines, px };
+  }
+  ctx.font = font(weight, minPx);
+  return { lines: wrapLines(ctx, s, w, maxLines), px: minPx };
+}
+
+/**
+ * A lanyard badge as a PNG, drawn from the same boxes as the printed card (core/card-layouts badgeBoxes): exact
+ * proportions, ≥ 1200 px wide, the scale chosen so every QR module is a whole number of pixels and the QR's
+ * origin sits on whole pixels (crisp when printed or scaled by a phone).
+ */
+async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHalaqa, punch, photo, width }) {
+  const s = student || {};
+  const L = layoutOf(key);
+  const hal = showHalaqa ? String(s.halaqa ?? '').trim() : '';
+  const b = badgeBoxes(L.key, { photo, halaqa: !!hal });
+  const large = L.key === 'badge-lg';
+  const n = qr.size + 8;
+  const want = Math.max(BADGE_MIN_WIDTH, Number(width) || 0) / L.cardW; // px per mm wanted
+  const cell = Math.ceil((want * b.qr.w) / n);
+  const k = (cell * n) / b.qr.w; // px per mm: the QR box is exactly cell × n px
+  const m = (mm) => mm * k;
+  let bitmap = null;
+  if (photo && s.photo instanceof Blob) { try { bitmap = await createImageBitmap(s.photo); } catch { bitmap = null; } }
+  const canvas = document.createElement('canvas');
+  try {
+    canvas.width = Math.round(m(L.cardW)); canvas.height = Math.round(m(L.cardH));
+    const ctx = canvas.getContext('2d');
+    ctx.direction = 'rtl';
+    ctx.textBaseline = 'middle';
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // lanyard band + punch-hole guide
+    ctx.fillStyle = '#F3EEE4';
+    ctx.fillRect(0, 0, canvas.width, m(b.band.h));
+    const line = ctx.createLinearGradient(0, 0, canvas.width, 0);
+    line.addColorStop(0, C.rose); line.addColorStop(0.5, C.gold); line.addColorStop(1, C.rose);
+    ctx.fillStyle = line;
+    ctx.fillRect(0, m(b.band.h - 0.7), canvas.width, m(0.7));
+    if (punch) {
+      rrect(ctx, m(b.hole.x), m(b.hole.y), m(b.hole.w), m(b.hole.h), m(b.hole.h / 2));
+      ctx.fillStyle = '#FFFFFF'; ctx.fill();
+      ctx.lineWidth = m(0.25); ctx.strokeStyle = '#A79C8A'; ctx.stroke();
+    }
+
+    // photo (or initials) in a rounded frame with a dawn edge
+    if (b.photo) {
+      const p = b.photo, r = large ? 3 : 2.4, e = large ? 0.6 : 0.5;
+      const g = ctx.createLinearGradient(m(p.x), m(p.y), m(p.x + p.w), m(p.y + p.h));
+      g.addColorStop(0, '#F6C35A'); g.addColorStop(0.4, C.gold); g.addColorStop(1, C.rose);
+      rrect(ctx, m(p.x), m(p.y), m(p.w), m(p.h), m(r));
+      ctx.fillStyle = g; ctx.fill();
+      ctx.save();
+      const ix = m(p.x + e), iy = m(p.y + e), iw = m(p.w - 2 * e), ih = m(p.h - 2 * e);
+      rrect(ctx, ix, iy, iw, ih, m(r - e)); ctx.clip();
+      if (bitmap) {
+        const sc = Math.max(iw / bitmap.width, ih / bitmap.height);
+        const dw = bitmap.width * sc, dh = bitmap.height * sc;
+        ctx.drawImage(bitmap, ix + (iw - dw) / 2, iy + (ih - dh) / 2, dw, dh);
+      } else {
+        ctx.fillStyle = avatarFill(s);
+        ctx.fillRect(ix, iy, iw, ih);
+        text(ctx, initials(s.name), ix + iw / 2, iy + ih / 2 + ih * 0.02, { f: font(700, Math.round(ih * 0.46)), color: '#FFFFFF' });
+      }
+      ctx.restore();
+    }
+
+    // brand panel: logo (or the app mark) and the mosque name
+    const P = b.panel;
+    const pg = ctx.createLinearGradient(m(P.x), m(P.y), m(P.x + P.w * 0.4), m(P.y + P.h));
+    pg.addColorStop(0, C.night); pg.addColorStop(1, '#1F3263');
+    rrect(ctx, m(P.x), m(P.y), m(P.w), m(P.h), m(large ? 2.6 : 2.4));
+    ctx.fillStyle = pg; ctx.fill();
+    const brand = mosqueName || 'رجال الفجر';
+    const drawLogo = (x, y, size) => {
+      if (logoBmp) {
+        const light = isLightLogo(logoBmp);
+        rrect(ctx, x, y, size, size, size * 0.2);
+        ctx.fillStyle = light ? C.night : '#FFFFFF'; ctx.fill();
+        const pad = size * 0.06, box = size - 2 * pad, sc = Math.min(box / logoBmp.width, box / logoBmp.height);
+        const dw = logoBmp.width * sc, dh = logoBmp.height * sc;
+        ctx.drawImage(logoBmp, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
+        rrect(ctx, x, y, size, size, size * 0.2);
+        ctx.strokeStyle = 'rgba(242, 181, 68, .7)'; ctx.lineWidth = m(0.25); ctx.stroke();
+      } else {
+        drawBrandMark(ctx, x, y, size, mark);
+      }
+    };
+    const standardHalaqaInPanel = !large && b.panelMode === 'column' && hal;
+    if (b.panelMode === 'header') {
+      const lg = m(large ? 8.5 : 7);
+      ctx.font = font(700, m(large ? 3.4 : 2.9));
+      const maxText = m(P.w - 4.8) - lg - m(2);
+      const lines = wrapLines(ctx, brand, maxText, 2);
+      const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
+      const total = lg + m(2) + tw;
+      const x0 = m(P.x + P.w / 2) + total / 2; // RTL: logo first (right)
+      drawLogo(x0 - lg, m(P.y + P.h / 2) - lg / 2, lg);
+      const lhh = m(large ? 3.4 : 2.9) * 1.3;
+      lines.forEach((l, i) => text(ctx, l, x0 - lg - m(2), m(P.y + P.h / 2) + (i - (lines.length - 1) / 2) * lhh, { color: '#FFFFFF', align: 'right' }));
+    } else {
+      const lg = m(large ? 6.2 : standardHalaqaInPanel ? 8 : 9);
+      const fs = m(large ? 2.2 : 2.5), lhh = fs * (large ? 1.25 : 1.3);
+      ctx.font = font(700, fs);
+      const lines = wrapLines(ctx, brand, m(P.w - 2.4), large ? 2 : standardHalaqaInPanel ? 2 : 3);
+      const product = !large && !hal && mosqueName ? 'رجال الفجر' : '';
+      const gap = m(large ? 0.6 : standardHalaqaInPanel ? 0.9 : 1.2);
+      const blockH = lg + gap + lines.length * lhh + (product ? gap + m(2) * 1.2 : 0);
+      const areaTop = m(P.y) + (standardHalaqaInPanel ? m(1.4) : 0);
+      const areaH = standardHalaqaInPanel ? m(P.h - 1.4 - 7.4) : m(P.h);
+      let y = standardHalaqaInPanel ? areaTop + gap : areaTop + (areaH - blockH) / 2;
+      if (standardHalaqaInPanel) y = areaTop;
+      drawLogo(m(P.x + P.w / 2) - lg / 2, y, lg);
+      y += lg + gap;
+      ctx.font = font(700, fs);
+      lines.forEach((l) => { text(ctx, l, m(P.x + P.w / 2), y + lhh / 2, { color: '#FFFFFF' }); y += lhh; });
+      if (product) text(ctx, product, m(P.x + P.w / 2), y + gap + m(1.2), { f: font(600, m(2)), color: C.gold });
+    }
+
+    // halaqa
+    if (hal && b.halaqa) {
+      const H = b.halaqa;
+      if (standardHalaqaInPanel) {
+        ctx.fillStyle = 'rgba(242, 181, 68, .55)';
+        ctx.fillRect(m(H.x), m(H.y), m(H.w), m(0.25));
+        const { lines, px } = fitBox(ctx, hal, m(H.w), m(H.h - 0.4), 700, m(2.2), m(2.2), 2, 1.25);
+        ctx.font = font(700, px);
+        lines.forEach((l, i) => text(ctx, l, m(H.x + H.w / 2), m(H.y + H.h / 2) + (i - (lines.length - 1) / 2) * px * 1.25, { color: '#F6C35A' }));
+      } else {
+        const fs = m(large ? (b.photo ? 2.7 : 3) : 2.8);
+        ctx.font = font(b.photo ? 700 : 600, fs);
+        const lines = b.photo ? wrapLines(ctx, hal, m(H.w - 3.2), 2) : [ellipsize(ctx, toArabicDigits(hal), m(H.w - 6))];
+        const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
+        const ph = lines.length * fs * 1.25 + m(b.photo ? 1 : 0.8);
+        const pw = Math.min(m(H.w), tw + m(b.photo ? 3.2 : 4.8));
+        const r = b.photo ? m(1.6) : ph / 2;
+        rrect(ctx, m(H.x + H.w / 2) - pw / 2, m(H.y + H.h / 2) - ph / 2, pw, ph, r);
+        ctx.fillStyle = '#FCEFD2'; ctx.fill();
+        lines.forEach((l, i) => text(ctx, l, m(H.x + H.w / 2), m(H.y + H.h / 2) + (i - (lines.length - 1) / 2) * fs * 1.25, { color: '#8A5205' }));
+      }
+    }
+
+    // name: largest size that fits the box in ≤ 2 lines
+    const N = b.name;
+    const fitted = fitBox(ctx, s.name || '', m(N.w - 1), m(N.h), 700, m(N.h >= 0 ? b.nameMax : 5), m(large ? 3.2 : 2.9), 2, BADGE_NAME_LH);
+    ctx.font = font(700, fitted.px);
+    const lh = fitted.px * BADGE_NAME_LH;
+    fitted.lines.forEach((l, i) => text(ctx, l, m(N.x + N.w / 2), m(N.y + N.h / 2) + (i - (fitted.lines.length - 1) / 2) * lh, { color: C.text }));
+
+    // QR on whole pixels: white box incl. the 4-module quiet zone, modules of `cell` px
+    const qx = Math.round(m(b.qr.x)), qy = Math.round(m(b.qr.y));
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(qx, qy, cell * n, cell * n);
+    ctx.fillStyle = '#000000';
+    for (let r = 0; r < qr.size; r++) {
+      for (let c = 0; c < qr.size; c++) {
+        if (qr.dark(r, c)) ctx.fillRect(qx + (c + 4) * cell, qy + (r + 4) * cell, cell, cell);
+      }
+    }
+
+    // id (Latin characters, never converted)
+    ctx.font = `700 ${m(large ? 2.6 : 2.3)}px ${MONO}`;
+    ctx.fillStyle = C.muted;
+    ctx.textAlign = 'center';
+    ctx.direction = 'ltr';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${m(0.35)}px`;
+    ctx.fillText(String(s.id ?? ''), m(b.id.x + b.id.w / 2), m(b.id.y + b.id.h / 2));
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  } finally {
+    bitmap?.close?.();
+  }
+  try {
+    return await new Promise((resolve, reject) => {
+      canvas.toBlob((bl) => (bl ? resolve(bl) : reject(new Error('تعذّر إنشاء الصورة'))), 'image/png');
+    });
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
+/** Initials background of a badge without a photo: the student's avatar colour (as on screen). */
+function avatarFill(s) {
+  return avatarColor(avatarHue(s?.id ?? s?.name ?? '')).css;
 }

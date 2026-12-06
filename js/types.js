@@ -95,7 +95,7 @@
  * @property {number} longestStreak      most consecutive session days present
  */
 
-/** @typedef {'8'|'cr80'|'stickers'} CardLayoutKey */
+/** @typedef {'badge'|'badge-lg'|'8'|'cr80'|'stickers'} CardLayoutKey */
 
 /**
  * A QR card print layout on A4 (core/card-layouts.LAYOUTS). Lengths in millimetres.
@@ -109,7 +109,9 @@
  * @property {number} cardH
  * @property {number} qrMm        QR box including its 4-module quiet zone
  * @property {number} safeMm      content inset for cutting
- * @property {'card'|'sticker'} kind
+ * @property {'badge'|'card'|'sticker'} kind
+ * @property {number} [minQrVersion]  badges: smallest QR version (keeps the quiet zone, hence the layout, fixed)
+ * @property {number} [minSymbolMm]   badges: guaranteed printed QR symbol size
  * @property {{one: string, two: string, few: string, many: string}} units  Arabic count words
  */
 
