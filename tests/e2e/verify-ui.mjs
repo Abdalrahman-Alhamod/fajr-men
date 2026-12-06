@@ -1,7 +1,7 @@
 // Dev tool: end-to-end UI verification of the running app in headless Chromium via CDP (no deps).
 // Usage: node tests/e2e/verify-ui.mjs [baseUrl=http://127.0.0.1:8765/] [outDir]
-//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate (subset of
-//   phases), MATRIX=calendars,boundaries,shapes,cards,layout (subset of the matrix phase),
+//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages (subset
+//   of phases), MATRIX=calendars,boundaries,shapes,cards,layout (subset of the matrix phase),
 //   CHROME_BIN (browser binary; default chromium).
 // Needs a static server for the repo (e.g. python3 tests/serve.py 8765), `chromium` and `pdftoppm` (poppler) to
 // rasterize the printed PDFs; without pdftoppm the run FAILS unless SKIP_PDF=1 is set.
@@ -52,6 +52,12 @@
 //          non-session day 40 days ago becomes a session day (notice first); future dates blocked (date picker,
 //          deep link, repository); the scan picker's «تسجيل لتاريخ سابق» link. Screenshots of the edit mode at
 //          390 light/dark and 1280.
+//  pages — shared boards as pages: databases of 1, 15, 16, 100 and 300 students all present today, at 15 and 10
+//          students per image (the setting): the «مشاركة» dialog of today / honor participants / honor top (ties pull
+//          in everyone) shares ceil(n/N) PNGs, each 1080 wide and ≤ 1920 tall; the renderer's pages (fed from the raw
+//          DB) hold every present student exactly once, none shortened with «…»; the WhatsApp text names them all;
+//          «إرسال كملف PDF» gives an A4 PDF with one page per image (pdfinfo), images ≥ 200 dpi (pdfimages), page 1
+//          rasterized for review. Screenshots: the dialog at 390 light/dark and 1280, the 100-student pages.
 // Prints a PASS/FAIL line per check and VERIFY:PASS / VERIFY:FAIL at the end.
 import { spawn, spawnSync } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
@@ -61,7 +67,7 @@ import { join, dirname } from 'node:path';
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir(), 'verify-ui-'));
 mkdirSync(outDir, { recursive: true });
-const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate').split(',').map((s) => s.trim()));
+const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages').split(',').map((s) => s.trim()));
 const CHROME = process.env.CHROME_BIN || 'chromium';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1155,6 +1161,15 @@ const WA_STUB = `(() => {
   window.open = (u, t, f) => { window.__wa.opens.push({ u: String(u), t, f }); return null; };
   return true; })()`;
 const waState = (b) => b.evaluate('JSON.parse(JSON.stringify(window.__wa))');
+/** Tap a WhatsApp button; on the boards / daily report it opens the «مشاركة» dialog: wait for its pages, send. */
+async function waTap(b, sel) {
+  await b.click(sel);
+  const dlg = '.modal-overlay:not(.is-leaving) .modal [data-share-pages]';
+  if (!await b.evaluate(`!!document.querySelector('#view .today-page, #view .honor-page')`)) return; // reports: shares at once
+  if (!await b.waitFor(`!!document.querySelector('${dlg} [data-action="send-wa"]:not([disabled])')`, 60000)) throw new Error('share dialog not ready');
+  await sleep(200);
+  await b.click(`${dlg} [data-action="send-wa"]`);
+}
 const waText = (u) => decodeURIComponent(String(u).split('?text=')[1] || '');
 
 async function phaseWa() {
@@ -1194,7 +1209,7 @@ async function phaseWa() {
     await b.evaluate(WA_STUB);
     const mosque = await b.evaluate(`${SETTINGS_JS}.then((s) => s.mosqueName || '')`);
 
-    await b.click('#view [data-action="wa-share"]');
+    await waTap(b, '#view [data-action="wa-share"]');
     await b.waitFor('window.__wa.shares.length === 1', 15000);
     let st = await waState(b);
     let sh = st.shares[0];
@@ -1206,7 +1221,7 @@ async function phaseWa() {
       await b.hash(hash);
       await sleep(300);
       const n = (await waState(b)).shares.length;
-      await b.click('#view [data-action="wa-share"]');
+      await waTap(b, '#view [data-action="wa-share"]');
       await b.waitFor(`window.__wa.shares.length === ${n + 1}`, 15000);
       sh = (await waState(b)).shares[n];
       check(`wa honor ${kind}: PNG + list text`, sh && sh.files[0]?.type === 'image/png' && sh.files[0].name.startsWith(kind === 'top' ? 'لوحة-الشرف-الأكثر-حضوراً' : 'لوحة-الشرف-')
@@ -1215,7 +1230,7 @@ async function phaseWa() {
 
     await b.hash('#/reports');
     let n = (await waState(b)).shares.length;
-    await b.click('#view [data-action="wa-share"]');
+    await waTap(b, '#view [data-action="wa-share"]');
     await b.waitFor(`window.__wa.shares.length === ${n + 1}`, 15000);
     sh = (await waState(b)).shares[n];
     check('wa reports: Excel file + summary text', sh && sh.files[0]?.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -1233,7 +1248,7 @@ async function phaseWa() {
     await b.evaluate('window.__waCanShare = false; true');
     await b.hash('#/today');
     let o = (await waState(b)).opens.length;
-    await b.click('#view [data-action="wa-share"]');
+    await waTap(b, '#view [data-action="wa-share"]');
     await b.waitFor(`window.__wa.opens.length === ${o + 1}`, 15000);
     st = await waState(b);
     check('wa fallback: wa.me chooser link (noopener) with the summary text', st.opens[o].u.startsWith('https://wa.me/?text=') && st.opens[o].f === 'noopener'
@@ -1922,7 +1937,7 @@ async function matrixPeriods(b, tag0, { exportExcel = true } = {}) {
         // WhatsApp payload (stubbed share): the list text names exactly the board's students
         if (!hn.wa) {
           const n = await b.evaluate('window.__cap.length');
-          await b.click('#view [data-action="wa-share"]');
+          await waTap(b, '#view [data-action="wa-share"]');
           const c = await captured(b, n);
           const names = tab === 'participants' ? model.participants(halaqa, r) : model.top(halaqa, r).map((x) => x.name);
           const v = waList(c?.text || '', tab === 'participants' ? /^• (.+)$/ : /^(?:\S+ )?[٠-٩]+\. (.+?) — /, names);
@@ -1956,7 +1971,7 @@ async function matrixPeriods(b, tag0, { exportExcel = true } = {}) {
         }
         // WhatsApp: summary text figures = DB
         const m = await b.evaluate('window.__cap.length');
-        await b.click('#view [data-action="wa-share"]');
+        await waTap(b, '#view [data-action="wa-share"]');
         const w = await captured(b, m);
         check(`${tag}: WhatsApp Excel + text (students ${want.rows.length}, sessions ${want.sessions}, ${xPct(want.avg)})`,
           w && /\.xlsx$/.test(w.name) && w.text.includes(`عدد الطلاب: ${ar(want.rows.length)}`) && w.text.includes(`أيام التحضير: ${ar(want.sessions)}`) && w.text.includes(`متوسط الحضور: ${xPct(want.avg)}`),
@@ -1981,7 +1996,7 @@ async function matrixPeriods(b, tag0, { exportExcel = true } = {}) {
         && d.count === `حضر ${ar(want.present.length)} من ${ar(want.present.length + want.absent.length)}`, `ui ${d.present.length}/${d.absent.length} «${d.count}»`);
       if (want.present.length && ymd === today) {
         const n = await b.evaluate('window.__cap.length');
-        await b.click('#view [data-action="wa-share"]');
+        await waTap(b, '#view [data-action="wa-share"]');
         const c = await captured(b, n);
         const v = waList(c?.text || '', /^[٠-٩]+\. (.+)$/, want.present, { ordered: false });
         const counted = (c?.text || '').includes(`حضر *${ar(want.present.length)}* من ${ar(want.present.length + want.absent.length)}`);
@@ -2131,7 +2146,7 @@ async function matrixShapes() {
       await sleep(300);
       n = await b.evaluate('window.__cap.length');
       if (await b.evaluate(`document.querySelector('#view [data-action="${act}"]')?.disabled`)) { texts.push(`${hash}: (disabled)`); continue; }
-      await b.click(`#view [data-action="${act}"]`);
+      await waTap(b, `#view [data-action="${act}"]`);
       c = await captured(b, n);
       texts.push(c ? c.text : `${hash}: no payload`);
     }
@@ -2582,6 +2597,183 @@ async function phaseBackdate() {
   console.log(`backdate: screenshots in ${dir}`);
 }
 
+// ---------------------------------------------------------------- phase: pages ----------------------------
+// Replaces the database: n students (seed names, numbered past 25, a few very long ones, photos on 2 of 3 of the
+// first 30), all present today.
+const PAGES_SEED = (n) => `(async () => {
+  const [{ importBackup }, { newStudentId }, { todayYmd, addDays }] = await Promise.all([
+    import('/js/data/repo.js'), import('/js/core/ids.js'), import('/js/core/dates.js')]);
+  const NAMES = ['عبدالله محمد العتيبي', 'أحمد خالد الزهراني', 'يوسف إبراهيم القحطاني', 'عمر سعيد الغامدي', 'محمد عبدالرحمن الشهري',
+    'إبراهيم ناصر الدوسري', 'خالد فهد المطيري', 'سلمان علي الحربي', 'عبدالرحمن سالم العمري', 'فيصل ماجد السبيعي',
+    'حمزة يحيى الأحمدي', 'زياد طارق البلوي', 'معاذ حسن الشمري', 'أنس عادل الجهني', 'بلال منصور العنزي',
+    'سعد عبدالعزيز الرشيدي', 'تميم وليد الثقفي', 'مصعب هشام السلمي', 'إياد سامي الخالدي', 'نواف بدر العصيمي',
+    'ريان مشعل القرني', 'عاصم جمال الفيفي', 'لؤي رائد الحازمي', 'هاشم صالح الأنصاري', 'عبدالرحمن بن عبدالعزيز بن عبدالله آل سعود'];
+  const photo = (i) => { const c = document.createElement('canvas'); c.width = c.height = 160; const x = c.getContext('2d');
+    x.fillStyle = 'hsl(' + (i * 47 % 360) + ',40%,72%)'; x.fillRect(0, 0, 160, 160); x.fillStyle = 'hsl(' + (i * 47 % 360) + ',35%,32%)';
+    x.beginPath(); x.arc(80, 62, 32, 0, 7); x.fill(); x.beginPath(); x.arc(80, 180, 70, 0, 7); x.fill(); return c.toDataURL('image/jpeg', 0.8); };
+  const t = todayYmd(), now = Date.now(), ids = new Set(), students = [], attendance = [];
+  for (let i = 0; i < ${n}; i++) {
+    const id = newStudentId(ids); ids.add(id);
+    students.push({ id, name: NAMES[i % NAMES.length] + (i >= NAMES.length ? ' ' + (i + 1) : ''), halaqa: i % 3 ? 'حلقة عمر بن الخطاب' : '',
+      parentPhone: '', birthDate: '', photo: i < 30 && i % 3 !== 2 ? photo(i) : null, registeredOn: addDays(t, -5),
+      createdAt: now, updatedAt: now, deleted: false, deviceId: 'e2e' });
+    attendance.push({ id: id + '_' + t, studentId: id, date: t, time: '05:' + String(i % 50).padStart(2, '0'), method: 'scan',
+      deviceId: 'e2e', createdAt: now, updatedAt: now, deleted: false });
+  }
+  await importBackup({ app: 'fajr-attendance', version: 1, exportedAt: now, settings: { mosqueName: 'جامع النور' }, students, attendance }, 'replace');
+  return true;
+})()`;
+const PAGES_STUB = `(() => {
+  window.__pg = { shares: [] };
+  Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
+  Object.defineProperty(navigator, 'share', { configurable: true, value: (d) => { window.__pg.shares.push({ files: [...(d.files || [])], text: d.text || '' }); return Promise.resolve(); } });
+  return true; })()`;
+const DIALOG = `.modal-overlay:not(.is-leaving) .modal [data-share-pages]`;
+
+/** Open the share dialog from `opener` and wait until the pages are rendered; returns the thumbnail count. */
+async function openPagesDialog(b, opener = '#view [data-action="wa-share"]') {
+  await b.click(opener);
+  const ok = await b.waitFor(`!!document.querySelector('${DIALOG} [data-action="send-images"]:not([disabled])')`, 120000);
+  if (!ok) throw new Error('share dialog did not get ready');
+  await sleep(250);
+  return b.evaluate(`Number(document.querySelector('${DIALOG} .share-pages-thumbs').dataset.pages)`);
+}
+/** Press a dialog action and return the new share ({files: [{name,type,size,w,h}], text}). */
+async function dialogSend(b, action, ms = 120000) {
+  const n = await b.evaluate('window.__pg.shares.length');
+  await b.click(`${DIALOG} [data-action="${action}"]`);
+  if (!await b.waitFor(`window.__pg.shares.length > ${n} || /جاهز/.test(document.querySelector('${DIALOG} [data-action="${action}"]')?.textContent || '')`, ms)) throw new Error(`no share after ${action}`);
+  if (await b.evaluate(`window.__pg.shares.length === ${n}`)) { // the PDF took longer than the tap's activation: tap again
+    await b.click(`${DIALOG} [data-action="${action}"]`);
+    await b.waitFor(`window.__pg.shares.length > ${n}`, ms);
+  }
+  return b.evaluate(`(async () => { const s = window.__pg.shares[${n}];
+    const files = await Promise.all(s.files.map(async (f) => { let w = 0, h = 0;
+      if (f.type.startsWith('image/')) { const bm = await createImageBitmap(f); w = bm.width; h = bm.height; bm.close(); }
+      return { name: f.name, type: f.type, size: f.size, w, h }; }));
+    return { files, text: s.text }; })()`);
+}
+const pageFileB64 = (b, share, i) => b.evaluate(`(async () => { const f = window.__pg.shares[${share}].files[${i}];
+  const u = new Uint8Array(await f.arrayBuffer()); let s = ''; for (let k = 0; k < u.length; k += 0x8000) s += String.fromCharCode(...u.subarray(k, k + 0x8000)); return btoa(s); })()`);
+
+/** The renderer fed from the raw DB (independent of the view): pages of today's present students at N. */
+const PLAN_FROM_DB = (kind, per) => `(async () => {
+  const [{ listStudents, listAttendance }, { planBoardPages }] = await Promise.all([import('/js/data/repo.js'), import('/js/ui/board-pages.js')]);
+  const t = (await import('/js/core/dates.js')).todayYmd();
+  const present = new Set((await listAttendance()).filter((r) => r.date === t && !r.deleted).map((r) => r.studentId));
+  const kind = ${JSON.stringify(kind)};
+  const list = (await listStudents()).filter((s) => present.has(s.id)).map((s) => (kind === 'daily' ? { student: s, line: '٥:٠٠ ص' }
+    : kind === 'top' ? { student: s, line: s.halaqa || '', rank: 1, count: 1 } : { student: s }));
+  const plan = planBoardPages({ kind, title: 'لوحة', subtitle: 'س', period: ['أ', 'ب'], mosqueName: 'جامع النور', summary: 'ملخص', progress: kind === 'daily' ? 0.5 : undefined,
+    filterLabel: 'جميع الطلاب', entries: list, perPage: ${per}, photos: true });
+  const ids = plan.pages.flatMap((p) => p.entries.map((e) => e.student.id));
+  const cut = plan.pages.flatMap((p) => p.units.flatMap((u) => (u.cells || u.rows).filter((c) => c.truncated))).length;
+  return { pages: plan.pages.length, sizes: plan.pages.map((p) => p.entries.length), maxH: Math.max(...plan.pages.map((p) => p.height)),
+    all: ids.length === present.size && new Set(ids).size === ids.length && ids.every((id) => present.has(id)), cut,
+    names: (await listStudents()).filter((s) => present.has(s.id)).map((s) => s.name) };
+})()`;
+
+async function phasePages() {
+  const dir = join(outDir, 'pages');
+  mkdirSync(dir, { recursive: true });
+  const havePdf = havePdftoppm();
+  for (const n of [1, 15, 16, 100, 300]) {
+    const b = await launch();
+    try {
+      await b.viewport(390, 844);
+      await b.goto(base + '#/today');
+      await b.settled();
+      await b.evaluate(PAGES_SEED(n));
+      await reload(b);
+      await b.evaluate(PAGES_STUB);
+      for (const per of [15, 10]) {
+        const want = Math.ceil(n / per);
+        await b.evaluate(saveSettingsJs({ studentsPerImage: per }));
+        for (const [hash, kind] of [['#/today', 'daily'], ['#/honor?tab=participants', 'participants'], ['#/honor?tab=top', 'top']]) {
+          const tag = `pages ${n} at ${per} ${kind}`;
+          await b.hash('#/scan');
+          await b.hash(hash);
+          const shown = await openPagesDialog(b);
+          const perShown = await b.evaluate(`document.querySelector('${DIALOG} .per-image-value').textContent`);
+          check(`${tag}: dialog shows ${want} image(s) at «${per}»`, shown === want && num(perShown) === per, `${shown} images, value ${perShown}`);
+          const sh = await dialogSend(b, kind === 'daily' ? 'send-wa' : 'send-images');
+          const bad = sh.files.filter((f) => f.type !== 'image/png' || f.w !== 1080 || f.h > 1920 || f.h < 400);
+          check(`${tag}: ${want} PNG(s) shared at once, each 1080 × ≤ 1920`, sh.files.length === want && !bad.length,
+            `${sh.files.length} files; ${JSON.stringify(sh.files.map((f) => `${f.w}x${f.h}`).slice(0, 8))}`);
+          if (want > 1) check(`${tag}: page file names numbered`, sh.files.every((f, i) => f.name.includes(`-${String(i + 1).padStart(String(want).length, '0')}-من-${want}.png`)), sh.files[0].name);
+          const plan = await b.evaluate(PLAN_FROM_DB(kind, per));
+          check(`${tag}: renderer pages = ${want}, every present student once (DB), no name shortened`, plan.pages === want && plan.all && plan.cut === 0 && plan.maxH <= 1920,
+            JSON.stringify({ pages: plan.pages, sizes: plan.sizes.slice(0, 6), all: plan.all, cut: plan.cut, maxH: plan.maxH }));
+          if (kind === 'daily') {
+            // numbered names (the list is shortened to fit a wa.me link: «… وN آخرون»), every one a present student
+            const listed = sh.text.split('\n').map((l) => /^[٠-٩]+\. (.+)$/.exec(l)?.[1]).filter(Boolean);
+            const rest = num(/… و([٠-٩]+) آخرون/.exec(sh.text)?.[1] || '٠') || 0;
+            const known = new Set(plan.names);
+            check(`${tag}: WhatsApp text: numbered present names + «وN آخرون» = ${n}`, listed.length + rest === n && listed.every((x) => known.has(x))
+              && sh.text.includes(`حضر *${String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d])}*`), `${listed.length} + ${rest}`);
+          }
+          await b.waitFor(`!document.querySelector('${DIALOG}')`, 5000);
+          if (n === 100 && per === 15) {
+            const k = await b.evaluate('window.__pg.shares.length - 1');
+            for (let i = 0; i < sh.files.length; i++) writeFileSync(join(dir, `${kind}-100-N15-${i + 1}.png`), Buffer.from(await pageFileB64(b, k, i), 'base64'));
+          }
+        }
+        // PDF of the daily report
+        if (n >= 16 || per === 15) {
+          await b.hash('#/scan');
+          await b.hash('#/today');
+          await openPagesDialog(b, '#view .share-btn');
+          const sh = await dialogSend(b, 'send-pdf');
+          const f = sh.files[0];
+          const k = await b.evaluate('window.__pg.shares.length - 1');
+          const file = join(dir, `today-${n}-N${per}.pdf`);
+          writeFileSync(file, Buffer.from(await pageFileB64(b, k, 0), 'base64'));
+          const info = spawnSync('pdfinfo', [file], { encoding: 'utf8' });
+          const pages = Number(/Pages:\s+(\d+)/.exec(info.stdout || '')?.[1]);
+          check(`pages ${n} at ${per}: PDF has ${want} A4 page(s)`, f?.type === 'application/pdf' && pages === want && /595\.28 x 841\.89 pts \(A4\)/.test(info.stdout) && !info.stderr.trim(),
+            `${f?.type} ${pages} pages ${(info.stderr || '').trim().slice(0, 100)}`);
+          const imgs = spawnSync('pdfimages', ['-list', file], { encoding: 'utf8' });
+          const ppi = (imgs.stdout || '').split('\n').slice(2).filter(Boolean).map((l) => l.trim().split(/\s+/)).map((c) => [Number(c[12]), Number(c[13])]);
+          check(`pages ${n} at ${per}: PDF images are JPEG ≥ 200 dpi`, ppi.length === want && ppi.every(([x, y]) => x >= 200 && y >= 200) && /jpeg/.test(imgs.stdout),
+            JSON.stringify(ppi.slice(0, 4)));
+          if (havePdf && n === 100) {
+            const r = spawnSync(PDFTOPPM, ['-r', '50', '-png', '-f', '1', '-l', '2', file, join(dir, `today-100-N${per}-pdf`)]);
+            check(`pages 100 at ${per}: PDF rasterizes`, r.status === 0);
+          }
+          await b.waitFor(`!document.querySelector('${DIALOG}')`, 5000);
+        }
+      }
+      if (n === 100) {
+        // the dialog at 390 light / dark and 1280
+        for (const conf of [CONFIGS[0], CONFIGS[1], CONFIGS[2]]) {
+          await b.viewport(conf.w, conf.h, { dark: conf.dark });
+          await b.hash('#/scan');
+          await b.hash('#/today');
+          await openPagesDialog(b);
+          await b.waitFor(`document.getAnimations().every((a) => a.playState !== 'running') && document.querySelector('${DIALOG}').closest('.modal').getBoundingClientRect().top < innerHeight - 100`, 5000);
+          await sleep(300);
+          await b.screenshot(join(dir, `dialog-${conf.name}.png`));
+          const a = await b.evaluate(`(() => { const m = document.querySelector('${DIALOG}').closest('.modal'); const r = m.getBoundingClientRect();
+            return { over: m.scrollWidth - m.clientWidth, w: r.width, latin: [...m.querySelectorAll('*')].filter((e) => !e.children.length && /[0-9]/.test(e.textContent)).map((e) => e.textContent).slice(0, 3) }; })()`);
+          check(`pages dialog ${conf.name}: no overflow, no Latin digits`, a.over <= 1 && !a.latin.length, JSON.stringify(a));
+          await b.evaluate(`document.querySelector('.modal-overlay:not(.is-leaving) .modal [data-action="close"]').click(); true`);
+          await sleep(300);
+        }
+        await b.viewport(390, 844);
+        await b.hash('#/settings');
+        await b.evaluate(`document.querySelector('#view [data-field="per-image"]').scrollIntoView({ block: 'center' }); true`);
+        await sleep(200);
+        await b.screenshot(join(dir, 'settings-per-image.png'));
+      }
+      check(`pages ${n}: no page JS errors`, !b.errors.length, b.errors.join(' | '));
+    } catch (err) {
+      check(`pages ${n}: completed without exception`, false, String(err?.stack || err));
+      await b.screenshot(join(dir, `zz-failure-${n}.png`)).catch(() => {});
+    } finally { await b.close(); }
+  }
+  console.log(`pages: images, PDFs and screenshots in ${dir}`);
+}
+
 // ---------------------------------------------------------------- main -------------------------------------
 console.log(`verify-ui: ${base} → ${outDir}`);
 try {
@@ -2593,6 +2785,7 @@ try {
   if (only.has('a11y')) await phaseA11y();
   if (only.has('matrix')) await phaseMatrix();
   if (only.has('backdate')) await phaseBackdate();
+  if (only.has('pages')) await phasePages();
 } catch (err) {
   check('verify-ui completed without exception', false, String(err?.stack || err));
 }
