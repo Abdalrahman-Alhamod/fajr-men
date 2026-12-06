@@ -92,7 +92,7 @@ export async function render(root, params = {}) {
       text: left ? `بقي بدون صورة: ${countLabel(left, STUDENTS)}${skipped ? ' (يمكنك العودة إليهم لاحقاً)' : ''}.` : 'أصبح لكل الطلاب هنا صور.',
       action: h('div', { class: 'toolbar toolbar-center' },
         h('a', { href: '#/students', class: 'btn btn-primary' }, 'قائمة الطلاب'),
-        left ? h('a', { href: '#/students/photos', class: 'btn' }, icon('camera', 18), 'متابعة الإضافة') : null,
+        left ? h('button', { type: 'button', class: 'btn', onClick: () => { page.remove(); render(root, params); } }, icon('camera', 18), 'متابعة الإضافة') : null,
         h('a', { href: '#/cards', class: 'btn' }, icon('qr', 18), 'طباعة البطاقات')),
     })));
   }
