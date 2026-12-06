@@ -4,7 +4,7 @@
 // whether a message was sent, so the app never says it was: it only tells the user what to do next.
 
 import { h, icon, modal, toast } from './dom.js';
-import { downloadBlob } from './share.js';
+import { downloadFiles } from './share.js';
 import { waLink, toIntlPhone, needsCountryCode, normalizeCountryCode, cleanPhone } from '../core/whatsapp.js';
 import { toArabicDigits } from '../core/format.js';
 
@@ -45,14 +45,15 @@ function openWhatsApp(url) {
 /**
  * Send to WhatsApp (call it straight from the tap, any rendering done beforehand):
  *  - files the platform can share → system share sheet with files + text (the text becomes the caption);
- *  - files it cannot share (desktop) → the files download, then the wa.me text link opens;
+ *  - files it cannot share (desktop) → the files download (more than 10: one ZIP `zipName`), then the wa.me
+ *    text link opens;
  *  - a failed share (not a cancel) → the files download and a sticky toast offers «فتح واتساب» (a fresh tap,
  *    since the original tap was used up and a popup would be blocked);
  *  - text only → the wa.me link opens (chat chooser, or the chat with `phone`).
- * @param {{files?: File[], text?: string, title?: string, phone?: string}} [opts] phone: international digits
+ * @param {{files?: File[], text?: string, title?: string, phone?: string, zipName?: string}} [opts] phone: international digits
  * @returns {Promise<'shared'|'opened'|'downloaded'|false>} false = the user closed the share sheet
  */
-export async function shareToWhatsApp({ files = [], text = '', title = '', phone = '' } = {}) {
+export async function shareToWhatsApp({ files = [], text = '', title = '', phone = '', zipName = 'files.zip' } = {}) {
   const list = files.filter(Boolean);
   let shareFailed = false;
   if (list.length && canShareFiles(list)) {
@@ -67,7 +68,7 @@ export async function shareToWhatsApp({ files = [], text = '', title = '', phone
     }
   }
   if (list.length) {
-    for (const f of list) downloadBlob(f, f.name || 'file');
+    await downloadFiles(list, zipName);
     if (shareFailed) {
       // The tap was used up by the failed share, so a popup now would be blocked: WhatsApp opens on a fresh tap.
       const t = toast(DOWNLOADED, 'info', {

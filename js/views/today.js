@@ -1,6 +1,6 @@
 // Daily report: pick a day (default today) and a halaqa; "حضر ١٨ من ٢٥", present students with their scan
-// time, absent students, a shareable PNG of the present board, and «إرسال عبر واتساب» (the PNG with a text
-// summary as its caption, to any chat or group the user picks).
+// time, absent students, and «مشاركة» / «إرسال عبر واتساب»: the present board as images of at most N students
+// each (or one PDF), with a text summary as the caption, to any chat or group the user picks (ui/share-pages.js).
 // «تعديل حضور هذا اليوم» (today or any past day): a checklist of every student, pre-checked = present that day;
 // saving sends only what the user changed (checked / unchecked) to repo.setDayAttendance — so a scan or a
 // cancellation made meanwhile in another tab is kept — after a confirmation when the day was not a session day or
@@ -12,9 +12,8 @@ import { h, icon, mount, modal, emptyState, toast } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
 import { onCleanup, setLeaveGuard } from '../ui/shell.js';
 import { halaqaFilter } from '../ui/period-picker.js';
-import { renderBoardPng } from '../ui/board-canvas.js';
-import { createImageShare } from '../ui/share.js';
-import { waButton, shareToWhatsApp } from '../ui/whatsapp-share.js';
+import { openSharePages } from '../ui/share-pages.js';
+import { waButton } from '../ui/whatsapp-share.js';
 import { listStudents, listAttendance, getSettings, setDayAttendance } from '../data/repo.js';
 import { dailyReport, planDayAttendance, byName } from '../core/attendance.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
@@ -48,8 +47,8 @@ export async function render(root, params = {}) {
   if (state.halaqa && !listHalaqat(students).includes(state.halaqa)) state.halaqa = null;
 
   const fmt = (ymd, c) => toArabicDigits(c === 'hijri' ? `${formatHijri(ymd, offset)}هـ` : `${formatGreg(ymd)}م`);
-  const sharer = createImageShare({ onError: () => toast('تعذّر إنشاء الصورة', 'error') });
-  onCleanup(() => sharer.dispose());
+  let shareSpec = null; // the shown day's board, for the «مشاركة» dialog
+  const share = (initial) => { if (shareSpec) openSharePages({ ...shareSpec, perPage: settings.studentsPerImage, initial }); };
 
   const page = h('section', { class: 'page today-page' });
   root.append(page);
@@ -106,7 +105,7 @@ export async function render(root, params = {}) {
     const rep = dailyReport(shown, records, ymd);
 
     if (!students.length) {
-      sharer.set(null);
+      shareSpec = null;
       mount(host, h('div', { class: 'card' }, emptyState({
         title: 'لا يوجد طلاب بعد — أضف أول طالب أو امسح بطاقته',
         action: h('a', { href: '#/scan', class: 'btn btn-primary' }, icon('scan'), 'ابدأ المسح'),
@@ -114,7 +113,7 @@ export async function render(root, params = {}) {
       return;
     }
     if (!rep.isSessionDay) {
-      sharer.set(null);
+      shareSpec = null;
       mount(host, h('div', { class: 'card' }, emptyState({
         title: NO_SESSION,
         text: ymd === today ? 'امسح بطاقات الطلاب لتسجيل حضور اليوم.' : 'إن كان فيه تحضير فسجّل حاضريه، أو اختر يوماً آخر.',
@@ -130,10 +129,12 @@ export async function render(root, params = {}) {
     const rate = total ? nPresent / total : null;
     const filterLabel = filterLabelOf(state.halaqa);
 
-    sharer.set(nPresent ? {
+    shareSpec = nPresent ? {
+      heading: 'مشاركة تقرير اليوم',
       filename: `تقرير-الفجر-${ymd}.png`,
       title: `حضور صلاة الفجر — ${fmt(ymd, cal)}`,
-      render: () => renderBoardPng({
+      onPerPage: (n) => { settings.studentsPerImage = n; },
+      board: {
         kind: 'daily',
         title: 'حضور صلاة الفجر',
         subtitle: `يوم ${DAY_NAMES[weekday(ymd)]}`,
@@ -145,7 +146,7 @@ export async function render(root, params = {}) {
         progress: rate ?? 0,
         dateLabel: `${fmt(today, cal)} — ${fmt(today, other)}`,
         entries: rep.present.map((p) => ({ student: p.student, line: formatTime(p.time) })),
-      }),
+      },
       waText: dailySummaryText({
         template: templatesOf(settings).groupDaily,
         mosqueName: settings.mosqueName || '',
@@ -155,18 +156,12 @@ export async function render(root, params = {}) {
         absent: rep.absent.map((x) => x.name),
         total,
       }),
-    } : null);
+    } : null;
 
     const shareBtn = h('button', {
-      type: 'button', class: 'btn btn-primary share-btn', disabled: !nPresent,
-      onClick: (e) => sharer.share(e.currentTarget),
-    }, icon('share'), 'مشاركة كصورة');
-    const waBtn = waButton({
-      'data-action': 'wa-share', disabled: !nPresent,
-      onClick: (e) => sharer.run(e.currentTarget, (blob, s) => shareToWhatsApp({
-        files: [new File([blob], s.filename, { type: blob.type || 'image/png' })], text: s.waText, title: s.title,
-      })),
-    });
+      type: 'button', class: 'btn btn-primary share-btn', disabled: !nPresent, onClick: () => share('images'),
+    }, icon('share'), 'مشاركة');
+    const waBtn = waButton({ 'data-action': 'wa-share', disabled: !nPresent, onClick: () => share('wa') });
 
     const pct = rate === null ? 0 : Math.round(rate * 100);
     const summary = h('div', { class: 'card day-summary' },
@@ -230,7 +225,7 @@ export async function render(root, params = {}) {
     const was = new Set(dailyReport(live, records, ymd).present.map((p) => p.student.id));
     const checked = new Set(was);
     let query = '';
-    sharer.set(null);
+    shareSpec = null;
     setNavLocked(true);
 
     const search = h('input', {

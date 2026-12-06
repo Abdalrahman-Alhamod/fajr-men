@@ -179,7 +179,7 @@ test('today view: counter, present tiles, absent list; non-session day message',
     assert(root.querySelector('.day-count-text').textContent.replace(/\s+/g, ' ').includes('حضر ٢ من ٣'), root.querySelector('.day-count-text').textContent);
     assertEqual(root.querySelectorAll('.present-tile').length, 2);
     assertEqual(root.querySelectorAll('.absent-list .list-item').length, 1);
-    assert(root.textContent.includes('مشاركة كصورة'));
+    assert(root.querySelector('.share-btn').textContent.includes('مشاركة'));
     assert(root.querySelector('[aria-label="اليوم التالي"]').disabled, 'next day disabled on today');
     root.querySelector('[aria-label="اليوم السابق"]').click(); // yesterday: only AB23CD
     assert(root.querySelector('.day-count-text').textContent.replace(/\s+/g, ' ').includes('حضر ١ من ٣'));

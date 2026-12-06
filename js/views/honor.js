@@ -1,15 +1,16 @@
 // Honor boards: "المشاركون" (everyone with ≥1 Fajr in the period, alphabetical) and "الأكثر حضوراً"
 // (top 10 by days, ties share a rank). Week/month period + halaqa filter; on-screen board styled like the
-// shareable PNG; «إرسال عبر واتساب» sends the PNG with the list as text (any chat or group).
+// shared images; «مشاركة» / «إرسال عبر واتساب» send the board as images of at most N students each (or one
+// PDF) with the list as text (any chat or group; ui/share-pages.js).
 
-import { h, icon, mount, emptyState, toast } from '../ui/dom.js';
+import { h, icon, mount, emptyState } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
-import { onCleanup } from '../ui/shell.js';
 import { periodPicker, halaqaFilter, monthTitle, spanLabel } from '../ui/period-picker.js';
-import { renderBoardPng, dayUnit, MOSQUE_PATH, WINDOWS_PATH, ART_BOX } from '../ui/board-canvas.js';
-import { createImageShare, fileSafe } from '../ui/share.js';
+import { dayUnit, MOSQUE_PATH, WINDOWS_PATH, ART_BOX } from '../ui/board-canvas.js';
+import { fileSafe } from '../ui/share.js';
+import { openSharePages } from '../ui/share-pages.js';
 import { logoUrl, plateClass } from '../ui/brand.js';
-import { waButton, shareToWhatsApp } from '../ui/whatsapp-share.js';
+import { waButton } from '../ui/whatsapp-share.js';
 import { listStudents, listAttendance, getSettings } from '../data/repo.js';
 import { participants, topAttendees } from '../core/honor.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
@@ -70,8 +71,8 @@ export async function render(root, params = {}) {
   if (!state.value) state.value = state.kind === 'week' ? weekRange(today) : monthOf(today, cal, calOffset);
   if (state.halaqa && !listHalaqat(students).includes(state.halaqa)) state.halaqa = null;
 
-  const sharer = createImageShare({ onError: () => toast('تعذّر إنشاء الصورة', 'error') });
-  onCleanup(() => sharer.dispose());
+  let shareSpec = null; // the shown board, for the «مشاركة» dialog
+  const share = (initial) => { if (shareSpec) openSharePages({ ...shareSpec, perPage: settings.studentsPerImage, initial }); };
 
   const page = h('section', { class: 'page honor-page' });
   root.append(page);
@@ -95,15 +96,8 @@ export async function render(root, params = {}) {
     onChange: ({ kind, value }) => { state.kind = kind; state.value = value; paint(); },
   });
   const filter = halaqaFilter(students, state.halaqa, (v) => { state.halaqa = v; paint(); });
-  const shareBtn = h('button', {
-    type: 'button', class: 'btn btn-primary share-btn', onClick: (e) => sharer.share(e.currentTarget),
-  }, icon('share'), 'مشاركة كصورة');
-  const waBtn = waButton({
-    'data-action': 'wa-share',
-    onClick: (e) => sharer.run(e.currentTarget, (blob, s) => shareToWhatsApp({
-      files: [new File([blob], s.filename, { type: blob.type || 'image/png' })], text: s.waText, title: s.title,
-    })),
-  });
+  const shareBtn = h('button', { type: 'button', class: 'btn btn-primary share-btn', onClick: () => share('images') }, icon('share'), 'مشاركة');
+  const waBtn = waButton({ 'data-action': 'wa-share', onClick: () => share('wa') });
 
   picker.append(filter); // second row of the picker: week/month toggle + halaqa filter
   page.append(tabs, h('div', { class: 'card honor-controls' }, picker, h('div', { class: 'share-actions' }, waBtn, shareBtn)));
@@ -141,10 +135,12 @@ export async function render(root, params = {}) {
 
     shareBtn.disabled = !list.length;
     waBtn.disabled = !list.length;
-    sharer.set(list.length ? {
+    shareSpec = list.length ? {
+      heading: 'مشاركة لوحة الشرف',
+      onPerPage: (n) => { settings.studentsPerImage = n; },
       filename: `${isTop ? 'لوحة-الشرف-الأكثر-حضوراً' : 'لوحة-الشرف'}-${fileSafe(lines[0])}.png`,
       title: `لوحة الشرف — ${tab.label} — ${lines[0]}`,
-      render: () => renderBoardPng({
+      board: {
         kind: isTop ? 'top' : 'participants',
         title: 'لوحة الشرف',
         subtitle: tab.subtitle,
@@ -155,7 +151,7 @@ export async function render(root, params = {}) {
         summary,
         dateLabel: toArabicDigits(`${formatHijri(today, offset)}هـ — ${formatGreg(today)}م`),
         entries: list.map((x) => ({ student: x.student, rank: x.rank, count: x.count, line: showHalaqa ? x.student.halaqa || '' : '' })),
-      }),
+      },
       waText: honorText({
         kind: isTop ? 'top' : 'participants',
         mosqueName: settings.mosqueName || '',
@@ -163,7 +159,7 @@ export async function render(root, params = {}) {
         filterLabel,
         entries: list.map((x) => ({ name: x.student.name, rank: x.rank, count: x.count })),
       }),
-    } : null);
+    } : null;
 
     const head = h('div', { class: 'board-head' },
       h('div', { class: 'board-sky', 'aria-hidden': 'true' }),

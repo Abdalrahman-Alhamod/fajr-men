@@ -1626,3 +1626,38 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .qp-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; inline-size: 100%; }
 .qp-actions > [hidden] { display: none; }
 .qp-status { min-block-size: 1.5em; font-weight: 600; color: var(--c-present-text); }
+
+/* ---------- share dialog (boards / daily report as pages) + «عدد الطلاب في كل صورة» ---------- */
+.per-image { display: grid; gap: 4px; }
+.per-image-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.per-image-row { display: flex; align-items: center; gap: 6px; }
+.per-image-range { flex: 1; min-inline-size: 0; block-size: var(--tap); accent-color: var(--c-gold); cursor: pointer; }
+.per-image-step { flex: none; }
+.per-image-value {
+  flex: none; min-inline-size: 3ch; padding: 4px 10px; border-radius: var(--r-pill); text-align: center;
+  font-size: 1.25rem; font-weight: 700; color: var(--c-text); background: var(--c-gold-soft); border: 1px solid var(--c-border);
+}
+.modal-share .modal-body { color: var(--c-text); }
+.modal-share .field-hint { color: var(--c-muted); }
+.share-pages { display: grid; gap: 12px; }
+.share-pages-status { font-weight: 600; min-block-size: 1.5em; }
+.share-pages-thumbs {
+  display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 10px; margin: 0; list-style: none;
+  scroll-snap-type: x proximity; overscroll-behavior-x: contain;
+}
+.share-pages-thumbs:empty { display: none; }
+.share-pages-thumbs li { position: relative; flex: none; scroll-snap-align: start; }
+.share-pages-thumbs img {
+  display: block; inline-size: 108px; block-size: auto; border-radius: 10px; border: 1px solid var(--c-border);
+  box-shadow: var(--shadow-1); background: var(--c-surface-2);
+}
+.share-pages-num {
+  position: absolute; inset-block-start: 6px; inset-inline-end: 6px; min-inline-size: 26px; padding: 1px 7px; border-radius: var(--r-pill);
+  font-size: .8125rem; font-weight: 700; text-align: center; color: var(--c-on-accent); background: var(--c-gold);
+}
+.share-pages-actions { display: grid; gap: 10px; }
+.share-pages-actions .btn { inline-size: 100%; }
+.share-pages-actions .btn[aria-busy="true"] { cursor: progress; opacity: .7; }
+@media (min-width: 600px) {
+  .modal.modal-share { max-width: 560px; }
+}

@@ -77,6 +77,12 @@ async function seed() {
   await repo.markPresent('AB23CD', addDays(t, -1), 'manual', new Date());
 }
 
+/** In the open «مشاركة» dialog: wait until the pages are rendered, then press `action` (send-wa | send-images | send-pdf). */
+async function sendFromDialog(action = 'send-wa') {
+  const btn = await waitFor(() => { const b = topModal()?.querySelector(`[data-action="${action}"]`); return b && !b.disabled ? b : null; }, `dialog ${action}`, 15000);
+  btn.click();
+}
+
 const png = () => new File([new Uint8Array([137, 80, 78, 71])], 'a.png', { type: 'image/png' });
 
 // ---------------------------------------------------------------- shareToWhatsApp -------------------------
@@ -188,7 +194,7 @@ test('askCountryCode: Enter submits a valid code', async () => {
 
 // ---------------------------------------------------------------- view buttons ----------------------------
 
-test('today view: «إرسال عبر واتساب» shares the daily PNG with the summary text', async () => {
+test('today view: «إرسال عبر واتساب» opens the share dialog, then shares the daily PNG with the summary text', async () => {
   await withDb(async (root) => {
     await seed();
     const { render } = await import('../../js/views/today.js');
@@ -196,9 +202,10 @@ test('today view: «إرسال عبر واتساب» shares the daily PNG with t
     const btn = root.querySelector('[data-action="wa-share"]');
     assert(btn && !btn.disabled && btn.textContent.includes('إرسال عبر واتساب'), 'button');
     assert(btn.classList.contains('btn-wa') && btn.querySelector('svg.icon'), 'styled with icon');
-    assert(root.textContent.includes('مشاركة كصورة'), 'existing share kept');
+    assert(root.querySelector('.share-btn')?.textContent.includes('مشاركة'), 'share button kept');
     await withStubs({}, async (s) => {
       btn.click();
+      await sendFromDialog('send-wa');
       await waitFor(() => s.shares.length, 'share call', 15000);
       const d = s.shares[0];
       assertEqual(d.files.length, 1);
@@ -209,6 +216,7 @@ test('today view: «إرسال عبر واتساب» shares the daily PNG with t
       assert(d.text.includes('حضر *٢* من ٣'), d.text);
       assert(d.text.includes('يوسف أحمد') && d.text.includes('بلال سالم'));
       assert(!d.text.includes('عمر خالد'), 'absentee not named');
+      await waitFor(() => !topModal(), 'dialog closed after sending');
     });
   });
 });
@@ -221,6 +229,7 @@ test('today view: custom group header template is used', async () => {
     await render(root);
     await withStubs({ canShare: false }, async (s) => {
       root.querySelector('[data-action="wa-share"]').click();
+      await sendFromDialog('send-wa');
       await waitFor(() => s.opens.length, 'open', 15000);
       assertEqual(textOf(s.opens[0].url).split('\n')[0], 'مجموعة جامع النور: ٢');
       assertEqual(s.downloads, [`تقرير-الفجر-${todayYmd()}.png`]);
@@ -242,12 +251,15 @@ test('honor view: participants and top boards send the PNG + list text', async (
     assert(root.querySelector('.board-tile'), 'participants shown');
     await withStubs({}, async (s) => {
       root.querySelector('[data-action="wa-share"]').click();
+      await sendFromDialog('send-wa');
       await waitFor(() => s.shares.length, 'share', 15000);
       assert(s.shares[0].files[0].name.startsWith('لوحة-الشرف-'), s.shares[0].files[0].name);
       assert(s.shares[0].text.includes('المشاركون في صلاة الفجر') && s.shares[0].text.includes('• يوسف أحمد'), s.shares[0].text);
+      await waitFor(() => !topModal(), 'dialog closed');
       root.querySelector('[data-tab="top"]').click();
       await sleep(50);
       root.querySelector('[data-action="wa-share"]').click();
+      await sendFromDialog('send-wa');
       await waitFor(() => s.shares.length === 2, 'second share', 15000);
       assert(s.shares[1].files[0].name.startsWith('لوحة-الشرف-الأكثر-حضوراً'), s.shares[1].files[0].name);
       assert(s.shares[1].text.includes('🥇 ١. يوسف أحمد — يومان'), s.shares[1].text);

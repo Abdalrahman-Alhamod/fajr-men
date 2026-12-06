@@ -228,8 +228,7 @@ function logoBadge(logo, bitmap, mark) {
  * white (dark and colourful logos, also with transparency, stay legible on the night sky) or night blue for
  * light logos (white/cream/gold), which would fade on white. The app-mark fallback fills the plate.
  */
-function drawLogoBadge(ctx, badge, cx, flat = false) {
-  const { top, size } = LOGO_BADGE;
+function drawLogoBadge(ctx, badge, cx, flat = false, top = LOGO_BADGE.top, size = LOGO_BADGE.size) {
   const x = cx - size / 2, r = size * 0.24;
   const plate = badge.light ? C.night : '#FFFFFF';
   if (!flat) {
@@ -631,8 +630,7 @@ function drawBrandMark(ctx, x, y, size, img) {
   ctx.restore();
 }
 
-function drawFooter(ctx, o, top) {
-  const h = 132;
+function drawFooter(ctx, o, top, h = 132) {
   if (o.flat) ctx.fillStyle = C.night;
   else {
     const bg = ctx.createLinearGradient(0, top, 0, top + h);
@@ -645,9 +643,10 @@ function drawFooter(ctx, o, top) {
   ctx.fillStyle = line;
   ctx.fillRect(0, top, W, 5);
   const cy = top + h / 2 + 2;
-  drawBrandMark(ctx, W - M - 64, cy - 32, 64, o.mark);
+  const mk = h >= 120 ? 64 : 56;
+  drawBrandMark(ctx, W - M - mk, cy - mk / 2, mk, o.mark);
   ctx.textBaseline = 'middle';
-  text(ctx, o.footerText || 'سُجّل بتطبيق رجال الفجر', W - M - 64 - 22, cy, { f: font(500, 30), color: '#EEF2F8', align: 'right' });
+  text(ctx, o.footerText || 'سُجّل بتطبيق رجال الفجر', W - M - mk - 22, cy, { f: font(500, 30), color: '#EEF2F8', align: 'right' });
   text(ctx, o.dateLabel || defaultDateLabel(), M, cy, { f: font(400, 26), color: '#A3B4CC', align: 'left', maxW: 470 });
   return top + h;
 }
@@ -1121,3 +1120,9 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
 function avatarFill(s) {
   return avatarColor(avatarHue(s?.id ?? s?.name ?? '')).css;
 }
+
+// Drawing pieces shared with the paged boards (board-pages.js): same palette, fonts, avatars, medals, header art.
+export {
+  W as BOARD_W, M as BOARD_M, C as BOARD_COLORS, font, rrect, text, ellipsize, wrapLines, ensureFonts, decodeLogo, logoBadge,
+  drawLogoBadge, drawStars, drawCrescent, drawOrnament, drawAvatar, drawMedal, drawSummary, drawFooter, cardShadow, MEDALS,
+};

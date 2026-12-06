@@ -1,5 +1,7 @@
 // Share a generated file through the system share sheet (phones), or download it (desktop / fallback).
 
+import { zipParts, crc32, uniqueNames } from '../core/zip.js';
+
 /**
  * Filesystem-friendly name from an Arabic label: spaces → '-', path/reserved, control, zero-width and bidi
  * control characters dropped (a name from a QR code must not reorder or hide parts of the file name).
@@ -64,6 +66,51 @@ export async function shareOrDownload(blob, filename, title = '') {
     }
   }
   downloadBlob(blob, filename);
+  return 'downloaded';
+}
+
+/** More files than this are downloaded as one ZIP instead of one by one (browsers ask before many downloads). */
+export const MAX_SEPARATE_DOWNLOADS = 10;
+
+/**
+ * Download several files: one by one up to MAX_SEPARATE_DOWNLOADS, else packed in one store-only ZIP `zipName`.
+ * @param {File[]} files
+ * @param {string} zipName
+ * @returns {Promise<'files'|'zip'>}
+ */
+export async function downloadFiles(files, zipName) {
+  if (files.length <= MAX_SEPARATE_DOWNLOADS) {
+    for (const f of files) downloadBlob(f, f.name || 'file');
+    return 'files';
+  }
+  const names = uniqueNames(files.map((f, i) => f.name || `file-${i + 1}`));
+  const entries = await Promise.all(files.map(async (f, i) => {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    return { name: names[i], data: f, crc: crc32(bytes), size: bytes.length };
+  }));
+  downloadBlob(new Blob(zipParts(entries), { type: 'application/zip' }), zipName);
+  return 'zip';
+}
+
+/**
+ * Share several files at once through the system share sheet (phones: e.g. a WhatsApp album), else download
+ * them (see downloadFiles). Same results as shareOrDownload.
+ * @param {File[]} files
+ * @param {{title?: string, zipName?: string}} [opts]
+ * @returns {Promise<'shared'|'downloaded'|false>}
+ */
+export async function shareFiles(files, { title = '', zipName = 'files.zip' } = {}) {
+  let ok = false;
+  try { ok = !!(navigator.share && navigator.canShare && navigator.canShare({ files })); } catch { ok = false; }
+  if (ok) {
+    try {
+      await navigator.share({ files, title });
+      return 'shared';
+    } catch (err) {
+      if (err && err.name === 'AbortError') return false;
+    }
+  }
+  await downloadFiles(files, zipName);
   return 'downloaded';
 }
 

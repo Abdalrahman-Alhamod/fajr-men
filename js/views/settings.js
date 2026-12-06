@@ -1,5 +1,5 @@
 // Settings: عام (name, logo, theme, sound, vibration) · التقويم (primary month, Hijri offset) · واتساب (country
-// code, message templates) · الحلقات (rename/merge) · البيانات (backup, restore replace/merge, reset with auto-backup) · تثبيت التطبيق · معلومات.
+// code, students per shared image, message templates) · الحلقات (rename/merge) · البيانات (backup, restore replace/merge, reset with auto-backup) · تثبيت التطبيق · معلومات.
 // Every change saves immediately; app.js hears 'fajr:settings' and re-applies theme/branding.
 // Does not import app.js (that would boot the app inside the browser tests).
 
@@ -21,6 +21,8 @@ import { listHalaqat } from '../core/search.js';
 import { todayYmd, formatHijri, formatGreg } from '../core/dates.js';
 import { toArabicDigits, countLabel, formatTime } from '../core/format.js';
 import { APP_VERSION } from '../version.js';
+import { PER_IMAGE } from '../core/pages.js';
+import { perImageControl } from '../ui/share-pages.js';
 
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const RECORDS = { one: 'سجل حضور واحد', two: 'سجلا حضور', few: 'سجلات حضور', many: 'سجل حضور' };
@@ -373,10 +375,28 @@ export async function render(root) {
       cardTitle('whatsapp', 'واتساب'),
       h('div', { class: 'form-fields' },
         countryCodeField(),
+        perImageField(),
         h('p', { class: 'notice wa-groups-note' }, icon('users', 18),
           h('span', null, h('strong', null, 'الإرسال إلى مجموعة: '),
             'اضغط «إرسال عبر واتساب» في تقرير اليوم أو لوحة الشرف أو التقارير، ثم اختر المجموعة (مثل مجموعة الحلقة أو أولياء الأمور) من قائمة واتساب. لا يستطيع أي تطبيق النشر في مجموعة تلقائياً، فالاختيار والإرسال يكونان منك.')),
         templatesField()));
+  }
+
+  // Students per shared image (settings.studentsPerImage, 5–40; also adjustable in the share dialog).
+  function perImageField() {
+    let timer = 0;
+    const control = perImageControl({
+      value: settings.studentsPerImage,
+      onChange: (n) => {
+        settings.studentsPerImage = n;
+        clearTimeout(timer);
+        timer = setTimeout(() => { timer = 0; save({ studentsPerImage: n }); }, 300);
+      },
+    });
+    onCleanup(() => { if (timer) { clearTimeout(timer); save({ studentsPerImage: settings.studentsPerImage }); } });
+    return h('div', { class: 'field per-image-field', 'data-field': 'per-image' },
+      control.el,
+      h('span', { class: 'field-hint' }, `تُرسل لوحات الشرف وتقرير اليوم في عدة صور بهذا العدد على الأكثر (من ${num(PER_IMAGE.min)} إلى ${num(PER_IMAGE.max)}، والافتراضي ${num(PER_IMAGE.def)})، فتبقى الأسماء واضحة بعد ضغط واتساب. يمكن تغييره أيضاً في نافذة المشاركة.`));
   }
 
   function countryCodeField() {
