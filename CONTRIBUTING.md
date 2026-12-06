@@ -32,7 +32,7 @@ use DevTools → Application → Service workers → "Update on reload", or a pr
 |---|---|---|
 | Always | `npm test` | all pass (pure logic, `sw.js` asset list/version, colour contrast) |
 | Always | `bash tests/run-browser.sh` | `RESULT:PASS` |
-| UI changes | `node tests/e2e/verify-ui.mjs http://127.0.0.1:8000/` (`ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate`) | `VERIFY:PASS`; look at the screenshots it saves |
+| UI changes | `node tests/e2e/verify-ui.mjs http://127.0.0.1:8000/` (`ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages`) | `VERIFY:PASS`; look at the screenshots it saves |
 | Service worker / boot changes | `node tests/offline-check.mjs http://127.0.0.1:8000/` and `node tests/update-check.mjs http://127.0.0.1:8000/` | `OFFLINE:PASS`, `UPDATE:PASS` |
 | Data-path / list changes | `node tests/perf/perf.mjs http://127.0.0.1:8000/` | `PERF:PASS` (≤ 300 ms per screen, 1000 students × 365 days) — see the warning below |
 | Print / cards changes | `node tests/e2e/firefox-print.mjs` | every QR decoded |

@@ -61,6 +61,8 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/card-layouts.js` | A4 card layouts in millimetres: slots, crop marks, pages, printed QR size. |
 | `core/whatsapp.js` | wa.me links, phone normalization to international digits, message templates and message texts. |
 | `core/zip.js` | Store-only ZIP writer (CRC-32, UTF-8 names, Blob parts). |
+| `core/pdf.js` | Minimal PDF 1.4 writer: one baseline JPEG per page embedded as-is (DCTDecode), fitted in A4 margins, classic xref. |
+| `core/pages.js` | `settings.studentsPerImage` (5–40, default 15: clean/validate), pagination, «١ من ٣» labels, page file names. |
 | `core/format.js` | Arabic digits, plural phrases, percent, 12-hour time, avatar colours (WCAG contrast helper). |
 | **data** | |
 | `data/db.js` | `openDb` (schema v1; another tab's upgrade closes the connection and calls back), `req`, `withTx` (resolves only after commit; aborts on throw). |
@@ -71,8 +73,10 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `ui/period-picker.js` | Week/month picker in both calendars, halaqa filter select. |
 | `ui/avatar.js`, `ui/image.js`, `ui/brand.js` | Avatars, photo/logo normalization, the shared logo object URL. |
 | `ui/board-canvas.js` | Canvas renderer of the honor boards, the daily board and the QR card PNG. |
+| `ui/board-pages.js` | The shared boards / daily report as pages: ≤ N students each, 1080 × ≤ 1920 px, names ≥ 34 px (PNG, or JPEG at 2× for the PDF). |
+| `ui/share-pages.js` | «مشاركة» dialog: «عدد الطلاب في كل صورة» control, page previews, WhatsApp album + text, share sheet, PDF. |
 | `ui/qr.js`, `ui/scanner.js`, `ui/feedback.js` | QR generation (SVG/matrix), camera scanning, beeps/vibration with iOS unlock. |
-| `ui/share.js`, `ui/whatsapp-share.js` | Web Share / download, pre-rendered images for share buttons, WhatsApp flows. |
+| `ui/share.js`, `ui/whatsapp-share.js` | Web Share / download (several files at once; a ZIP beyond 10 downloads), pre-rendered images for share buttons, WhatsApp flows. |
 | `ui/excel.js` | SheetJS workbooks (RTL, column widths) and file names. |
 | `ui/card-export.js` | Card PNGs and bounded ZIP parts. |
 | `ui/backup-flow.js`, `ui/backup-banner.js` | Backup now, safeguard backup before destructive actions, the 7-day reminder. |
@@ -116,7 +120,8 @@ back-dated entry has no real time), `method` (`scan` | `manual`), `deviceId`, `c
 `messageTemplates` (only the templates that differ from the defaults), `photoDisplay` (`{scan, cards, boards, lists}`
 booleans, all `true` by default: where student photos appear; a context turned off renders no avatar at all —
 `ui/avatar.avatar(student, size, context)` returns null — and the layout reflows; merge keeps this device's value,
-replace takes the file's). **Device-local** (never in a backup, kept on
+replace takes the file's), `studentsPerImage` (5–40, default 15: students per shared board image; same merge/replace
+rules; files without it stay valid). **Device-local** (never in a backup, kept on
 replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout` (new installs: `badge`),
 `cardCutMarks`, `cardHalaqa`, `cardPunchMark`. Settings missing from a stored row (e.g. a v1.0.0 row) take their
 defaults on read (`readSettingsIn`), so new keys never need a migration. The theme is
@@ -228,8 +233,12 @@ Browsers only open the share sheet (`navigator.share`), start a download or open
 (a tap), and iOS Safari is strict about it. Rendering a board PNG or building a backup can take longer than that
 activation lasts, so the app prepares the payload *before* the tap:
 
-- `createImageShare()` pre-renders the current board/day PNG ~600 ms after the view settles; the share button awaits
-  that cached promise (normally already resolved).
+- The «مشاركة» dialog (`ui/share-pages.js`) renders the board/day pages when it opens (and again when «عدد الطلاب في
+  كل صورة» changes); its send buttons stay disabled until the images are ready, so the tap that sends them is fresh.
+  The PDF is built on its first tap; if that took longer than the activation (`navigator.userActivation.isActive`),
+  the button reads «ملف PDF جاهز — اضغط للإرسال» and a second tap shares it.
+- `createImageShare()` pre-renders the single card PNG ~600 ms after the view settles; the share button awaits that
+  cached promise (normally already resolved).
 - `prepareBackup()` starts exporting while a confirmation dialog is open; the share happens on the confirm tap.
 - The Excel file is built synchronously inside the tap (`fullReportFile`).
 - If a share still fails (lost activation, platform refusal), the file is downloaded instead; a cancelled share sheet
@@ -240,13 +249,13 @@ WhatsApp (`ui/whatsapp-share.js`, `core/whatsapp.js`) is only a share target —
 
 | Action | Mechanism |
 |---|---|
-| Image/file + caption to any chat or **group** (daily report, honor boards, reports Excel, single card) | System share sheet with `{files, text}` → the user picks WhatsApp, then the chat/group. |
+| Image/file + caption to any chat or **group** (daily report, honor boards, reports Excel, single card) | System share sheet with `{files, text}` → the user picks WhatsApp, then the chat/group. Boards and the daily report go through the «مشاركة» dialog (`ui/share-pages.js`): all their pages in one share (an album), or one PDF. |
 | Same on desktop / browsers that cannot share files | The file downloads, then `https://wa.me/?text=…` opens WhatsApp Web/Desktop to pick the chat; the user attaches the file. |
 | Text to any chat or group (student report) | `https://wa.me/?text=…` (chat chooser). |
 | Message to a parent | `https://wa.me/<international digits>?text=…`. Local numbers (`05…`) use `settings.countryCode`; if it is empty the app asks once and saves it. |
 
 The app never claims a message was sent (it cannot know). Long lists are cut to fit a 4000-character wa.me link
-(«… و٢٠ آخرون»); the image carries the full list. Group messages name the present students only (absentees are
+(«… و٢٠ آخرون»); the images carry the full list. Group messages name the present students only (absentees are
 counted, never named). Templates support `{اسم_الطالب} {اسم_المسجد} {التاريخ} {الفترة} {عدد_الحضور} {عدد_الغياب}
 {النسبة} {الحلقة}`; values are inserted as plain text and never re-expanded. Posting into a group automatically is
 impossible without WhatsApp's paid Business API, so the app does not pretend to (the user guide explains the chooser).

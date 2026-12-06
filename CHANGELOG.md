@@ -25,8 +25,18 @@ All notable changes to «رجال الفجر» are documented here. The format f
 - **Students without photos:** «بدون صورة (ن)» / «بصورة (ن)» filters on the students list (combined with search and
   halaqa) and on the cards page and its picker; the count in Settings → الصور; **«إضافة الصور بسرعة»** steps through
   students without a photo one at a time and saves each photo immediately.
+- **Boards and the daily report shared as pages:** at most N students per image («عدد الطلاب في كل صورة»,
+  `settings.studentsPerImage`, 5–40, default 15; in Settings → واتساب and in the new «مشاركة» dialog, carried in
+  backups, optional in older files). Pages are 1080 px wide and never taller than 1920 px, names at ≥ 34 px; page 1
+  has the full header and the summary, the others a compact header; every page of a series shows «١ من ٣». All pages
+  go out at once (a WhatsApp album; «إرسال عبر واتساب» adds the text summary as caption); without file sharing they
+  download, as one ZIP beyond 10 files. The dialog previews the pages.
+- **«إرسال كملف PDF»:** the same pages as one A4 PDF (one page per image, JPEG at ≥ 280 dpi) built without libraries
+  (`js/core/pdf.js`); WhatsApp sends it as a document, uncompressed.
 
 ### Changed
+- «مشاركة كصورة» on the daily report and the honor boards is now «مشاركة» and opens the share dialog; the single tall
+  board image is no longer shared (with many students WhatsApp's compression made it unreadable).
 - Landscape cards («٨ بطاقات», «بطاقة بنكية»): the photo is noticeably larger (21 / 16 mm rounded square instead of a
   13 / 9 mm circle); QR sizes unchanged.
 
