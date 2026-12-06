@@ -32,7 +32,7 @@ try {
   await send('browsingContext.navigate', { context: ctx, url: `${base}?seed=1#/cards`, wait: 'complete' });
   await sleep(4000);
   const k = 200 / 25.4;
-  for (const L of ['8', 'cr80', 'stickers']) {
+  for (const L of layouts.LAYOUT_KEYS) {
     await ev(`document.querySelector('[data-layout="${L}"]').click(); true`);
     await sleep(2000);
     const busy = await ev(`String(!!document.querySelector('.card-sheets[aria-busy]'))`);
@@ -51,7 +51,7 @@ try {
       }
     }
     const pages = spawnSync('pdfinfo', [pdf], { encoding: 'utf8' }).stdout.match(/Pages:\s+(\d+)/)?.[1];
-    const ok = Number(pages) === Math.ceil(25 / per) && got.length === 25 && new Set(got).size === 25 && minMm >= 25;
+    const ok = Number(pages) === Math.ceil(25 / per) && got.length === 25 && new Set(got).size === 25 && minMm >= (layouts.layoutOf(L).minSymbolMm || 25);
     if (!ok) failed++;
     console.log(`${ok ? 'PASS' : 'FAIL'} firefox ${L}: busy=${busy.value} pages=${pages} (want ${Math.ceil(25 / per)}) decoded=${got.length} unique=${new Set(got).size} minQR=${minMm.toFixed(1)}mm`);
   }
