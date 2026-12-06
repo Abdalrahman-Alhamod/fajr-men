@@ -145,7 +145,7 @@ export async function render(root, params = {}) {
         summary: `حضر ${toArabicDigits(nPresent)} من ${toArabicDigits(total)}`,
         progress: rate ?? 0,
         dateLabel: `${fmt(today, cal)} — ${fmt(today, other)}`,
-        entries: rep.present.map((p) => ({ student: p.student, line: formatTime(p.time) })),
+        entries: rep.present.map((p) => ({ student: p.student, line: settings.shareTime === false ? '' : formatTime(p.time) })), // Settings → واتساب: arrival time on/off
       },
       waText: dailySummaryText({
         template: templatesOf(settings).groupDaily,

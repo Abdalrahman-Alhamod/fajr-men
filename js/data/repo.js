@@ -22,7 +22,7 @@ const DEFAULTS = Object.freeze({
   sound: true, vibrate: true, deviceId: null, lastBackupAt: null, resetAt: null,
   // QR cards page (device-local): print layout (new installs: the standard badge; existing installs keep the
   // layout stored in their settings row), crop marks, halaqa on the card, lanyard punch-hole guide on badges.
-  cardLayout: 'badge', cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false,
+  cardLayout: 'badge', cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false, shareTime: true,
   // Where student photos are shown (shared, travels in backups): scan screen, printed cards, boards, lists.
   photoDisplay: Object.freeze({ scan: true, cards: true, boards: true, lists: true }),
   // Students per shared board/report image (shared, travels in backups; 5–40, see js/core/pages.js).
@@ -32,7 +32,7 @@ const DEFAULTS = Object.freeze({
   countryCode: '', messageTemplates: null, socialLinks: null,
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'shareTime'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
 const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
 

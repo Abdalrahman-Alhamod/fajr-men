@@ -377,6 +377,12 @@ export async function render(root) {
       h('div', { class: 'form-fields' },
         countryCodeField(),
         perImageField(),
+        toggleRow({
+          label: 'إظهار ساعة الوصول في تقرير اليوم المشارَك',
+          hint: 'عند الإيقاف تُنشر صور تقرير اليوم بالأسماء فقط، دون ساعة وصول كل طالب.',
+          checked: settings.shareTime !== false,
+          onChange: (v) => save({ shareTime: v }).then((next) => { if (next) settings.shareTime = next.shareTime; }),
+        }),
         h('p', { class: 'notice wa-groups-note' }, icon('users', 18),
           h('span', null, h('strong', null, 'الإرسال إلى مجموعة: '),
             'اضغط «إرسال عبر واتساب» في تقرير اليوم أو لوحة الشرف أو التقارير، ثم اختر المجموعة (مثل مجموعة الحلقة أو أولياء الأمور) من قائمة واتساب. لا يستطيع أي تطبيق النشر في مجموعة تلقائياً، فالاختيار والإرسال يكونان منك.')),
