@@ -48,8 +48,9 @@
 
 /**
  * App settings: one row `{key: 'app', ...}` in the IndexedDB store `settings` (repo.getSettings fills defaults).
- * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks) never go into a
- * backup file and survive a replace-restore.
+ * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks, cardHalaqa,
+ * cardPunchMark, cardBack, shareTime, shareNames, waAllNames) never go into a backup file and survive a
+ * replace-restore.
  * @typedef {object} Settings
  * @property {string} mosqueName                 shown on boards, reports, cards, Excel title
  * @property {Blob|null} mosqueLogo              ≤ 512 px square PNG (ui/image.normalizeLogo)
@@ -67,6 +68,14 @@
  * @property {MessageTemplates|null} messageTemplates
  * @property {{scan: boolean, cards: boolean, boards: boolean, lists: boolean}} photoDisplay where photos show (shared)
  * @property {number} studentsPerImage           students per shared board/report image, 5–40 (shared; default 15)
+ * @property {{whatsapp: string, telegram: string, facebook: string, phone: string}} socialLinks mosque contacts
+ *   printed as QR codes on the card back ('' when unset; shared)
+ * @property {boolean} cardHalaqa                halaqa line on the printed cards (local; default true)
+ * @property {boolean} cardPunchMark             punch-hole guide on lanyard badges (local; default true)
+ * @property {boolean} cardBack                  print the card back pages with the socialLinks QR codes (local; default false)
+ * @property {boolean} shareTime                 arrival time on the shared daily report images (local; default true)
+ * @property {'full'|'short'|'first'} shareNames names in shared images and messages (local; default 'full')
+ * @property {boolean} waAllNames                every name in the WhatsApp message, no «… و٣٠ آخرون» (local; default false)
  */
 
 /**
@@ -78,7 +87,8 @@
  * @property {number} exportedAt   epoch ms
  * @property {{mosqueName?: string, mosqueLogo?: string|null, primaryCalendar?: 'hijri'|'greg',
  *   hijriOffset?: -1|0|1, resetAt?: number|null, countryCode?: string,
- *   messageTemplates?: MessageTemplates, photoDisplay?: object, studentsPerImage?: number}} [settings]
+ *   messageTemplates?: MessageTemplates, photoDisplay?: object, studentsPerImage?: number,
+ *   socialLinks?: object}} [settings]
  * @property {Array<Omit<Student, 'photo'> & {photo: string|null}>} students
  * @property {Attendance[]} attendance
  */

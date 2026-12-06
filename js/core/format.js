@@ -122,7 +122,7 @@ export function avatarColor(hue) {
 }
 const avatarColors = new Map();
 
-/** How names appear in shared posts (Settings → واتساب): full name, first + last, or first name only. */
+/** How names appear in shared posts (Settings → المنشورات): full name, first + last, or first name only. */
 export const NAME_STYLES = Object.freeze(['full', 'short', 'first']);
 const JOINS_NEXT = new Set(['عبد', 'عبدال', 'أبو', 'ابو', 'أبي', 'ابي', 'ابن', 'بن', 'بنت', 'آل', 'ال', 'ذو', 'أم', 'ام']);
 

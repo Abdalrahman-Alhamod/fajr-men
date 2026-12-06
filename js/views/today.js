@@ -129,7 +129,7 @@ export async function render(root, params = {}) {
     const rate = total ? nPresent / total : null;
     const filterLabel = filterLabelOf(state.halaqa);
 
-    const postName = (n) => nameInStyle(n, settings.shareNames); // Settings → واتساب: names in posts
+    const postName = (n) => nameInStyle(n, settings.shareNames); // Settings → المنشورات: names in posts
     shareSpec = nPresent ? {
       heading: 'مشاركة تقرير اليوم',
       filename: `تقرير-الفجر-${ymd}.png`,
@@ -146,7 +146,7 @@ export async function render(root, params = {}) {
         summary: `حضر ${toArabicDigits(nPresent)} من ${toArabicDigits(total)}`,
         progress: rate ?? 0,
         dateLabel: `${fmt(today, cal)} — ${fmt(today, other)}`,
-        entries: rep.present.map((p) => ({ student: { ...p.student, name: postName(p.student.name) }, line: settings.shareTime === false ? '' : formatTime(p.time) })), // Settings → واتساب: arrival time on/off
+        entries: rep.present.map((p) => ({ student: { ...p.student, name: postName(p.student.name) }, line: settings.shareTime === false ? '' : formatTime(p.time) })), // Settings → المنشورات: arrival time on/off
       },
       waText: dailySummaryText({
         template: templatesOf(settings).groupDaily,

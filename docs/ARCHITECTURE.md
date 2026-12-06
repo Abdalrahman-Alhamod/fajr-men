@@ -74,7 +74,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `ui/period-picker.js` | Week/month picker in both calendars, halaqa filter select. |
 | `ui/avatar.js`, `ui/image.js`, `ui/brand.js` | Avatars, photo/logo normalization, the shared logo object URL. |
 | `ui/board-canvas.js` | Canvas renderer of the honor boards, the daily board and the QR card PNG. |
-| `ui/board-pages.js` | The shared boards / daily report as pages: ≤ N students each, 1080 × ≤ 1920 px, names ≥ 34 px (PNG, or JPEG at 2× for the PDF). |
+| `ui/board-pages.js` | The shared boards / daily report as pages: ≤ N students each, 1080 × ≤ 1920 px, names ≥ 34 px (JPEG at quality 0.92 for sharing, JPEG at 2× for the PDF). |
 | `ui/share-pages.js` | «مشاركة» dialog: «عدد الطلاب في كل صورة» control, page previews, WhatsApp album + text, share sheet, PDF. |
 | `ui/qr.js`, `ui/scanner.js`, `ui/feedback.js` | QR generation (SVG/matrix), camera scanning, beeps/vibration with iOS unlock. |
 | `ui/share.js`, `ui/whatsapp-share.js` | Web Share / download (several files at once; a ZIP beyond 10 downloads), pre-rendered images for share buttons, WhatsApp flows. |
@@ -126,7 +126,7 @@ rules; files without it stay valid), `socialLinks` (`{whatsapp, telegram, facebo
 `''` when unset: the mosque contacts printed as QR codes on the card back; files without it stay valid; merge fills
 only the links empty on this device, replace takes the file's). **Device-local** (never in a backup, kept on
 replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout` (new installs: `badge`),
-`cardCutMarks`, `cardHalaqa`, `cardPunchMark`. Settings missing from a stored row (e.g. a v1.0.0 row) take their
+`cardCutMarks`, `cardHalaqa`, `cardPunchMark`, `cardBack`, `shareTime`, `shareNames`, `waAllNames`. Settings missing from a stored row (e.g. a v1.0.0 row) take their
 defaults on read (`readSettingsIn`), so new keys never need a migration. The theme is
 also mirrored in `localStorage['fajr-theme']` so `index.html` can paint the right theme before the app boots.
 

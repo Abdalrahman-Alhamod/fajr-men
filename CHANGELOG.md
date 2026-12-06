@@ -12,11 +12,11 @@ All notable changes to «رجال الفجر» are documented here. The format f
 ## [1.1.2] — 2026-12-06
 
 ### Added
-- Settings → واتساب: «إظهار ساعة الوصول في تقرير اليوم المشارَك» — turn it off to share the daily report images
+- Settings → المنشورات: «إظهار ساعة الوصول في تقرير اليوم المشارَك» — turn it off to share the daily report images
   (and PDF) with names only.
-- Settings → واتساب: «الأسماء في المنشورات» — full names, first and last name, or first name only in the shared
+- Settings → المنشورات: «الأسماء في المنشورات» — full names, first and last name, or first name only in the shared
   images and WhatsApp messages (compound names such as «عبد الرحمن» stay whole).
-- Settings → واتساب: «كل الأسماء في رسالة واتساب» — the daily report and honor board messages list every name
+- Settings → المنشورات: «كل الأسماء في رسالة واتساب» — the daily report and honor board messages list every name
   in one message instead of shortening long lists to «… و٣٠ آخرون»; a message too long for a wa.me link is
   copied to the clipboard and WhatsApp opens without it.
 
@@ -32,6 +32,10 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 ### Fixed
 - A browser test compared the settings page with a fixed version string; it now reads `APP_VERSION`.
+- Card back: a contact number written in the local form (leading 0) with no country code set printed a QR code
+  that WhatsApp could not open; it is now left off the card, and Settings → «الصور والبطاقات» warns under the
+  number to set the country code or write it in the international form.
+- Cards: the page count under the title now includes the back pages when «طباعة الوجه الخلفي» is on.
 
 ## [1.1.1] — 2026-12-06
 
