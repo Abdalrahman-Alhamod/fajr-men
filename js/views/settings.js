@@ -23,6 +23,7 @@ import { toArabicDigits, countLabel, formatTime } from '../core/format.js';
 import { APP_VERSION } from '../version.js';
 import { PER_IMAGE } from '../core/pages.js';
 import { perImageControl } from '../ui/share-pages.js';
+import { SOCIAL_KEYS, MAX_SOCIAL_CHARS, cleanSocialLinks } from '../core/social.js';
 
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const RECORDS = { one: 'سجل حضور واحد', two: 'سجلا حضور', few: 'سجلات حضور', many: 'سجل حضور' };
@@ -155,7 +156,7 @@ export async function render(root) {
     settings = s;
     lastBackupNodes = [];
     mount(page,
-      h('div', { class: 'settings-col' }, generalCard(), photosCard(students), calendarCard(), whatsappCard(), halaqatCard(students)),
+      h('div', { class: 'settings-col' }, generalCard(), photosCard(students), calendarCard(), whatsappCard(), socialCard(), halaqatCard(students)),
       h('div', { class: 'settings-col' }, dataCard(), installCard(), infoCard(students, records)),
       fileInput);
     paintLastBackup();
@@ -380,6 +381,52 @@ export async function render(root) {
           h('span', null, h('strong', null, 'الإرسال إلى مجموعة: '),
             'اضغط «إرسال عبر واتساب» في تقرير اليوم أو لوحة الشرف أو التقارير، ثم اختر المجموعة (مثل مجموعة الحلقة أو أولياء الأمور) من قائمة واتساب. لا يستطيع أي تطبيق النشر في مجموعة تلقائياً، فالاختيار والإرسال يكونان منك.')),
         templatesField()));
+  }
+
+  // ---------- الوجه الخلفي للبطاقات: روابط المسجد (رموز QR على ظهر البطاقات) ----------
+  function socialCard() {
+    const fields = [
+      { key: 'whatsapp', label: 'رابط مجموعة واتساب', placeholder: 'https://chat.whatsapp.com/…' },
+      { key: 'telegram', label: 'رابط أو معرّف تيليجرام', placeholder: '@mosque' },
+      { key: 'facebook', label: 'رابط صفحة فيسبوك', placeholder: 'https://facebook.com/…' },
+      { key: 'phone', label: 'رقم واتساب للتواصل مع المسجد', placeholder: '05xxxxxxxx', inputmode: 'tel', type: 'tel' },
+    ];
+    const inputs = {};
+    let timer = 0;
+    const current = () => {
+      const out = {};
+      for (const k of SOCIAL_KEYS) out[k] = inputs[k].value.trim().slice(0, MAX_SOCIAL_CHARS);
+      return out;
+    };
+    const flush = () => {
+      clearTimeout(timer);
+      timer = 0;
+      const next = current();
+      const prev = cleanSocialLinks(settings.socialLinks);
+      if (SOCIAL_KEYS.every((k) => next[k] === prev[k])) return;
+      settings.socialLinks = next;
+      save({ socialLinks: next });
+    };
+    const rows = fields.map((f) => {
+      const id = `set-social-${f.key}-${++uid}`;
+      const input = h('input', {
+        id, class: 'input input-ltr', type: f.type || 'text', dir: 'ltr', autocomplete: 'off',
+        maxlength: String(MAX_SOCIAL_CHARS), placeholder: f.placeholder,
+        value: cleanSocialLinks(settings.socialLinks)[f.key], 'data-social': f.key,
+        ...(f.inputmode ? { inputmode: f.inputmode } : {}),
+      });
+      input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(flush, 600); });
+      input.addEventListener('change', flush);
+      input.addEventListener('blur', () => { if (timer) flush(); });
+      inputs[f.key] = input;
+      return h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, f.label), input);
+    });
+    onCleanup(() => { if (timer) flush(); });
+    return h('div', { class: 'card social-settings', 'data-card': 'social' },
+      cardTitle('qr', 'الوجه الخلفي للبطاقات'),
+      h('div', { class: 'form-fields' },
+        ...rows,
+        h('p', { class: 'field-hint' }, 'تُطبع رموز QR لهذه الروابط على ظهر البطاقات (فعّل «طباعة الوجه الخلفي» في صفحة البطاقات). اترك الحقل فارغاً لإخفائه.')));
   }
 
   // Students per shared image (settings.studentsPerImage, 5–40; also adjustable in the share dialog).

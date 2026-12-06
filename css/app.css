@@ -1351,6 +1351,32 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .layout-badge-lg .qr-badge .qr-card-id { font-size: 2.6mm; }
 
+/* card back (Settings → «الوجه الخلفي للبطاقات»): the mosque's contact QR codes, mirrored behind every card */
+.qr-back { display: flex; flex-direction: column; align-items: stretch; padding: 0; }
+.qr-back .back-band { position: relative; flex: none; block-size: 8mm; margin-block-end: .8mm; }
+.back-head {
+  flex: none; display: flex; align-items: center; justify-content: center; gap: 2mm; padding: 1mm 3mm; min-width: 0;
+  background: linear-gradient(160deg, #0B1B33 0%, #1F3263 100%); color: #FFFFFF; box-sizing: border-box;
+}
+.qr-back.is-badge .back-head { margin-inline: 2.6mm; border-radius: 2.4mm; }
+.back-logo { flex: none; inline-size: 6.5mm; block-size: 6.5mm; padding: .4mm; border-radius: 1.4mm; object-fit: contain; background: #FFFFFF; box-sizing: border-box; }
+.back-logo.plate-dark { background: #0B1B33; box-shadow: 0 0 0 .25mm rgba(242, 181, 68, .7); }
+.back-logo.is-mark { padding: 0; background: none; }
+.back-brand { min-width: 0; font-size: 2.6mm; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; text-align: center;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.back-title { flex: none; margin: 1.2mm 0 .6mm; text-align: center; font-size: 3mm; font-weight: 700; color: #8A5205; line-height: 1.3; }
+.back-grid { flex: 1 1 auto; min-block-size: 0; display: grid; align-content: space-evenly; justify-items: center; gap: 1.2mm 1mm; padding: 0 2.6mm 2.4mm; }
+.back-item { display: flex; flex-direction: column; align-items: center; gap: .5mm; min-width: 0; max-inline-size: 100%; }
+.back-qr { line-height: 0; background: #FFFFFF; }
+.back-qr svg { display: block; inline-size: 100%; block-size: 100%; }
+.back-label { font-size: 2.6mm; font-weight: 700; color: #0F1E36; line-height: 1.2; white-space: nowrap; }
+.back-caption { max-inline-size: 100%; font-size: 2.1mm; font-weight: 600; color: #56657C; line-height: 1.2; font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.back-phone .back-caption { font-size: 2.6mm; color: #0F1E36; letter-spacing: .02em; }
+.back-whatsapp .back-label, .back-phone .back-label { color: #128C4B; }
+.back-telegram .back-label { color: #1C7DB5; }
+.back-facebook .back-label { color: #1F4FA8; }
+
 /* stickers (48×56 mm): QR + name only */
 .qr-sticker { grid-template-rows: auto minmax(0, 1fr); justify-items: center; padding: 3.5mm 3mm 2.5mm; }
 .qr-sticker .qr-card-code { inline-size: 38mm; }
@@ -1555,6 +1581,17 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
   /* 296.5 mm: a hair under the page so rounding never spills a blank page (cards end ≥ 8 mm above the edge) */
   .sheet-frame > .card-sheet, .is-single .sheet-frame > .card-sheet { position: relative; transform: none; block-size: 296.5mm; break-after: page; page-break-after: always; }
   .sheet-frame:last-child > .card-sheet { break-after: auto; page-break-after: auto; }
+  /* The sheets must start exactly at the top of the paper: anything printed above them (a banner, a toast, a
+     dialog, a margin) pushes the bottom row across the page break, where its card is cut or moved. */
+  html:has(.cards-page), body:has(.cards-page) { margin: 0 !important; padding: 0 !important; block-size: auto !important; min-block-size: 0 !important; overflow: visible !important; }
+  body:has(.cards-page) > :not(#shell), body:has(.cards-page) .main-col > :not(.view), body:has(.cards-page) .shell > :not(.main-col) { display: none !important; }
+  body:has(.cards-page) :is(.shell, .main-col, .view, .view-inner, .cards-page, .card-sheets, .sheet-frame) {
+    margin: 0 !important; padding: 0 !important; border: 0 !important; gap: 0 !important; min-block-size: 0 !important; block-size: auto !important;
+    overflow: visible !important; transform: none !important; contain: none !important;
+  }
+  .cards-page > :not(.card-sheets) { display: none !important; }
+  .sheet-frame > .card-sheet, .is-single .sheet-frame > .card-sheet { overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
+  .qr-card, .qr-card * { break-inside: auto; }
 }
 
 /* ---------- view: install guide ---------- */

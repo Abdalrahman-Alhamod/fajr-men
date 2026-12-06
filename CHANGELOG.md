@@ -34,15 +34,21 @@ All notable changes to «رجال الفجر» are documented here. The format f
   beyond 10 files. The dialog previews the pages (small JPEG thumbnails) and cancels rendering when closed.
 - **«إرسال كملف PDF»:** the same pages as one A4 PDF (one page per image, JPEG at ≥ 280 dpi) built without libraries
   (`js/core/pdf.js`); WhatsApp sends it as a document, uncompressed.
+- **Card back side** («طباعة الوجه الخلفي» on the cards page): up to 4 QR codes with the mosque's contacts — WhatsApp
+  group, Telegram, Facebook and a WhatsApp contact number — set in Settings → «الوجه الخلفي للبطاقات»
+  (`settings.socialLinks`, `js/core/social.js`, carried in backups, optional in older files; merge fills only links
+  that are empty on this device). Each back page follows its front page, for double-sided printing (flip on long edge).
 
 ### Changed
 - «مشاركة كصورة» on the daily report and the honor boards is now «مشاركة» and opens the share dialog; the single tall
   board image is no longer shared (with many students WhatsApp's compression made it unreadable).
 - Landscape cards («٨ بطاقات», «بطاقة بنكية»): the photo is noticeably larger (21 / 16 mm rounded square instead of a
   13 / 9 mm circle); QR sizes unchanged.
+- Long mosque names now fit on badges (shrunk and wrapped instead of being cut off).
 
 ### Fixed
 - A student without a halaqa no longer shows «بدون حلقة» on printed cards or card images.
+- Print hardening: every card sheet always starts at the top of a new page (no sheet split across pages or pushed down).
 
 ## [1.0.0] — 2026-12-03
 

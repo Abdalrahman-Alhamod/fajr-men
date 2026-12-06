@@ -5,7 +5,7 @@
 import { toArabicDigits, initials, avatarHue, avatarColor } from '../core/format.js';
 import { todayYmd, formatHijri, formatGreg } from '../core/dates.js';
 import { isLightLogo } from './image.js';
-import { layoutOf, badgeBoxes } from '../core/card-layouts.js';
+import { layoutOf, badgeBoxes, badgeBrandBox } from '../core/card-layouts.js';
 import { photosShown } from './avatar.js';
 
 const BOARD_WIDTH = 1080;
@@ -1025,32 +1025,34 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
       }
     };
     const standardHalaqaInPanel = !large && b.panelMode === 'column' && hal;
+    const bb = badgeBrandBox(L.key, { photo, halaqa: !!hal }); // same room and sizes as the printed card
     if (b.panelMode === 'header') {
-      const lg = m(large ? 8.5 : 7);
-      ctx.font = font(700, m(large ? 3.4 : 2.9));
-      const maxText = m(P.w - 4.8) - lg - m(2);
-      const lines = wrapLines(ctx, brand, maxText, 2);
+      const lg = m(bb.logo);
+      const { lines, px } = fitBox(ctx, brand, m(bb.w), m(bb.h), 700, m(bb.max), m(bb.min), bb.lines, bb.lh);
+      ctx.font = font(700, px);
       const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
-      const total = lg + m(2) + tw;
+      const total = lg + m(bb.gap) + tw;
       const x0 = m(P.x + P.w / 2) + total / 2; // RTL: logo first (right)
       drawLogo(x0 - lg, m(P.y + P.h / 2) - lg / 2, lg);
-      const lhh = m(large ? 3.4 : 2.9) * 1.3;
-      lines.forEach((l, i) => text(ctx, l, x0 - lg - m(2), m(P.y + P.h / 2) + (i - (lines.length - 1) / 2) * lhh, { color: '#FFFFFF', align: 'right' }));
+      const lhh = px * bb.lh;
+      lines.forEach((l, i) => text(ctx, l, x0 - lg - m(bb.gap), m(P.y + P.h / 2) + (i - (lines.length - 1) / 2) * lhh, { color: '#FFFFFF', align: 'right' }));
     } else {
-      const lg = m(large ? 6.2 : standardHalaqaInPanel ? 8 : 9);
-      const fs = m(large ? 2.2 : 2.5), lhh = fs * (large ? 1.25 : 1.3);
-      ctx.font = font(700, fs);
-      const lines = wrapLines(ctx, brand, m(P.w - 2.4), large ? 2 : standardHalaqaInPanel ? 2 : 3);
-      const product = !large && !hal && mosqueName ? 'رجال الفجر' : '';
-      const gap = m(large ? 0.6 : standardHalaqaInPanel ? 0.9 : 1.2);
+      const lg = m(bb.logo), gap = m(bb.gap);
+      let fitRes = null;
+      let product = '';
+      if (mosqueName && bb.product) {
+        const r = fitBox(ctx, brand, m(bb.w), m(bb.h - 3.6), 700, m(bb.max), m(bb.max - 0.4), 2, bb.lh);
+        if (!r.lines.some((l) => l.endsWith('…')) && r.lines.length * r.px * bb.lh <= m(bb.h - 3.6) + 0.5) { fitRes = r; product = 'رجال الفجر'; }
+      }
+      const { lines, px } = fitRes || fitBox(ctx, brand, m(bb.w), m(bb.h), 700, m(bb.max), m(bb.min), bb.lines, bb.lh);
+      const lhh = px * bb.lh;
       const blockH = lg + gap + lines.length * lhh + (product ? gap + m(2) * 1.2 : 0);
       const areaTop = m(P.y) + (standardHalaqaInPanel ? m(1.4) : 0);
       const areaH = standardHalaqaInPanel ? m(P.h - 1.4 - 7.4) : m(P.h);
-      let y = standardHalaqaInPanel ? areaTop + gap : areaTop + (areaH - blockH) / 2;
-      if (standardHalaqaInPanel) y = areaTop;
+      let y = standardHalaqaInPanel ? areaTop : areaTop + (areaH - blockH) / 2;
       drawLogo(m(P.x + P.w / 2) - lg / 2, y, lg);
       y += lg + gap;
-      ctx.font = font(700, fs);
+      ctx.font = font(700, px);
       lines.forEach((l) => { text(ctx, l, m(P.x + P.w / 2), y + lhh / 2, { color: '#FFFFFF' }); y += lhh; });
       if (product) text(ctx, product, m(P.x + P.w / 2), y + gap + m(1.2), { f: font(600, m(2)), color: C.gold });
     }

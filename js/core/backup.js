@@ -1,5 +1,6 @@
 // Backup file format v1: build, validate, name, and remind.
 
+import { cleanSocialLinks, isSocialLinks } from './social.js';
 import { isValidYmd } from './dates.js';
 import { isValidCountryCode, cleanTemplates, TEMPLATE_KEYS, MAX_TEMPLATE_CHARS } from './whatsapp.js';
 import { cleanPerImage, isPerImage } from './pages.js';
@@ -73,11 +74,12 @@ export function buildBackup({ settings = {}, students, attendance }, now = Date.
   const messageTemplates = cleanTemplates(settings.messageTemplates);
   const photoDisplay = cleanPhotoDisplay(settings.photoDisplay);
   const studentsPerImage = cleanPerImage(settings.studentsPerImage);
+  const socialLinks = cleanSocialLinks(settings.socialLinks);
   return {
     app: 'fajr-attendance',
     version: 1,
     exportedAt: now,
-    settings: { mosqueName, mosqueLogo, primaryCalendar, hijriOffset, resetAt, countryCode, messageTemplates, photoDisplay, studentsPerImage },
+    settings: { mosqueName, mosqueLogo, primaryCalendar, hijriOffset, resetAt, countryCode, messageTemplates, photoDisplay, studentsPerImage, socialLinks },
     students,
     attendance,
   };
@@ -108,6 +110,7 @@ export function validateBackup(obj) {
     if (!templatesOk(st.messageTemplates)) return bad;
     if (!isPhotoDisplay(st.photoDisplay)) return bad;
     if (!isPerImage(st.studentsPerImage)) return bad;
+    if (!isSocialLinks(st.socialLinks)) return bad;
   }
   const str = (v) => typeof v === 'string' && v.length > 0;
   const ymd = isValidYmd;

@@ -41,6 +41,7 @@ const ASSETS = [
   './js/core/report.js',
   './js/core/scan-gate.js',
   './js/core/search.js',
+  './js/core/social.js',
   './js/core/whatsapp.js',
   './js/core/zip.js',
   './js/data/db.js',

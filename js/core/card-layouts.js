@@ -211,3 +211,29 @@ export function badgeBoxes(key, { photo = true, halaqa = true } = {}) {
 export function symbolMmInBox(boxMm, modules) {
   return (boxMm * modules) / (modules + 2 * QUIET);
 }
+
+/**
+ * Room for the mosque name inside a badge's brand panel (mm), shared by the printed card and the PNG so a long
+ * name (four words or more) shrinks and wraps the same way in both, instead of running out of the panel:
+ * `w`/`h` text box, `max`/`min` font size, `lines` most lines, `logo` logo size, `gap` logo↔text gap, `lh` line
+ * height; `product` true when the «رجال الفجر» line still fits under a name of `nameLines` lines.
+ * @param {string} key 'badge' | 'badge-lg'
+ * @param {{photo?: boolean, halaqa?: boolean}} [opts]
+ */
+export function badgeBrandBox(key, { photo = true, halaqa = true } = {}) {
+  const b = badgeBoxes(key, { photo, halaqa });
+  const large = layoutOf(key).key === 'badge-lg';
+  const P = b.panel;
+  if (b.panelMode === 'header') {
+    const logo = large ? 8.5 : 7;
+    return { mode: 'header', w: P.w - 4.8 - logo - 2, h: P.h - 1.6, max: large ? 3.4 : 2.9, min: 1.7, lines: 2, logo, gap: 2, lh: 1.25, product: false };
+  }
+  if (large) {
+    // the 13.2 mm panel beside the photo: a smaller logo leaves two clear lines for the name
+    return { mode: 'column', w: P.w - 2.4, h: P.h - 2 - 5.4 - 0.6, max: 2.2, min: 1.5, lines: 2, logo: 5.4, gap: 0.6, lh: 1.2, product: false };
+  }
+  if (halaqa && b.halaqa) {
+    return { mode: 'column', w: P.w - 2.4, h: P.h - 1.4 - 7.4 - 7 - 0.9, max: 2.5, min: 1.6, lines: 3, logo: 7, gap: 0.9, lh: 1.25, product: false };
+  }
+  return { mode: 'column', w: P.w - 2.4, h: P.h - 2.8 - 9 - 1.2, max: 2.5, min: 1.6, lines: 4, logo: 9, gap: 1.2, lh: 1.28, product: true };
+}

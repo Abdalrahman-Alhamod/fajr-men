@@ -62,6 +62,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/whatsapp.js` | wa.me links, phone normalization to international digits, message templates and message texts. |
 | `core/zip.js` | Store-only ZIP writer (CRC-32, UTF-8 names, Blob parts). |
 | `core/pdf.js` | Minimal PDF 1.4 writer: one baseline JPEG per page embedded as-is (DCTDecode), fitted in A4 margins, classic xref. |
+| `core/social.js` | `settings.socialLinks` (clean/validate) and `socialEntries()`: the back-of-card QR list (absolute URLs, Telegram @handle → t.me, phone → wa.me with the country code). |
 | `core/pages.js` | `settings.studentsPerImage` (5–40, default 15: clean/validate), pagination, «١ من ٣» labels, page file names. |
 | `core/format.js` | Arabic digits, plural phrases, percent, 12-hour time, avatar colours (WCAG contrast helper). |
 | **data** | |
@@ -121,7 +122,9 @@ back-dated entry has no real time), `method` (`scan` | `manual`), `deviceId`, `c
 booleans, all `true` by default: where student photos appear; a context turned off renders no avatar at all —
 `ui/avatar.avatar(student, size, context)` returns null — and the layout reflows; merge keeps this device's value,
 replace takes the file's), `studentsPerImage` (5–40, default 15: students per shared board image; same merge/replace
-rules; files without it stay valid). **Device-local** (never in a backup, kept on
+rules; files without it stay valid), `socialLinks` (`{whatsapp, telegram, facebook, phone}` strings ≤ 300 chars,
+`''` when unset: the mosque contacts printed as QR codes on the card back; files without it stay valid; merge fills
+only the links empty on this device, replace takes the file's). **Device-local** (never in a backup, kept on
 replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout` (new installs: `badge`),
 `cardCutMarks`, `cardHalaqa`, `cardPunchMark`. Settings missing from a stored row (e.g. a v1.0.0 row) take their
 defaults on read (`readSettingsIn`), so new keys never need a migration. The theme is

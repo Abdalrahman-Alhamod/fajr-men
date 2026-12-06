@@ -13,7 +13,7 @@ test('buildBackup shape and excludes device-local settings', () => {
   assert.equal(b.app, 'fajr-attendance');
   assert.equal(b.version, 1);
   assert.equal(b.exportedAt, 1764633600000);
-  assert.deepEqual(Object.keys(b.settings).sort(), ['countryCode', 'hijriOffset', 'messageTemplates', 'mosqueLogo', 'mosqueName', 'photoDisplay', 'primaryCalendar', 'resetAt', 'studentsPerImage']);
+  assert.deepEqual(Object.keys(b.settings).sort(), ['countryCode', 'hijriOffset', 'messageTemplates', 'mosqueLogo', 'mosqueName', 'photoDisplay', 'primaryCalendar', 'resetAt', 'socialLinks', 'studentsPerImage']);
   assert.deepEqual(b.settings.photoDisplay, { scan: true, cards: true, boards: true, lists: true });
   assert.equal(b.settings.studentsPerImage, 15);
   assert.ok(!('cardLayout' in b.settings) && !('cardHalaqa' in b.settings) && !('cardPunchMark' in b.settings));
@@ -230,4 +230,19 @@ test('studentsPerImage: optional whole number 5–40 in backups; v1.0.0 files wi
   assert.equal(buildBackup({ settings: { studentsPerImage: 22 }, students: [], attendance: [] }, 1).settings.studentsPerImage, 22);
   assert.equal(buildBackup({ settings: { studentsPerImage: 400 }, students: [], attendance: [] }, 1).settings.studentsPerImage, 40);
   assert.equal(buildBackup({ settings: {}, students: [], attendance: [] }, 1).settings.studentsPerImage, 15);
+});
+
+test('backup socialLinks: carried cleaned, optional, and type-checked on restore', () => {
+  const corrupt = 'الملف تالف';
+  const b = buildBackup({ settings: { socialLinks: { telegram: ' @mosque ', bogus: 'x' } }, students: [], attendance: [] }, 1);
+  assert.deepEqual(b.settings.socialLinks, { whatsapp: '', telegram: '@mosque', facebook: '', phone: '' });
+  assert.deepEqual(validateBackup(b), { ok: true });
+  const withLinks = (socialLinks) => validateBackup({ ...valid(), settings: { ...valid().settings, socialLinks } });
+  assert.deepEqual(validateBackup({ ...valid(), settings: { ...valid().settings } }), { ok: true });
+  assert.deepEqual(withLinks(undefined), { ok: true });
+  assert.deepEqual(withLinks(null), { ok: true });
+  assert.deepEqual(withLinks({ whatsapp: 'https://chat.whatsapp.com/x' }), { ok: true });
+  assert.equal(withLinks('x').error, corrupt);
+  assert.equal(withLinks([]).error, corrupt);
+  assert.equal(withLinks({ phone: 123 }).error, corrupt);
 });

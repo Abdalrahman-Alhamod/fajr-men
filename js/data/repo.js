@@ -1,6 +1,7 @@
 // IndexedDB repository: the only module that reads/writes app data.
 // Every mutation stamps updatedAt + deviceId; deletes are tombstones (deleted:true) except resetAttendance.
 
+import { cleanSocialLinks } from '../core/social.js';
 import { openDb, req, withTx } from './db.js';
 import { todayYmd, compareYmd, isValidYmd } from '../core/dates.js';
 import { newStudentId, isStudentId } from '../core/ids.js';
@@ -21,19 +22,19 @@ const DEFAULTS = Object.freeze({
   sound: true, vibrate: true, deviceId: null, lastBackupAt: null, resetAt: null,
   // QR cards page (device-local): print layout (new installs: the standard badge; existing installs keep the
   // layout stored in their settings row), crop marks, halaqa on the card, lanyard punch-hole guide on badges.
-  cardLayout: 'badge', cardCutMarks: true, cardHalaqa: true, cardPunchMark: true,
+  cardLayout: 'badge', cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false,
   // Where student photos are shown (shared, travels in backups): scan screen, printed cards, boards, lists.
   photoDisplay: Object.freeze({ scan: true, cards: true, boards: true, lists: true }),
   // Students per shared board/report image (shared, travels in backups; 5–40, see js/core/pages.js).
   studentsPerImage: PER_IMAGE.def,
   // WhatsApp: country calling code ('' | 1–4 digits) for parent numbers written with a leading 0, and the
   // user's message templates ({groupDaily?, parentAbsent?, parentPresent?, parentReport?}; missing = default).
-  countryCode: '', messageTemplates: null,
+  countryCode: '', messageTemplates: null, socialLinks: null,
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
-const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage'];
+const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
 
 let db = null;
 let deviceId = null;
@@ -96,6 +97,7 @@ async function readSettingsIn(t) {
   const s = { ...DEFAULTS, ...rest };
   s.photoDisplay = cleanPhotoDisplay(s.photoDisplay);
   s.studentsPerImage = cleanPerImage(s.studentsPerImage);
+  s.socialLinks = cleanSocialLinks(s.socialLinks);
   return s;
 }
 function writeSettingsIn(t, s) {
@@ -175,6 +177,7 @@ export function saveSettings(patch = {}) {
     if ('messageTemplates' in rest) rest.messageTemplates = cleanTemplates(rest.messageTemplates);
     if ('photoDisplay' in rest) rest.photoDisplay = cleanPhotoDisplay({ ...cur.photoDisplay, ...(rest.photoDisplay || {}) });
     if ('studentsPerImage' in rest) rest.studentsPerImage = cleanPerImage(rest.studentsPerImage);
+    if ('socialLinks' in rest) rest.socialLinks = cleanSocialLinks(rest.socialLinks);
     const next = { ...cur, ...rest };
     await writeSettingsIn(t, next);
     return next;
@@ -652,6 +655,7 @@ function importTx(mode, incomingStudents, incomingAttendance, fileSettings, file
       for (const k of LOCAL_KEYS) settings[k] = local[k];
       settings.mosqueLogo = fileLogo; // the file is the source of truth (old files without a logo clear it)
       settings.messageTemplates = cleanTemplates(settings.messageTemplates);
+      settings.socialLinks = cleanSocialLinks(settings.socialLinks);
       stats = { studentsAdded: students.length, studentsUpdated: 0, attendanceAdded: attendance.length, attendanceUpdated: 0 };
     } else {
       const merged = mergeData(
@@ -672,6 +676,10 @@ function importTx(mode, incomingStudents, incomingAttendance, fileSettings, file
         settings.mosqueName = fileSettings.mosqueName;
       }
       settings.messageTemplates = { ...cleanTemplates(fileSettings.messageTemplates), ...cleanTemplates(local.messageTemplates) };
+      // Back-of-card links: each one this device has set wins; the file fills in the empty ones.
+      const localLinks = cleanSocialLinks(local.socialLinks);
+      const fileLinks = cleanSocialLinks(fileSettings.socialLinks);
+      settings.socialLinks = Object.fromEntries(Object.entries(localLinks).map(([k, v]) => [k, v || fileLinks[k]]));
     }
 
     // Replace store contents wholesale so records dropped by the resetAt rule really disappear.
