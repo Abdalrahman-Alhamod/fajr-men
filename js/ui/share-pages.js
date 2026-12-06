@@ -3,22 +3,26 @@
 // all at once: «إرسال عبر واتساب» (the images + the text summary as caption), «مشاركة الصور» (share sheet; a
 // WhatsApp album) or «إرسال كملف PDF» (one A4 page per image; WhatsApp sends documents uncompressed).
 // The images are rendered before the buttons are enabled, so a tap opens the share sheet while it still counts as a
-// user gesture. The PDF is built on its first tap; if that took long enough for the gesture to expire, the button
-// asks for a second tap.
+// user gesture; the dialog shows small JPEG previews made while each page was on its canvas (the full PNGs are
+// never decoded again). One share call carries at most 10 files / 50 MB: more pages go out in batches, each on its
+// own tap («إرسال الدفعة ١ من ٢»), and the PDF is suggested. The PDF is built on its first tap; if the gesture may
+// have expired meanwhile (or the browser cannot tell), the button asks for a second tap. Closing the dialog or
+// changing the count cancels any render in progress.
 
 import { h, icon, modal, toast } from './dom.js';
-import { renderBoardPages } from './board-pages.js';
+import { renderBoardPages, RenderCancelled } from './board-pages.js';
 import { shareFiles, shareOrDownload } from './share.js';
 import { shareToWhatsApp } from './whatsapp-share.js';
 import { announceSettings } from './backup-flow.js';
 import { saveSettings } from '../data/repo.js';
 import { buildPdf } from '../core/pdf.js';
-import { PER_IMAGE, cleanPerImage, pageFileName } from '../core/pages.js';
+import { PER_IMAGE, cleanPerImage, pageFileName, shareBatches } from '../core/pages.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
 
 const IMAGES = { one: 'صورة واحدة', two: 'صورتين', few: 'صور', many: 'صورة' }; // after «في»
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const PDF_SCALE = 2; // 2160 px wide pages: ≥ 280 dpi across the A4 width
+const THUMB_W = 216; // preview width (px), shown at 108 CSS px
 
 /**
  * Stepper + slider for «عدد الطلاب في كل صورة» (5–40), shared by this dialog and Settings.
@@ -68,19 +72,26 @@ export function perImageControl({ value, onChange, id = `per-image-${Math.random
  */
 export function openSharePages(spec) {
   let perPage = cleanPerImage(spec.perPage);
-  let gen = 0;
-  let pages = null; // {perPage, files: File[]}
+  let gen = 0; // every render (images or PDF) belongs to one generation; a newer one cancels it
+  let closed = false;
+  let pages = null; // {perPage, files: File[], batches: number[][]}
   let pdf = null; // {perPage, file: File}
   let urls = [];
   let saveTimer = 0;
   let busy = false;
   let first = true;
+  const sent = { wa: 0, images: 0 }; // batches already sent per button
   const count = Array.isArray(spec.board?.entries) ? spec.board.entries.length : 0;
+  const zipName = spec.filename.replace(/\.png$/i, '') + '.zip';
+  const cancelledFor = (my) => () => closed || my !== gen;
 
   const status = h('p', { class: 'share-pages-status', 'aria-live': 'polite', 'data-share-status': '' });
+  const batchNote = h('p', { class: 'notice share-pages-batches', hidden: true, 'data-share-batches': '' });
   const thumbs = h('ol', { class: 'share-pages-thumbs', 'aria-label': 'معاينة الصور' });
-  const waBtn = h('button', { type: 'button', class: 'btn btn-wa', 'data-action': 'send-wa' }, icon('whatsapp'), h('span', null, 'إرسال عبر واتساب'));
-  const imgBtn = h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'send-images' }, icon('share'), h('span', null, 'مشاركة الصور'));
+  const waLabel = h('span', null, 'إرسال عبر واتساب');
+  const imgLabel = h('span', null, 'مشاركة الصور');
+  const waBtn = h('button', { type: 'button', class: 'btn btn-wa', 'data-action': 'send-wa' }, icon('whatsapp'), waLabel);
+  const imgBtn = h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'send-images' }, icon('share'), imgLabel);
   const pdfLabel = h('span', null, 'إرسال كملف PDF');
   const pdfBtn = h('button', { type: 'button', class: 'btn', 'data-action': 'send-pdf' }, icon('doc', 20), pdfLabel);
   const control = perImageControl({ value: perPage, onChange: (n) => { perPage = n; schedule(); persist(n); } });
@@ -91,6 +102,20 @@ export function openSharePages(spec) {
       b.disabled = !on;
       if (on) b.removeAttribute('aria-busy'); else b.setAttribute('aria-busy', 'true');
     }
+  }
+
+  // One share call per batch when the platform shares files; downloads (desktop) take everything at once.
+  const canShareFiles = () => {
+    try { return !!(navigator.share && navigator.canShare && pages && navigator.canShare({ files: pages.files.slice(0, 1) })); } catch { return false; }
+  };
+  const batchesOf = () => (canShareFiles() ? pages.batches : [pages.files.map((_, i) => i)]);
+  function paintLabels() {
+    const n = pages ? batchesOf().length : 1;
+    const label = (key, base) => (n > 1 ? `${base} — الدفعة ${toArabicDigits(Math.min(sent[key], n - 1) + 1)} من ${toArabicDigits(n)}` : base);
+    waLabel.textContent = label('wa', 'إرسال عبر واتساب');
+    imgLabel.textContent = label('images', 'مشاركة الصور');
+    batchNote.hidden = n <= 1;
+    if (n > 1) batchNote.textContent = `الصور كثيرة فتُرسل على ${toArabicDigits(n)} دفعات، كل دفعة بضغطة. أو أرسلها كلها في ملف PDF واحد.`;
   }
 
   function persist(n) {
@@ -107,33 +132,41 @@ export function openSharePages(spec) {
   let renderTimer = 0;
   function schedule() {
     clearTimeout(renderTimer);
+    gen++; // cancels a render in progress
     setReady(false);
     renderTimer = setTimeout(render, 250);
+  }
+
+  function dropThumbs() {
+    for (const u of urls) URL.revokeObjectURL(u);
+    urls = [];
   }
 
   async function render() {
     const my = ++gen;
     const want = perPage;
     pages = null; pdf = null;
+    sent.wa = sent.images = 0;
     pdfLabel.textContent = 'إرسال كملف PDF';
     setReady(false);
     status.textContent = 'جارٍ تجهيز الصور…';
     try {
       const r = await renderBoardPages({
-        ...spec.board, perPage: want,
+        ...spec.board, perPage: want, thumbWidth: THUMB_W, isCancelled: cancelledFor(my),
         onPage: (done, total) => { if (my === gen && total > 1) status.textContent = `جارٍ تجهيز الصور… ${toArabicDigits(done)} من ${toArabicDigits(total)}`; },
       });
-      if (my !== gen) return;
+      if (my !== gen || closed) return;
       const n = r.blobs.length;
       const files = r.blobs.map((b, i) => new File([b], pageFileName(spec.filename, i, n), { type: 'image/png' }));
-      pages = { perPage: want, files };
-      for (const u of urls) URL.revokeObjectURL(u);
-      urls = r.blobs.map((b) => URL.createObjectURL(b));
+      pages = { perPage: want, files, batches: shareBatches(files.map((f) => f.size)) };
+      dropThumbs();
+      urls = r.thumbs.map((b) => URL.createObjectURL(b));
       thumbs.replaceChildren(...urls.map((u, i) => h('li', null,
-        h('img', { src: u, alt: `الصورة ${toArabicDigits(i + 1)} من ${toArabicDigits(n)}`, width: '108', loading: 'lazy' }),
+        h('img', { src: u, alt: `الصورة ${toArabicDigits(i + 1)} من ${toArabicDigits(n)}`, width: '108', decoding: 'async' }),
         n > 1 ? h('span', { class: 'share-pages-num num', 'aria-hidden': 'true' }, toArabicDigits(i + 1)) : null)));
       thumbs.dataset.pages = String(n);
       status.textContent = `${countLabel(count, STUDENTS)} في ${countLabel(n, IMAGES)}`;
+      paintLabels();
       setReady(true);
       if (first) { // the button the dialog was opened from gets the focus once the images are ready
         first = false;
@@ -141,7 +174,7 @@ export function openSharePages(spec) {
         if (target && body.isConnected && !body.contains(document.activeElement)) target.focus();
       }
     } catch (err) {
-      if (my !== gen) return;
+      if (err instanceof RenderCancelled || my !== gen || closed) return;
       console.error(err);
       status.textContent = 'تعذّر إنشاء الصور';
       toast('تعذّر إنشاء الصورة', 'error');
@@ -149,12 +182,13 @@ export function openSharePages(spec) {
   }
 
   async function buildPdfFile() {
+    const my = ++gen; // the PDF render owns the generation: no PNG render runs alongside it
     const want = perPage;
-    const r = await renderBoardPages({ ...spec.board, perPage: want, scale: PDF_SCALE, type: 'image/jpeg', quality: 0.88 });
-    const jpegs = await Promise.all(r.blobs.map(async (b) => new Uint8Array(await b.arrayBuffer())));
-    const bytes = buildPdf(jpegs, { title: spec.title });
+    const r = await renderBoardPages({ ...spec.board, perPage: want, scale: PDF_SCALE, type: 'image/jpeg', quality: 0.88, isCancelled: cancelledFor(my) });
+    const blob = await buildPdf(r.blobs, { title: spec.title });
+    if (my !== gen || closed) throw new RenderCancelled();
     const name = spec.filename.replace(/\.png$/i, '') + '.pdf';
-    return { perPage: want, file: new File([bytes], name, { type: 'application/pdf' }) };
+    return { perPage: want, file: new File([blob], name, { type: 'application/pdf' }) };
   }
 
   async function act(btn, fn, close) {
@@ -165,16 +199,31 @@ export function openSharePages(spec) {
       const res = await fn();
       if (res === 'shared' || res === 'downloaded' || res === 'opened') close();
     } catch (err) {
-      console.error(err);
-      toast('تعذّرت المشاركة', 'error');
+      if (!(err instanceof RenderCancelled)) {
+        console.error(err);
+        toast('تعذّرت المشاركة', 'error');
+      }
+      if (btn === pdfBtn) pdfLabel.textContent = 'إرسال كملف PDF';
     } finally {
       busy = false;
       btn.removeAttribute('aria-busy');
     }
   }
 
+  /** Send the next batch of `key`; the dialog closes after the last one. */
+  async function sendBatch(key, send) {
+    const batches = batchesOf();
+    const k = Math.min(sent[key], batches.length - 1);
+    const files = batches[k].map((i) => pages.files[i]);
+    const res = await send(files, k === 0);
+    if (res !== 'shared' && res !== 'downloaded' && res !== 'opened') return res; // cancelled: same batch again
+    sent[key] = k + 1;
+    if (sent[key] < batches.length) { paintLabels(); return 'more'; }
+    return res;
+  }
+
   const body = h('div', { class: 'share-pages', 'data-share-pages': '' },
-    control.el, hint, status, thumbs,
+    control.el, hint, status, thumbs, batchNote,
     h('div', { class: 'share-pages-actions' }, waBtn, imgBtn, pdfBtn));
 
   return modal({
@@ -183,21 +232,16 @@ export function openSharePages(spec) {
     actions: [{ label: 'إغلاق', value: 'close', kind: 'ghost' }],
     onOpen(dialog, close) {
       dialog.classList.add('modal-share');
-      waBtn.addEventListener('click', () => act(waBtn, () => shareToWhatsApp({
-        files: pages.files, text: spec.waText || '', title: spec.title, zipName: spec.filename.replace(/\.png$/i, '') + '.zip',
-      }), close));
-      imgBtn.addEventListener('click', () => act(imgBtn, () => shareFiles(pages.files, {
-        title: spec.title, zipName: spec.filename.replace(/\.png$/i, '') + '.zip',
-      }), close));
+      waBtn.addEventListener('click', () => act(waBtn, () => sendBatch('wa', (files, withText) => shareToWhatsApp({
+        files, text: withText ? spec.waText || '' : '', title: spec.title, zipName,
+      })), close));
+      imgBtn.addEventListener('click', () => act(imgBtn, () => sendBatch('images', (files) => shareFiles(files, { title: spec.title, zipName })), close));
       pdfBtn.addEventListener('click', () => act(pdfBtn, async () => {
         if (!pdf || pdf.perPage !== perPage) {
-          const my = gen;
           pdfLabel.textContent = 'جارٍ تجهيز ملف PDF…';
-          const built = await buildPdfFile();
-          if (my !== gen) return false;
-          pdf = built;
-          // The tap's user activation may have expired while building: then the share sheet would be refused.
-          if (navigator.userActivation && !navigator.userActivation.isActive) {
+          pdf = await buildPdfFile();
+          // The tap's activation may have expired while building (or the browser cannot tell): ask for a fresh tap.
+          if (!navigator.userActivation || !navigator.userActivation.isActive) {
             pdfLabel.textContent = 'ملف PDF جاهز — اضغط للإرسال';
             pdfBtn.focus();
             return false;
@@ -209,10 +253,11 @@ export function openSharePages(spec) {
       render();
     },
   }).then(() => {
+    closed = true;
     gen++;
     clearTimeout(renderTimer);
     // a pending save still runs (the user's choice is kept)
-    for (const u of urls) URL.revokeObjectURL(u);
-    urls = [];
+    dropThumbs();
+    pages = null; pdf = null;
   });
 }

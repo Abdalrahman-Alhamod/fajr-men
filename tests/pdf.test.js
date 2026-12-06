@@ -13,6 +13,8 @@ const RED = Uint8Array.from(Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgM
 const BLUE = Uint8Array.from(Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAeADwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5Uooor+zT8sCiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9k=', 'base64'));
 const GRAY = Uint8Array.from(Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wAALCAAUABQBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/ACiiiiiiiiv/2Q==', 'base64'));
 const latin1 = (u) => Buffer.from(u).toString('latin1');
+const bytesOf = async (blob) => new Uint8Array(await blob.arrayBuffer());
+const pdfBytes = async (...args) => bytesOf(await buildPdf(...args));
 
 /** Independent reader: trailer → startxref → xref table → every object header at its offset. */
 function readPdf(bytes) {
@@ -69,8 +71,8 @@ test('jpegInfo reads the frame header', () => {
   assert.equal(jpegInfo('nope'), null);
 });
 
-test('buildPdf: structure, page tree, xref offsets, embedded JPEG bytes unchanged', () => {
-  const pdf = buildPdf([RED, BLUE, GRAY], { title: 'تقرير الفجر', date: new Date(Date.UTC(2026, 11, 6, 5, 4, 3)) });
+test('buildPdf: structure, page tree, xref offsets, embedded JPEG bytes unchanged', async () => {
+  const pdf = await pdfBytes([RED, BLUE, GRAY], { title: 'تقرير الفجر', date: new Date(Date.UTC(2026, 11, 6, 5, 4, 3)) });
   const r = readPdf(pdf);
   assert.equal(r.count, 3);
   assert.equal(r.pages.length, 3);
@@ -95,21 +97,30 @@ test('buildPdf: structure, page tree, xref offsets, embedded JPEG bytes unchange
   });
 });
 
-test('buildPdf: rejects no pages and non-JPEG pages', () => {
-  assert.throws(() => buildPdf([]), /PDF/);
-  assert.throws(() => buildPdf([new Uint8Array([1, 2, 3])]), /JPEG/);
+test('buildPdf: rejects no pages and non-JPEG pages', async () => {
+  await assert.rejects(buildPdf([]), /PDF/);
+  await assert.rejects(buildPdf([new Uint8Array([1, 2, 3])]), /JPEG/);
+  await assert.rejects(buildPdf([new Blob([new Uint8Array([1, 2, 3])])]), /JPEG/);
 });
 
-test('buildPdf: many pages keep valid offsets (300 students at 15 per image = 20 pages)', () => {
-  const pdf = buildPdf(Array.from({ length: 20 }, (_, i) => (i % 2 ? RED : BLUE)));
+test('buildPdf: Blob pages are referenced as parts (same file as from bytes), type application/pdf', async () => {
+  const date = new Date(0);
+  const fromBlobs = await buildPdf([new Blob([RED], { type: 'image/jpeg' }), new Blob([BLUE])], { date });
+  assert.equal(fromBlobs.type, 'application/pdf');
+  assert.deepEqual(await bytesOf(fromBlobs), await pdfBytes([RED, BLUE], { date }));
+  assert.equal(readPdf(await bytesOf(fromBlobs)).count, 2);
+});
+
+test('buildPdf: many pages keep valid offsets (300 students at 15 per image = 20 pages)', async () => {
+  const pdf = await pdfBytes(Array.from({ length: 20 }, (_, i) => (i % 2 ? RED : BLUE)));
   assert.equal(readPdf(pdf).count, 20);
 });
 
-test('poppler reads the file: page count, A4 size, page colours', { skip: spawnSync('pdfinfo', ['-v']).error ? 'pdfinfo not installed' : false }, () => {
+test('poppler reads the file: page count, A4 size, page colours', { skip: spawnSync('pdfinfo', ['-v']).error ? 'pdfinfo not installed' : false }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pdf-test-'));
   try {
     const file = join(dir, 'a.pdf');
-    writeFileSync(file, buildPdf([RED, BLUE], { title: 'x' }));
+    writeFileSync(file, await pdfBytes([RED, BLUE], { title: 'x' }));
     const info = spawnSync('pdfinfo', [file], { encoding: 'utf8' });
     assert.equal(info.status, 0, info.stderr);
     assert.match(info.stdout, /Pages:\s+2/);

@@ -252,3 +252,52 @@ test('settings: «عدد الطلاب في كل صورة» stepper saves 5–40;
     assertEqual((await repo.getSettings()).studentsPerImage, 12);
   });
 });
+
+test('share dialog: more than 10 images go out in batches of ≤ 10, one tap each, text with the first; PDF suggested', async () => {
+  await withDb(async (root) => {
+    await seedDay(60);
+    await repo.saveSettings({ studentsPerImage: 5 });
+    const { render } = await import('../../js/views/today.js');
+    await render(root);
+    const s = stubs();
+    try {
+      root.querySelector('[data-action="wa-share"]').click();
+      const dlg = await waitFor(() => topModal()?.querySelector('[data-share-pages]') && topModal(), 'dialog');
+      const wa = await waitFor(() => dlg.querySelector('[data-action="send-wa"]:not([disabled])'), 'ready', 30000);
+      assertEqual(dlg.querySelector('.share-pages-thumbs').dataset.pages, '12');
+      assert(dlg.querySelectorAll('.share-pages-thumbs img').length === 12, 'thumbnails');
+      const thumbType = await (await fetch(dlg.querySelector('.share-pages-thumbs img').src)).blob();
+      assertEqual(thumbType.type, 'image/jpeg', 'thumbnails are small JPEGs');
+      assert(thumbType.size < 60000, `thumb ${thumbType.size} bytes`);
+      assert(!dlg.querySelector('[data-share-batches]').hidden && dlg.querySelector('[data-share-batches]').textContent.includes('PDF'), 'batch note suggests the PDF');
+      assert(wa.textContent.includes('الدفعة ١ من ٢'), wa.textContent);
+      wa.click();
+      await waitFor(() => s.shares.length === 1 && !wa.getAttribute('aria-busy'), 'first batch');
+      assertEqual(s.shares[0].files.length, 10);
+      assert(s.shares[0].text.includes('حضر *٦٠*'), 'text with the first batch');
+      assert(topModal() && wa.textContent.includes('الدفعة ٢ من ٢'), `still open for batch 2: ${wa.textContent}`);
+      wa.click();
+      await waitFor(() => s.shares.length === 2, 'second batch');
+      assertEqual(s.shares[1].files.length, 2);
+      assertEqual(s.shares[1].text || '', '', 'no repeated text');
+      assertEqual([...s.shares[0].files, ...s.shares[1].files].map((f) => f.name).at(-1), `تقرير-الفجر-${todayYmd()}-12-من-12.png`);
+      await waitFor(() => !topModal(), 'closed after the last batch');
+    } finally { s.restore(); }
+  });
+});
+
+test('share dialog: closing cancels the render in progress (no thumbnails or shares afterwards)', async () => {
+  await withDb(async (root) => {
+    await seedDay(40);
+    await repo.saveSettings({ studentsPerImage: 5 });
+    const { render } = await import('../../js/views/today.js');
+    await render(root);
+    root.querySelector('.share-btn').click();
+    const dlg = await waitFor(() => topModal()?.querySelector('[data-share-pages]') && topModal(), 'dialog');
+    await waitFor(() => /من/.test(dlg.querySelector('[data-share-status]').textContent), 'rendering started', 10000);
+    dlg.querySelector('[data-action="close"]').click();
+    await tick(1500);
+    assert(!dlg.querySelector('.share-pages-thumbs img'), 'no previews after close');
+    assert(dlg.querySelector('[data-action="send-images"]').disabled, 'never became ready');
+  });
+});

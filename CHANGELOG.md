@@ -29,8 +29,9 @@ All notable changes to «رجال الفجر» are documented here. The format f
   `settings.studentsPerImage`, 5–40, default 15; in Settings → واتساب and in the new «مشاركة» dialog, carried in
   backups, optional in older files). Pages are 1080 px wide and never taller than 1920 px, names at ≥ 34 px; page 1
   has the full header and the summary, the others a compact header; every page of a series shows «١ من ٣». All pages
-  go out at once (a WhatsApp album; «إرسال عبر واتساب» adds the text summary as caption); without file sharing they
-  download, as one ZIP beyond 10 files. The dialog previews the pages.
+  go out at once (a WhatsApp album; «إرسال عبر واتساب» adds the text summary as caption), in batches of at most
+  10 files / 50 MB per tap («الدفعة ١ من ٢») when there are more; without file sharing they download, as one ZIP
+  beyond 10 files. The dialog previews the pages (small JPEG thumbnails) and cancels rendering when closed.
 - **«إرسال كملف PDF»:** the same pages as one A4 PDF (one page per image, JPEG at ≥ 280 dpi) built without libraries
   (`js/core/pdf.js`); WhatsApp sends it as a document, uncompressed.
 

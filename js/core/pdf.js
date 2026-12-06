@@ -49,45 +49,60 @@ function textString(s) {
   return `<${hex}>`;
 }
 
+/** Size + bytes of a page source, and its frame header (read from the first 64 KB; the whole file if needed). */
+async function pageSource(src) {
+  if (src instanceof Uint8Array) return { part: src, size: src.length, info: jpegInfo(src) };
+  if (typeof Blob !== 'undefined' && src instanceof Blob) {
+    let info = jpegInfo(new Uint8Array(await src.slice(0, 65536).arrayBuffer()));
+    if (!info && src.size > 65536) info = jpegInfo(new Uint8Array(await src.arrayBuffer()));
+    return { part: src, size: src.size, info };
+  }
+  return { part: null, size: 0, info: null };
+}
+
 /**
  * Build a PDF with one JPEG per page. Each image keeps its aspect ratio, is scaled to fit inside the page
- * minus `marginMm` on every side, and is centred.
- * @param {Uint8Array[]} jpegs baseline JPEG files (e.g. canvas.toBlob(…, 'image/jpeg'))
+ * minus `marginMm` on every side, and is centred. The file is a Blob made of parts: the JPEG Blobs are referenced,
+ * not copied, so a 20-page document never needs a second copy of its images in memory (object offsets are
+ * computed from the part sizes).
+ * @param {Array<Blob|Uint8Array>} jpegs baseline JPEG files (e.g. canvas.toBlob(…, 'image/jpeg'))
  * @param {{page?: {w: number, h: number}, marginMm?: number, title?: string, date?: Date}} [opts]
- * @returns {Uint8Array} the PDF file
+ * @returns {Promise<Blob>} application/pdf
  * @throws {Error} when there is no page or a page is not a JPEG
  */
-export function buildPdf(jpegs, { page = A4, marginMm = 8, title = '', date = new Date() } = {}) {
+export async function buildPdf(jpegs, { page = A4, marginMm = 8, title = '', date = new Date() } = {}) {
   if (!Array.isArray(jpegs) || !jpegs.length) throw new Error('PDF: لا توجد صفحات');
-  const infos = jpegs.map((j) => {
-    const info = jpegInfo(j);
-    if (!info || !info.width || !info.height) throw new Error('PDF: الصفحة ليست صورة JPEG');
-    return info;
-  });
+  const sources = [];
+  for (const j of jpegs) {
+    const src = await pageSource(j);
+    if (!src.info || !src.info.width || !src.info.height) throw new Error('PDF: الصفحة ليست صورة JPEG');
+    sources.push(src);
+  }
 
-  const chunks = [];
+  const parts = [];
   const offsets = [];
   let length = 0;
   const push = (data) => {
-    const bytes = typeof data === 'string' ? enc.encode(data) : data;
-    chunks.push(bytes);
-    length += bytes.length;
+    if (typeof data === 'string') {
+      const bytes = enc.encode(data);
+      parts.push(bytes); length += bytes.length;
+    } else { parts.push(data.part ?? data); length += data.size ?? data.length; }
   };
-  const object = (id, ...parts) => {
+  const object = (id, ...items) => {
     offsets[id] = length;
     push(`${id} 0 obj\n`);
-    for (const p of parts) push(p);
+    for (const p of items) push(p);
     push('\nendobj\n');
   };
 
   // Objects: 1 catalog, 2 page tree, 3 info, then per page k: page (4+3k), contents (5+3k), image (6+3k).
-  const n = jpegs.length;
+  const n = sources.length;
   const pageId = (k) => 4 + 3 * k;
   push('%PDF-1.4\n');
   push(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A])); // binary marker comment (bytes ≥ 128)
 
   object(1, '<< /Type /Catalog /Pages 2 0 R >>');
-  object(2, `<< /Type /Pages /Count ${n} /Kids [${jpegs.map((_, k) => `${pageId(k)} 0 R`).join(' ')}] >>`);
+  object(2, `<< /Type /Pages /Count ${n} /Kids [${sources.map((_, k) => `${pageId(k)} 0 R`).join(' ')}] >>`);
   const d = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
   const p2 = (v) => String(v).padStart(2, '0');
   const stamp = `D:${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}${p2(d.getUTCHours())}${p2(d.getUTCMinutes())}${p2(d.getUTCSeconds())}Z`;
@@ -95,8 +110,8 @@ export function buildPdf(jpegs, { page = A4, marginMm = 8, title = '', date = ne
 
   const margin = Math.max(0, marginMm) * MM;
   const boxW = page.w - 2 * margin, boxH = page.h - 2 * margin;
-  jpegs.forEach((jpeg, k) => {
-    const { width, height, components } = infos[k];
+  sources.forEach((src, k) => {
+    const { width, height, components } = src.info;
     const s = Math.min(boxW / width, boxH / height);
     const w = width * s, h = height * s;
     const x = (page.w - w) / 2, y = (page.h - h) / 2;
@@ -106,7 +121,7 @@ export function buildPdf(jpegs, { page = A4, marginMm = 8, title = '', date = ne
     object(pageId(k) + 1, `<< /Length ${enc.encode(content).length} >>\nstream\n`, content, '\nendstream');
     const cs = components === 1 ? '/DeviceGray' : components === 4 ? '/DeviceCMYK' : '/DeviceRGB';
     object(pageId(k) + 2, `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace ${cs} `
-      + `/BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`, jpeg, '\nendstream');
+      + `/BitsPerComponent 8 /Filter /DCTDecode /Length ${src.size} >>\nstream\n`, src, '\nendstream');
   });
 
   const size = 4 + 3 * n;
@@ -115,9 +130,5 @@ export function buildPdf(jpegs, { page = A4, marginMm = 8, title = '', date = ne
   for (let id = 1; id < size; id++) table += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
   push(table);
   push(`trailer\n<< /Size ${size} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
-
-  const out = new Uint8Array(length);
-  let o = 0;
-  for (const c of chunks) { out.set(c, o); o += c.length; }
-  return out;
+  return new Blob(parts, { type: 'application/pdf' });
 }

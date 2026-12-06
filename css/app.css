@@ -1661,3 +1661,4 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 @media (min-width: 600px) {
   .modal.modal-share { max-width: 560px; }
 }
+.share-pages-batches[hidden] { display: none; }

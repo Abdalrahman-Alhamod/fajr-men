@@ -2641,20 +2641,29 @@ async function openPagesDialog(b, opener = '#view [data-action="wa-share"]') {
   await sleep(250);
   return b.evaluate(`Number(document.querySelector('${DIALOG} .share-pages-thumbs').dataset.pages)`);
 }
-/** Press a dialog action and return the new share ({files: [{name,type,size,w,h}], text}). */
+/**
+ * Press a dialog action and return what was shared ({files: [{name,type,size,w,h,share}], text, shares}). More than
+ * 10 images go out in batches («الدفعة ١ من ٢»): each batch is a fresh tap, until the dialog closes.
+ */
 async function dialogSend(b, action, ms = 120000) {
-  const n = await b.evaluate('window.__pg.shares.length');
-  await b.click(`${DIALOG} [data-action="${action}"]`);
-  if (!await b.waitFor(`window.__pg.shares.length > ${n} || /جاهز/.test(document.querySelector('${DIALOG} [data-action="${action}"]')?.textContent || '')`, ms)) throw new Error(`no share after ${action}`);
-  if (await b.evaluate(`window.__pg.shares.length === ${n}`)) { // the PDF took longer than the tap's activation: tap again
-    await b.click(`${DIALOG} [data-action="${action}"]`);
-    await b.waitFor(`window.__pg.shares.length > ${n}`, ms);
+  const n0 = await b.evaluate('window.__pg.shares.length');
+  const btn = `${DIALOG} [data-action="${action}"]`;
+  for (let guard = 0; guard < 10; guard++) {
+    const n = await b.evaluate('window.__pg.shares.length');
+    await b.click(btn);
+    if (!await b.waitFor(`window.__pg.shares.length > ${n} || /جاهز/.test(document.querySelector('${btn}')?.textContent || '')`, ms)) throw new Error(`no share after ${action}`);
+    if (await b.evaluate(`window.__pg.shares.length === ${n}`)) { // the PDF is ready: a fresh tap shares it
+      await b.click(btn);
+      await b.waitFor(`window.__pg.shares.length > ${n}`, ms);
+    }
+    await sleep(300);
+    if (!await b.evaluate(`!!document.querySelector('${btn}') && /الدفعة/.test(document.querySelector('${btn}').textContent)`)) break;
   }
-  return b.evaluate(`(async () => { const s = window.__pg.shares[${n}];
-    const files = await Promise.all(s.files.map(async (f) => { let w = 0, h = 0;
+  return b.evaluate(`(async () => { const all = window.__pg.shares.slice(${n0}); const files = [];
+    for (const [k, s] of all.entries()) for (const f of s.files) { let w = 0, h = 0;
       if (f.type.startsWith('image/')) { const bm = await createImageBitmap(f); w = bm.width; h = bm.height; bm.close(); }
-      return { name: f.name, type: f.type, size: f.size, w, h }; }));
-    return { files, text: s.text }; })()`);
+      files.push({ name: f.name, type: f.type, size: f.size, w, h, share: ${n0} + k }); }
+    return { files, text: all[0]?.text || '', shares: all.map((s) => s.files.length), texts: all.map((s) => s.text) }; })()`);
 }
 const pageFileB64 = (b, share, i) => b.evaluate(`(async () => { const f = window.__pg.shares[${share}].files[${i}];
   const u = new Uint8Array(await f.arrayBuffer()); let s = ''; for (let k = 0; k < u.length; k += 0x8000) s += String.fromCharCode(...u.subarray(k, k + 0x8000)); return btoa(s); })()`);
@@ -2701,8 +2710,10 @@ async function phasePages() {
           check(`${tag}: dialog shows ${want} image(s) at «${per}»`, shown === want && num(perShown) === per, `${shown} images, value ${perShown}`);
           const sh = await dialogSend(b, kind === 'daily' ? 'send-wa' : 'send-images');
           const bad = sh.files.filter((f) => f.type !== 'image/png' || f.w !== 1080 || f.h > 1920 || f.h < 400);
-          check(`${tag}: ${want} PNG(s) shared at once, each 1080 × ≤ 1920`, sh.files.length === want && !bad.length,
-            `${sh.files.length} files; ${JSON.stringify(sh.files.map((f) => `${f.w}x${f.h}`).slice(0, 8))}`);
+          const batches = Array.from({ length: Math.ceil(want / 10) }, (_, i) => Math.min(10, want - 10 * i));
+          check(`${tag}: ${want} PNG(s) shared in ${batches.length} tap(s) of ≤ 10, each 1080 × ≤ 1920`, sh.files.length === want && !bad.length
+            && JSON.stringify(sh.shares) === JSON.stringify(batches) && sh.texts.slice(1).every((t) => !t),
+            `${sh.files.length} files in ${JSON.stringify(sh.shares)}; ${JSON.stringify(sh.files.map((f) => `${f.w}x${f.h}`).slice(0, 8))}`);
           if (want > 1) check(`${tag}: page file names numbered`, sh.files.every((f, i) => f.name.includes(`-${String(i + 1).padStart(String(want).length, '0')}-من-${want}.png`)), sh.files[0].name);
           const plan = await b.evaluate(PLAN_FROM_DB(kind, per));
           check(`${tag}: renderer pages = ${want}, every present student once (DB), no name shortened`, plan.pages === want && plan.all && plan.cut === 0 && plan.maxH <= 1920,
@@ -2717,8 +2728,11 @@ async function phasePages() {
           }
           await b.waitFor(`!document.querySelector('${DIALOG}')`, 5000);
           if (n === 100 && per === 15) {
-            const k = await b.evaluate('window.__pg.shares.length - 1');
-            for (let i = 0; i < sh.files.length; i++) writeFileSync(join(dir, `${kind}-100-N15-${i + 1}.png`), Buffer.from(await pageFileB64(b, k, i), 'base64'));
+            for (let i = 0; i < sh.files.length; i++) {
+              const f = sh.files[i];
+              const idx = sh.files.filter((x, j) => j < i && x.share === f.share).length;
+              writeFileSync(join(dir, `${kind}-100-N15-${i + 1}.png`), Buffer.from(await pageFileB64(b, f.share, idx), 'base64'));
+            }
           }
         }
         // PDF of the daily report

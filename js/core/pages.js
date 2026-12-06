@@ -78,3 +78,24 @@ export function pageFileName(name, index, total) {
   const w = String(total).length;
   return `${stem}-${String(index + 1).padStart(w, '0')}-من-${total}${ext}`;
 }
+
+/** One share-sheet call carries at most this many files / bytes (platform and WhatsApp limits). */
+export const SHARE_LIMITS = Object.freeze({ files: 10, bytes: 50 * 1024 * 1024 });
+
+/**
+ * Split files (by their sizes) into consecutive batches of at most `files` files and `bytes` bytes each (a single
+ * file larger than `bytes` gets a batch of its own). Returns the indexes of each batch.
+ * @param {number[]} sizes bytes per file
+ * @param {{files?: number, bytes?: number}} [limits]
+ * @returns {number[][]}
+ */
+export function shareBatches(sizes, { files = SHARE_LIMITS.files, bytes = SHARE_LIMITS.bytes } = {}) {
+  const out = [];
+  let cur = [], used = 0;
+  sizes.forEach((size, i) => {
+    if (cur.length && (cur.length >= files || used + size > bytes)) { out.push(cur); cur = []; used = 0; }
+    cur.push(i); used += size;
+  });
+  if (cur.length) out.push(cur);
+  return out;
+}

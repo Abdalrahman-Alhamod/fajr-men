@@ -1,6 +1,7 @@
 // js/core/pages.js: students per shared image (setting) and page bookkeeping.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as PAGES from '../js/core/pages.js';
 import { PER_IMAGE, cleanPerImage, isPerImage, paginate, pageCount, pageLabel, pageFileName } from '../js/core/pages.js';
 
 test('PER_IMAGE: default 15, range 5–40', () => {
@@ -47,4 +48,18 @@ test('pageLabel and pageFileName', () => {
   assert.equal(pageFileName('تقرير-الفجر-2026-12-06.png', 1, 3), 'تقرير-الفجر-2026-12-06-2-من-3.png');
   assert.equal(pageFileName('a.png', 4, 20), 'a-05-من-20.png');
   assert.equal(pageFileName('noext', 0, 2), 'noext-1-من-2');
+});
+
+test('shareBatches: at most 10 files and 50 MB per share call, order kept', () => {
+  const { shareBatches, SHARE_LIMITS } = PAGES;
+  assert.deepEqual({ ...SHARE_LIMITS }, { files: 10, bytes: 50 * 1024 * 1024 });
+  assert.deepEqual(shareBatches([]), []);
+  assert.deepEqual(shareBatches([1, 2, 3]), [[0, 1, 2]]);
+  const twenty = shareBatches(Array(20).fill(1000));
+  assert.deepEqual(twenty.map((b) => b.length), [10, 10]);
+  assert.deepEqual(twenty.flat(), [...Array(20).keys()]);
+  assert.deepEqual(shareBatches(Array(21).fill(1)).map((b) => b.length), [10, 10, 1]);
+  const MB = 1024 * 1024;
+  assert.deepEqual(shareBatches([20 * MB, 20 * MB, 20 * MB, 5 * MB]), [[0, 1], [2, 3]]);
+  assert.deepEqual(shareBatches([60 * MB, 1]), [[0], [1]], 'an oversized file goes alone');
 });

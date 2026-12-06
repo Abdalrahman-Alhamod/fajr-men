@@ -359,38 +359,53 @@ export function planBoardPages(o) {
   return { pages: out, tier, isTop, photos, cellW };
 }
 
+/** Rendering stopped because the caller cancelled it (closed dialog, new count). */
+export class RenderCancelled extends Error {
+  constructor() { super('render cancelled'); this.name = 'RenderCancelled'; }
+}
+
+const toBlob = (canvas, type, quality) => new Promise((resolve, reject) => {
+  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('تعذّر إنشاء الصورة'))), type, quality);
+});
+
 /**
  * Render the board as pages. Options as renderBoardPng (title, subtitle, period, mosqueName, logo, filterLabel,
  * summary, progress, dateLabel, kind, entries, photos) plus:
  *   perPage: most students per page (settings.studentsPerImage); scale: pixel density (2 for the PDF);
- *   type: 'image/png' (default) or 'image/jpeg' (quality `quality`); onPage(done, total): progress.
+ *   type: 'image/png' (default) or 'image/jpeg' (quality `quality`); thumbWidth: also make a small JPEG preview of
+ *   each page (px wide; 0 = none); onPage(done, total): progress; isCancelled(): checked before each page and after
+ *   each encode — when it returns true the render stops with RenderCancelled (nothing more is drawn).
  * @param {object} opts
- * @returns {Promise<{blobs: Blob[], pages: object[][], sizes: {width: number, height: number}[], truncated: number}>}
+ * @returns {Promise<{blobs: Blob[], thumbs: Blob[], pages: object[][], sizes: {width: number, height: number}[], truncated: number}>}
  *   pages: the entries on each page; truncated: names that had to be shortened with «…»
  */
 export async function renderBoardPages(opts = {}) {
-  const o = { kind: 'participants', entries: [], perPage: 15, scale: 1, type: 'image/png', quality: 0.9, ...opts };
+  const o = { kind: 'participants', entries: [], perPage: 15, scale: 1, type: 'image/png', quality: 0.9, thumbWidth: 0, ...opts };
+  const stop = () => { if (o.isCancelled?.()) throw new RenderCancelled(); };
   const [, mark, logo] = await Promise.all([ensureFonts(), loadBrandMark(), decodeLogo(o.logo)]);
   o.mark = mark;
   o.badge = logoBadge(o.logo, logo, mark);
   try {
+    stop();
     const plan = planBoardPages(o);
     const total = plan.pages.length;
-    const blobs = [], sizes = [];
+    const blobs = [], thumbs = [], sizes = [];
     let truncated = 0;
     for (let i = 0; i < total; i++) {
-      const r = await drawPage(o, plan, i, total);
+      stop();
+      const r = await drawPage(o, plan, i, total, stop);
       blobs.push(r.blob); sizes.push({ width: r.width, height: r.height });
+      if (r.thumb) thumbs.push(r.thumb);
       truncated += r.truncated;
       o.onPage?.(i + 1, total);
     }
-    return { blobs, pages: plan.pages.map((p) => p.entries), sizes, truncated };
+    return { blobs, thumbs, pages: plan.pages.map((p) => p.entries), sizes, truncated };
   } finally {
     logo?.close?.();
   }
 }
 
-async function drawPage(o, plan, index, total) {
+async function drawPage(o, plan, index, total, stop = () => {}) {
   const page = plan.pages[index];
   const first = index === 0;
   const { tier, isTop, photos, cellW } = plan;
@@ -443,13 +458,25 @@ async function drawPage(o, plan, index, total) {
       y += u.h + tier.gap;
     }
     drawFooter(ctx, o, page.height - FOOTER_H, FOOTER_H);
+    for (const bm of bitmaps) bm?.close?.();
+    bitmaps.length = 0;
+    const blob = await toBlob(canvas, o.type, o.type === 'image/jpeg' ? o.quality : undefined);
+    stop();
+    let thumb = null;
+    if (o.thumbWidth > 0) { // small JPEG preview drawn from this canvas (the dialog never decodes the full PNGs)
+      const t = document.createElement('canvas');
+      try {
+        t.width = Math.round(o.thumbWidth); t.height = Math.round(o.thumbWidth * canvas.height / canvas.width);
+        const tx = t.getContext('2d');
+        tx.imageSmoothingQuality = 'high';
+        tx.drawImage(canvas, 0, 0, t.width, t.height);
+        thumb = await toBlob(t, 'image/jpeg', 0.8);
+      } finally { t.width = t.height = 0; }
+      stop();
+    }
+    return { blob, thumb, width: canvas.width, height: canvas.height, truncated };
   } finally {
-    for (const b of bitmaps) b?.close?.();
+    for (const bm of bitmaps) bm?.close?.();
+    canvas.width = canvas.height = 0; // free the backing store now (a 300-student series renders 20 pages)
   }
-  const blob = await new Promise((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('تعذّر إنشاء الصورة'))), o.type, o.type === 'image/jpeg' ? o.quality : undefined);
-  });
-  const size = { width: canvas.width, height: canvas.height };
-  canvas.width = canvas.height = 0; // free the backing store now (a 300-student series renders 20 pages)
-  return { blob, ...size, truncated };
 }
