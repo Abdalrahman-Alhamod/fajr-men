@@ -132,11 +132,16 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
   const brandName = mosqueName || APP_NAME;
   // the mosque name shrinks and wraps to stay inside the panel, however long it is (core/card-layouts badgeBrandBox)
   const bb = badgeBrandBox(L.key, { photo, halaqa: !!halaqa });
-  const withProduct = !!mosqueName && bb.product && fitNameSize(brandName, { w: bb.w, h: bb.h - 3.6, max: bb.max, min: bb.max - 0.4, lh: bb.lh }, 2) > bb.max - 0.4 - 1e-9
-    && fitsLines(brandName, bb.w, fitNameSize(brandName, { w: bb.w, h: bb.h - 3.6, max: bb.max, min: bb.max - 0.4, lh: bb.lh }, 2), 2);
-  const brandSize = fitNameSize(brandName, { w: bb.w, h: withProduct ? bb.h - 3.6 : bb.h, max: bb.max, min: bb.min, lh: bb.lh }, bb.lines);
+  // Same rule as the PNG badge (ui/board-canvas drawBadge, column mode): «رجال الفجر» goes under the mosque name
+  // only when the name fits whole in 2 lines at (nearly) the largest size, in the panel less the product line.
+  const productH = bb.h - 3.6;
+  const s2 = fitNameSize(brandName, { w: bb.w, h: productH, max: bb.max, min: bb.max - 0.4, lh: bb.lh }, 2);
+  const withProduct = !!mosqueName && bb.product && fitsLines(brandName, bb.w, s2, 2)
+    && (fitsLines(brandName, bb.w, s2, 1) ? 1 : 2) * s2 * bb.lh <= productH + 1e-9;
+  const brandLines = withProduct ? 2 : bb.lines;
+  const brandSize = withProduct ? s2 : fitNameSize(brandName, { w: bb.w, h: bb.h, max: bb.max, min: bb.min, lh: bb.lh }, bb.lines);
   const brand = h('span', { class: 'badge-brand' }, brandName);
-  Object.assign(brand.style, { fontSize: `${brandSize}mm`, lineHeight: String(bb.lh), webkitLineClamp: String(bb.lines), lineClamp: String(bb.lines) });
+  Object.assign(brand.style, { fontSize: `${brandSize}mm`, lineHeight: String(bb.lh), webkitLineClamp: String(brandLines), lineClamp: String(brandLines) });
   const logoEl = h('img', { class: ['badge-logo', logoSrc ? plateClass(logoSrc) : 'is-mark'], src: logoSrc || MARK_SRC, alt: '' });
   Object.assign(logoEl.style, { inlineSize: `${bb.logo}mm`, blockSize: `${bb.logo}mm` });
   const panel = at(h('div', { class: ['badge-panel', `is-${b.panelMode}`, halaqa && !large && b.panelMode === 'column' && 'has-halaqa'] },
@@ -681,7 +686,8 @@ export async function render(root, params = {}) {
     const L = layoutOf(state.layout);
     const shown = shownNow();
     const n = shown.length;
-    const pages = sheetCount(n, L.key, { single });
+    // printed pages: with the back side on, every sheet has its back page after it
+    const pages = sheetCount(n, L.key, { single }) * (state.back && backEntries.length && L.kind !== 'sticker' ? 2 : 1);
     punchRow.hidden = L.kind !== 'badge';
     halaqaRow.hidden = L.kind === 'sticker';
     backRow.hidden = L.kind === 'sticker';
