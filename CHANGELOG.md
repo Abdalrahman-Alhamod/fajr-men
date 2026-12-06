@@ -9,6 +9,17 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.1.3] — 2026-12-06
+
+### Fixed
+- Card back: a contact number written in the local form (leading 0) with no country code set printed a QR code
+  that WhatsApp could not open; it is now left off the card, and Settings → «الصور والبطاقات» warns under the
+  number to set the country code or write it in the international form.
+- Cards: the page count under the title now includes the back pages when «طباعة الوجه الخلفي» is on.
+- WhatsApp: a message too long for a wa.me link is copied on a fresh tap («نسخ الرسالة وفتح واتساب») after the
+  images download, so the copy is never refused; a missing clipboard always shows a message.
+- Badges: the mosque name with the «رجال الفجر» line is fitted the same way on the printed card and the PNG.
+
 ## [1.1.2] — 2026-12-06
 
 ### Added
@@ -32,10 +43,6 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 ### Fixed
 - A browser test compared the settings page with a fixed version string; it now reads `APP_VERSION`.
-- Card back: a contact number written in the local form (leading 0) with no country code set printed a QR code
-  that WhatsApp could not open; it is now left off the card, and Settings → «الصور والبطاقات» warns under the
-  number to set the country code or write it in the international form.
-- Cards: the page count under the title now includes the back pages when «طباعة الوجه الخلفي» is on.
 
 ## [1.1.1] — 2026-12-06
 
