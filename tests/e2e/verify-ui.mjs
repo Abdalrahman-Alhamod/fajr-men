@@ -178,7 +178,10 @@ async function launch({ flags = [] } = {}) {
       await sleep(150);
     },
     async type(selector, text) {
-      await b.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus(); el.select?.(); return true; })()`);
+      await b.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)});
+        const panel = el.closest('[data-settings-panel][hidden]'); // settings: open the tab holding the field first
+        if (panel) document.querySelector('[data-settings-tab="' + panel.dataset.settingsPanel + '"]')?.click();
+        el.focus(); el.select?.(); return true; })()`);
       await send('Input.insertText', { text });
       await sleep(100);
     },
@@ -1342,6 +1345,8 @@ async function phaseWa() {
       && waText(st.opens[o].u) === `تقرير مخصص: ${name}`, st.opens[o].u.slice(0, 100));
     await b.hash('#/settings');
     await b.evaluate(`(() => { const d = document.querySelector('#view details[data-tpl="parentReport"]'); d.open = true; return true; })()`);
+    // the «تُفتح محادثة ولي الأمر…» toast of the previous step may still sit over the bottom of the page
+    await b.evaluate(`document.querySelectorAll('.toast-host > *').forEach((t) => t.remove()); true`);
     await b.click('#view [data-reset="parentReport"]');
     await sleep(500);
     check('wa settings: reset to default', JSON.stringify(await b.evaluate(`${SETTINGS_JS}.then((s) => s.messageTemplates)`)) === '{}');
