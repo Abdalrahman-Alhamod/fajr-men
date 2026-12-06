@@ -13,8 +13,9 @@ test('buildBackup shape and excludes device-local settings', () => {
   assert.equal(b.app, 'fajr-attendance');
   assert.equal(b.version, 1);
   assert.equal(b.exportedAt, 1764633600000);
-  assert.deepEqual(Object.keys(b.settings).sort(), ['countryCode', 'hijriOffset', 'messageTemplates', 'mosqueLogo', 'mosqueName', 'photoDisplay', 'primaryCalendar', 'resetAt']);
+  assert.deepEqual(Object.keys(b.settings).sort(), ['countryCode', 'hijriOffset', 'messageTemplates', 'mosqueLogo', 'mosqueName', 'photoDisplay', 'primaryCalendar', 'resetAt', 'studentsPerImage']);
   assert.deepEqual(b.settings.photoDisplay, { scan: true, cards: true, boards: true, lists: true });
+  assert.equal(b.settings.studentsPerImage, 15);
   assert.ok(!('cardLayout' in b.settings) && !('cardHalaqa' in b.settings) && !('cardPunchMark' in b.settings));
   assert.equal(b.settings.countryCode, '');
   assert.deepEqual(b.settings.messageTemplates, {});
@@ -216,4 +217,17 @@ test('photoDisplay: optional object of booleans in backups; older files without 
   assert.deepEqual(cleanPhotoDisplay({ cards: false, scan: 'x', extra: 1 }), { scan: true, cards: false, boards: true, lists: true });
   const b = buildBackup({ settings: { photoDisplay: { lists: false } }, students: [], attendance: [] }, 1);
   assert.deepEqual(b.settings.photoDisplay, { scan: true, cards: true, boards: true, lists: false });
+});
+
+test('studentsPerImage: optional whole number 5–40 in backups; v1.0.0 files without it stay valid', () => {
+  const v = (studentsPerImage) => validateBackup({ ...valid(), settings: { ...valid().settings, studentsPerImage } });
+  const old = valid();
+  delete old.settings.studentsPerImage;
+  delete old.settings.photoDisplay;
+  assert.deepEqual(validateBackup(old), { ok: true }); // a file written by v1.0.0
+  for (const ok of [undefined, null, 5, 15, 40]) assert.deepEqual(v(ok), { ok: true }, String(ok));
+  for (const bad of [4, 41, 12.5, '15', true, [], {}, Number.NaN]) assert.equal(v(bad).error, 'الملف تالف', JSON.stringify(bad));
+  assert.equal(buildBackup({ settings: { studentsPerImage: 22 }, students: [], attendance: [] }, 1).settings.studentsPerImage, 22);
+  assert.equal(buildBackup({ settings: { studentsPerImage: 400 }, students: [], attendance: [] }, 1).settings.studentsPerImage, 40);
+  assert.equal(buildBackup({ settings: {}, students: [], attendance: [] }, 1).settings.studentsPerImage, 15);
 });

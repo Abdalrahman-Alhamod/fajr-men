@@ -2,6 +2,7 @@
 
 import { isValidYmd } from './dates.js';
 import { isValidCountryCode, cleanTemplates, TEMPLATE_KEYS, MAX_TEMPLATE_CHARS } from './whatsapp.js';
+import { cleanPerImage, isPerImage } from './pages.js';
 
 const DAY = 86400000;
 // Mosque logo in a backup file: a base64 PNG/JPEG/WebP data URL (never SVG, which can carry script).
@@ -71,11 +72,12 @@ export function buildBackup({ settings = {}, students, attendance }, now = Date.
   const countryCode = isValidCountryCode(settings.countryCode) ? settings.countryCode : '';
   const messageTemplates = cleanTemplates(settings.messageTemplates);
   const photoDisplay = cleanPhotoDisplay(settings.photoDisplay);
+  const studentsPerImage = cleanPerImage(settings.studentsPerImage);
   return {
     app: 'fajr-attendance',
     version: 1,
     exportedAt: now,
-    settings: { mosqueName, mosqueLogo, primaryCalendar, hijriOffset, resetAt, countryCode, messageTemplates, photoDisplay },
+    settings: { mosqueName, mosqueLogo, primaryCalendar, hijriOffset, resetAt, countryCode, messageTemplates, photoDisplay, studentsPerImage },
     students,
     attendance,
   };
@@ -105,6 +107,7 @@ export function validateBackup(obj) {
     if (st.countryCode !== undefined && !isValidCountryCode(st.countryCode)) return bad;
     if (!templatesOk(st.messageTemplates)) return bad;
     if (!isPhotoDisplay(st.photoDisplay)) return bad;
+    if (!isPerImage(st.studentsPerImage)) return bad;
   }
   const str = (v) => typeof v === 'string' && v.length > 0;
   const ymd = isValidYmd;

@@ -100,6 +100,7 @@ test('v1.0.0 database: new settings read with defaults, the remembered layout is
     await writeV1Settings(name, V1_SETTINGS);
     const s = await repo.getSettings();
     assertEqual(s.photoDisplay, ALL_ON, 'photoDisplay default');
+    assertEqual(s.studentsPerImage, 15, 'studentsPerImage default');
     assertEqual([s.cardLayout, s.cardHalaqa, s.cardPunchMark, s.deviceId], ['8', true, true, 'v1-device']);
     assertEqual((await repo.listStudents()).length, 6, 'students kept');
     // cards: the remembered landscape layout, then the badge layouts
@@ -142,6 +143,7 @@ test('v1.0.0 backup file (no photoDisplay, no new keys) validates and restores b
     const st = await seed();
     const old = JSON.parse(JSON.stringify(await repo.exportBackup()));
     delete old.settings.photoDisplay; // a file written by v1.0.0's buildBackup
+    delete old.settings.studentsPerImage;
     old.students = old.students.map((x) => ({ ...x, photo: null }));
     assertEqual(validateBackup(old), { ok: true });
     await repo.saveSettings({ photoDisplay: { lists: false } });

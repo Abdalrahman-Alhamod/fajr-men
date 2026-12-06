@@ -9,6 +9,7 @@ import { buildBackup, validateBackup, isLogoDataUrl, isPhotoDataUrl, MAX_LOGO_CH
 import { mergeData } from '../core/merge.js';
 import { planDayAttendance } from '../core/attendance.js';
 import { isValidCountryCode, cleanTemplates } from '../core/whatsapp.js';
+import { PER_IMAGE, cleanPerImage } from '../core/pages.js';
 
 const SETTINGS_KEY = 'app';
 const ALL = ['students', 'attendance', 'settings'];
@@ -23,6 +24,8 @@ const DEFAULTS = Object.freeze({
   cardLayout: 'badge', cardCutMarks: true, cardHalaqa: true, cardPunchMark: true,
   // Where student photos are shown (shared, travels in backups): scan screen, printed cards, boards, lists.
   photoDisplay: Object.freeze({ scan: true, cards: true, boards: true, lists: true }),
+  // Students per shared board/report image (shared, travels in backups; 5–40, see js/core/pages.js).
+  studentsPerImage: PER_IMAGE.def,
   // WhatsApp: country calling code ('' | 1–4 digits) for parent numbers written with a leading 0, and the
   // user's message templates ({groupDaily?, parentAbsent?, parentPresent?, parentReport?}; missing = default).
   countryCode: '', messageTemplates: null,
@@ -30,7 +33,7 @@ const DEFAULTS = Object.freeze({
 // Device-local settings kept on "replace" import (never written to backup files).
 const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
-const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay'];
+const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage'];
 
 let db = null;
 let deviceId = null;
@@ -92,6 +95,7 @@ async function readSettingsIn(t) {
   const { key, ...rest } = row || {};
   const s = { ...DEFAULTS, ...rest };
   s.photoDisplay = cleanPhotoDisplay(s.photoDisplay);
+  s.studentsPerImage = cleanPerImage(s.studentsPerImage);
   return s;
 }
 function writeSettingsIn(t, s) {
@@ -170,6 +174,7 @@ export function saveSettings(patch = {}) {
     if ('countryCode' in rest && !isValidCountryCode(rest.countryCode)) throw new Error('رمز الدولة غير صالح');
     if ('messageTemplates' in rest) rest.messageTemplates = cleanTemplates(rest.messageTemplates);
     if ('photoDisplay' in rest) rest.photoDisplay = cleanPhotoDisplay({ ...cur.photoDisplay, ...(rest.photoDisplay || {}) });
+    if ('studentsPerImage' in rest) rest.studentsPerImage = cleanPerImage(rest.studentsPerImage);
     const next = { ...cur, ...rest };
     await writeSettingsIn(t, next);
     return next;

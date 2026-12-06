@@ -65,6 +65,8 @@
  * @property {boolean} cardCutMarks              crop marks on printed cards (local)
  * @property {string} countryCode                '' or 1–4 digits, for parent numbers written with a leading 0
  * @property {MessageTemplates|null} messageTemplates
+ * @property {{scan: boolean, cards: boolean, boards: boolean, lists: boolean}} photoDisplay where photos show (shared)
+ * @property {number} studentsPerImage           students per shared board/report image, 5–40 (shared; default 15)
  */
 
 /**
@@ -76,7 +78,7 @@
  * @property {number} exportedAt   epoch ms
  * @property {{mosqueName?: string, mosqueLogo?: string|null, primaryCalendar?: 'hijri'|'greg',
  *   hijriOffset?: -1|0|1, resetAt?: number|null, countryCode?: string,
- *   messageTemplates?: MessageTemplates}} [settings]
+ *   messageTemplates?: MessageTemplates, photoDisplay?: object, studentsPerImage?: number}} [settings]
  * @property {Array<Omit<Student, 'photo'> & {photo: string|null}>} students
  * @property {Attendance[]} attendance
  */
