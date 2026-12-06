@@ -18,7 +18,7 @@ import { listStudents, listAttendance, getSettings, setDayAttendance } from '../
 import { dailyReport, planDayAttendance, byName } from '../core/attendance.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
 import { todayYmd, addDays, weekday, formatHijri, formatGreg, isValidYmd } from '../core/dates.js';
-import { toArabicDigits, countLabel, formatPercent, formatTime } from '../core/format.js';
+import { toArabicDigits, countLabel, formatPercent, formatTime, nameInStyle } from '../core/format.js';
 import { dailySummaryText, templatesOf } from '../core/whatsapp.js';
 
 const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت']; // by getUTCDay
@@ -129,6 +129,7 @@ export async function render(root, params = {}) {
     const rate = total ? nPresent / total : null;
     const filterLabel = filterLabelOf(state.halaqa);
 
+    const postName = (n) => nameInStyle(n, settings.shareNames); // Settings → واتساب: names in posts
     shareSpec = nPresent ? {
       heading: 'مشاركة تقرير اليوم',
       filename: `تقرير-الفجر-${ymd}.png`,
@@ -145,15 +146,15 @@ export async function render(root, params = {}) {
         summary: `حضر ${toArabicDigits(nPresent)} من ${toArabicDigits(total)}`,
         progress: rate ?? 0,
         dateLabel: `${fmt(today, cal)} — ${fmt(today, other)}`,
-        entries: rep.present.map((p) => ({ student: p.student, line: settings.shareTime === false ? '' : formatTime(p.time) })), // Settings → واتساب: arrival time on/off
+        entries: rep.present.map((p) => ({ student: { ...p.student, name: postName(p.student.name) }, line: settings.shareTime === false ? '' : formatTime(p.time) })), // Settings → واتساب: arrival time on/off
       },
       waText: dailySummaryText({
         template: templatesOf(settings).groupDaily,
         mosqueName: settings.mosqueName || '',
         dateLabel: `${DAY_NAMES[weekday(ymd)]} ${fmt(ymd, cal)} — ${fmt(ymd, other)}`,
         filterLabel,
-        present: rep.present.map((p) => p.student.name),
-        absent: rep.absent.map((x) => x.name),
+        present: rep.present.map((p) => postName(p.student.name)),
+        absent: rep.absent.map((x) => postName(x.name)),
         total,
       }),
     } : null;

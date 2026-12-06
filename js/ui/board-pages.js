@@ -55,7 +55,7 @@ function nameLines(ctx, name, maxW, max, maxLines) {
 
 // ---------- header ----------
 
-const LOGO = { first: { top: 34, size: 112 }, other: { top: 26, size: 80 } };
+const LOGO = { first: { top: 30, size: 176 }, other: { top: 22, size: 116 } }; // the mosque logo, large in the corner
 
 /** Header of a page (first: full, else compact); returns its height. Draws nothing on a null ctx. */
 function drawHeader(ctx, o, { first, index, total }) {

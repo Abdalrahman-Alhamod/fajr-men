@@ -15,7 +15,7 @@ import { listStudents, listAttendance, getSettings } from '../data/repo.js';
 import { participants, topAttendees } from '../core/honor.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
 import { todayYmd, monthOf, monthRange, weekRange, formatHijri, formatGreg } from '../core/dates.js';
-import { toArabicDigits, countLabel } from '../core/format.js';
+import { toArabicDigits, countLabel, nameInStyle } from '../core/format.js';
 import { honorText } from '../core/whatsapp.js';
 
 const TABS = [
@@ -150,14 +150,14 @@ export async function render(root, params = {}) {
         filterLabel,
         summary,
         dateLabel: toArabicDigits(`${formatHijri(today, offset)}هـ — ${formatGreg(today)}م`),
-        entries: list.map((x) => ({ student: x.student, rank: x.rank, count: x.count, line: showHalaqa ? x.student.halaqa || '' : '' })),
+        entries: list.map((x) => ({ student: { ...x.student, name: nameInStyle(x.student.name, settings.shareNames) }, rank: x.rank, count: x.count, line: showHalaqa ? x.student.halaqa || '' : '' })),
       },
       waText: honorText({
         kind: isTop ? 'top' : 'participants',
         mosqueName: settings.mosqueName || '',
         periodLabel: lines[0],
         filterLabel,
-        entries: list.map((x) => ({ name: x.student.name, rank: x.rank, count: x.count })),
+        entries: list.map((x) => ({ name: nameInStyle(x.student.name, settings.shareNames), rank: x.rank, count: x.count })),
       }),
     } : null;
 

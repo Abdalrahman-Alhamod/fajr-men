@@ -209,7 +209,7 @@ function drawOrnament(ctx, cx, cy, halfGap, len, color) {
 }
 
 // Mosque logo badge, centred at the top of the header (above the mosque name).
-export const LOGO_BADGE = Object.freeze({ top: 40, size: 136 });
+export const LOGO_BADGE = Object.freeze({ top: 36, size: 176 });
 
 /** Decode the mosque logo for drawing; null when absent or undecodable. */
 async function decodeLogo(blob) {

@@ -121,3 +121,27 @@ export function avatarColor(hue) {
   return c;
 }
 const avatarColors = new Map();
+
+/** How names appear in shared posts (Settings → واتساب): full name, first + last, or first name only. */
+export const NAME_STYLES = Object.freeze(['full', 'short', 'first']);
+const JOINS_NEXT = new Set(['عبد', 'عبدال', 'أبو', 'ابو', 'أبي', 'ابي', 'ابن', 'بن', 'بنت', 'آل', 'ال', 'ذو', 'أم', 'ام']);
+
+/**
+ * A name in the post style: 'full' as is; 'short' first and last name; 'first' first name only. Compound parts
+ * stay whole («عبد الرحمن», «أبو بكر», «بن باز», «آل سعود»).
+ * @param {string} name
+ * @param {string} [style]
+ * @returns {string}
+ */
+export function nameInStyle(name, style = 'full') {
+  const words = String(name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (style !== 'short' && style !== 'first') return words.join(' ');
+  const parts = [];
+  for (let i = 0; i < words.length; i++) {
+    if (JOINS_NEXT.has(words[i]) && i + 1 < words.length) { parts.push(`${words[i]} ${words[i + 1]}`); i++; }
+    else parts.push(words[i]);
+  }
+  if (parts.length <= 1) return parts.join(' ');
+  if (style === 'first') return parts[0];
+  return parts.length === 2 ? parts.join(' ') : `${parts[0]} ${parts[parts.length - 1]}`;
+}

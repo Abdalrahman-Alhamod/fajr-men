@@ -19,7 +19,7 @@ import {
 } from '../core/whatsapp.js';
 import { listHalaqat } from '../core/search.js';
 import { todayYmd, formatHijri, formatGreg } from '../core/dates.js';
-import { toArabicDigits, countLabel, formatTime } from '../core/format.js';
+import { toArabicDigits, countLabel, formatTime, nameInStyle } from '../core/format.js';
 import { APP_VERSION } from '../version.js';
 import { PER_IMAGE } from '../core/pages.js';
 import { perImageControl } from '../ui/share-pages.js';
@@ -377,6 +377,7 @@ export async function render(root) {
       h('div', { class: 'form-fields' },
         countryCodeField(),
         perImageField(),
+        nameStyleField(),
         toggleRow({
           label: 'إظهار ساعة الوصول في تقرير اليوم المشارَك',
           hint: 'عند الإيقاف تُنشر صور تقرير اليوم بالأسماء فقط، دون ساعة وصول كل طالب.',
@@ -387,6 +388,22 @@ export async function render(root) {
           h('span', null, h('strong', null, 'الإرسال إلى مجموعة: '),
             'اضغط «إرسال عبر واتساب» في تقرير اليوم أو لوحة الشرف أو التقارير، ثم اختر المجموعة (مثل مجموعة الحلقة أو أولياء الأمور) من قائمة واتساب. لا يستطيع أي تطبيق النشر في مجموعة تلقائياً، فالاختيار والإرسال يكونان منك.')),
         templatesField()));
+  }
+
+  // Names in shared posts (settings.shareNames): full, first + last, or first only (core/format nameInStyle).
+  function nameStyleField() {
+    const id = `set-names-${++uid}`;
+    const opts = [['full', 'كاملة'], ['short', 'الاسم الأول والأخير'], ['first', 'الاسم الأول فقط']];
+    const sample = h('span', { class: 'field-hint' });
+    const paint = (v) => { sample.textContent = `مثال: ${nameInStyle('عبد الرحمن سالم محمد العمري', v)}`; };
+    const select = h('select', { id, class: 'input', 'data-field': 'share-names' },
+      opts.map(([v, label]) => h('option', { value: v, selected: (settings.shareNames || 'full') === v }, label)));
+    select.addEventListener('change', () => {
+      paint(select.value);
+      save({ shareNames: select.value }).then((next) => { if (next) settings.shareNames = next.shareNames; });
+    });
+    paint(settings.shareNames || 'full');
+    return h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, 'الأسماء في المنشورات (الصور ورسائل واتساب)'), select, sample);
   }
 
   // ---------- الوجه الخلفي للبطاقات: روابط المسجد (رموز QR على ظهر البطاقات) ----------
