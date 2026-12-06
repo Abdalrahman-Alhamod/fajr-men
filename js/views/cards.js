@@ -240,7 +240,7 @@ function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
     const item = h('div', { class: ['back-item', `back-${e.key}`] },
       code,
       h('span', { class: 'back-label' }, e.label),
-      h('span', { class: 'back-caption', dir: 'ltr' }, e.caption));
+      e.key === 'phone' ? h('span', { class: 'back-caption', dir: 'ltr' }, e.caption) : null); // links: the QR only, no address text
     // a lone last item in a row is centred across the row
     if (cols > 1 && i === entries.length - 1 && entries.length % cols) item.style.gridColumn = `1 / -1`;
     grid.append(item);

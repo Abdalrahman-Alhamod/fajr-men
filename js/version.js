@@ -1,2 +1,2 @@
 // App version shown in Settings → معلومات; it must equal the service worker VERSION in sw.js.
-export const APP_VERSION = 'v1.1.0';
+export const APP_VERSION = 'v1.1.1';
