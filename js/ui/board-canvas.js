@@ -6,6 +6,7 @@ import { toArabicDigits, initials, avatarHue, avatarColor } from '../core/format
 import { todayYmd, formatHijri, formatGreg } from '../core/dates.js';
 import { isLightLogo } from './image.js';
 import { layoutOf, badgeBoxes } from '../core/card-layouts.js';
+import { photosShown } from './avatar.js';
 
 const BOARD_WIDTH = 1080;
 const W = BOARD_WIDTH;
@@ -431,14 +432,14 @@ function cardShadow(ctx, blur = 26, y = 8, alpha = 0.08) {
   ctx.shadowBlur = blur; ctx.shadowOffsetY = y;
 }
 
-function gridMetrics(n, hasLine) {
+function gridMetrics(n, hasLine, photos = true) {
   const cols = n > 300 ? 7 : n > 150 ? 6 : n > 40 ? 5 : 4;
   const gap = { 4: 24, 5: 18, 6: 14, 7: 12 }[cols];
   const cellW = (W - 2 * M - gap * (cols - 1)) / cols;
-  const d = { 4: 136, 5: 106, 6: 88, 7: 74 }[cols];
+  const d = photos ? { 4: 136, 5: 106, 6: 88, 7: 74 }[cols] : 0; // photos off (Settings → الصور): no avatar row
   const nameSize = { 4: 30, 5: 26, 6: 23, 7: 20 }[cols];
   const lineH = Math.round(nameSize * 1.34);
-  const cellH = 26 + d + 14 + 22 + lineH * 2 + (hasLine ? 42 : 0) + 18;
+  const cellH = 26 + (d ? d + 14 : 0) + 22 + lineH * 2 + (hasLine ? 42 : 0) + 18;
   return { cols, gap, cellW, d, nameSize, lineH, cellH };
 }
 
@@ -456,10 +457,10 @@ function drawGrid(ctx, entries, bitmaps, top, g, hasLine) {
     rrect(ctx, x + 0.5, y + 0.5, g.cellW - 1, g.cellH - 1, 24);
     ctx.strokeStyle = C.border; ctx.lineWidth = 1; ctx.stroke();
     const cx = x + g.cellW / 2;
-    drawAvatar(ctx, e.student, bitmaps[i], cx, y + 26 + g.d / 2 + 7, g.d, ['#F6C35A', '#F2B544', '#F08A6B']);
+    if (g.d) drawAvatar(ctx, e.student, bitmaps[i], cx, y + 26 + g.d / 2 + 7, g.d, ['#F6C35A', '#F2B544', '#F08A6B']);
     ctx.textBaseline = 'middle';
     const lines = fitLines(ctx, e.student?.name || '', g.cellW - 28, 700, g.nameSize, 2);
-    let ny = y + 26 + g.d + 14 + 22 + g.lineH / 2;
+    let ny = y + 26 + (g.d ? g.d + 14 : 0) + 22 + g.lineH / 2;
     if (lines.length === 1) ny += g.lineH / 2;
     for (const l of lines) { text(ctx, l, cx, ny, { color: C.text }); ny += g.lineH; }
     if (hasLine && e.line) {
@@ -508,7 +509,7 @@ function drawMedal(ctx, cx, cy, r, rank) {
 
 function rowMetrics(e) { return e.rank <= 3 ? 156 : 124; }
 
-function drawRows(ctx, entries, bitmaps, top) {
+function drawRows(ctx, entries, bitmaps, top, photos = true) {
   let y = top;
   const x = M, w = W - 2 * M;
   entries.forEach((e, i) => {
@@ -539,9 +540,9 @@ function drawRows(ctx, entries, bitmaps, top) {
       ctx.textBaseline = 'middle';
       text(ctx, String(e.rank ?? i + 1), rankX, cy + 1, { f: font(700, 30), color: C.muted });
     }
-    const d = medal ? 104 : 84;
+    const d = photos ? (medal ? 104 : 84) : 0;
     const avX = rankX - 70 - d / 2;
-    drawAvatar(ctx, e.student, bitmaps[i], avX, cy, d, medal ? medal.stops : ['#F6C35A', '#F08A6B']);
+    if (d) drawAvatar(ctx, e.student, bitmaps[i], avX, cy, d, medal ? medal.stops : ['#F6C35A', '#F08A6B']);
 
     // count on the far (left) side
     const countCx = x + 86;
@@ -552,7 +553,7 @@ function drawRows(ctx, entries, bitmaps, top) {
     text(ctx, String(n), countCx, cy - 14, { f: font(700, medal ? 56 : 48), color: medal ? C.accent : C.text });
     text(ctx, dayUnit(n), countCx, cy + 32, { f: font(500, 24), color: C.muted });
 
-    const nameRight = avX - d / 2 - 30;
+    const nameRight = d ? avX - d / 2 - 30 : rankX - 70;
     const nameMax = nameRight - (x + 172) - 30;
     const hasLine = !!e.line;
     const name = fitLines(ctx, e.student?.name || '', nameMax, 700, medal ? 40 : 34, 1)[0];
@@ -666,7 +667,8 @@ function defaultDateLabel() {
  *   logo: the mosque logo Blob, drawn as a badge above the mosque name (the app mark when it cannot be decoded).
  * @param {{title?: string, subtitle?: string, mosqueName?: string, logo?: Blob|null, filterLabel?: string,
  *   entries?: {student: import('../types.js').Student, line?: string, rank?: number, count?: number}[], kind?: 'participants'|'daily'|'top',
- *   period?: string|string[], summary?: string, progress?: number, dateLabel?: string}} [opts]
+ *   period?: string|string[], summary?: string, progress?: number, dateLabel?: string, photos?: boolean}} [opts]
+ *   photos: draw the students' avatars (default: Settings → الصور → لوحات الشرف وتقرير اليوم)
  * @returns {Promise<Blob>} image/png
  */
 export async function renderBoardPng(opts = {}) {
@@ -684,6 +686,7 @@ export async function renderBoardPng(opts = {}) {
 
 async function drawBoard(o, entries) {
   const isTop = o.kind === 'top';
+  const photos = o.photos ?? photosShown('boards');
   const hasLine = !isTop && entries.some((e) => e.line);
   // Height: header + summary + content + footer. Header height depends only on the text stack.
   const probe = document.createElement('canvas');
@@ -711,7 +714,7 @@ async function drawBoard(o, entries) {
     entries = entries.slice(0, keep);
     contentH = used + (overflow ? OVERFLOW_H : 0);
   } else {
-    g = gridMetrics(entries.length, hasLine);
+    g = gridMetrics(entries.length, hasLine, photos);
     const fitRows = (room) => Math.max(1, Math.floor((room + g.gap) / (g.cellH + g.gap)));
     if (Math.ceil(entries.length / g.cols) > fitRows(budget)) {
       const keep = fitRows(budget - OVERFLOW_H) * g.cols;
@@ -724,7 +727,7 @@ async function drawBoard(o, entries) {
   const height = Math.min(MAX_HEIGHT, Math.round(fixed + contentH));
 
   const bitmaps = await Promise.all(entries.map(async (e) => {
-    const p = e.student?.photo;
+    const p = photos ? e.student?.photo : null;
     if (!(p instanceof Blob)) return null;
     try { return await createImageBitmap(p); } catch { return null; }
   }));
@@ -751,7 +754,7 @@ async function drawBoard(o, entries) {
       ctx.textBaseline = 'middle';
       text(ctx, o.emptyText || 'لا يوجد حضور في هذه الفترة', W / 2, y + 70, { f: font(500, 34), color: C.muted });
     } else {
-      const end = isTop ? drawRows(ctx, entries, bitmaps, y) : drawGrid(ctx, entries, bitmaps, y, g, hasLine);
+      const end = isTop ? drawRows(ctx, entries, bitmaps, y, photos) : drawGrid(ctx, entries, bitmaps, y, g, hasLine);
       if (overflow) {
         ctx.textBaseline = 'middle';
         text(ctx, `و${overflow} آخرون`, W / 2, end + OVERFLOW_H / 2 + 6, { f: font(700, 34), color: C.muted });

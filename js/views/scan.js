@@ -245,7 +245,7 @@ export async function render(root) {
     }
     mount(recentList, state.recent.map((r) => h('li', null,
       h('a', { class: 'list-item scan-recent-row', href: `#/student/${encodeURIComponent(r.student.id)}` },
-        avatar(r.student, 40),
+        avatar(r.student, 40, 'scan'),
         h('span', { class: 'list-main' },
           h('span', { class: 'list-title' }, r.student.name),
           h('span', { class: 'list-sub' }, r.student.halaqa || 'بدون حلقة')),
@@ -262,7 +262,9 @@ export async function render(root) {
   function showBanner(status, student) {
     const d = describe(status, student?.name || '');
     banner.className = `scan-banner ${d.cls}`;
-    mount(bannerAvatar, student ? avatar(student, 52) : h('span', { class: 'scan-banner-icon' }, icon('alert', 28)));
+    const av = student ? avatar(student, 52, 'scan') : h('span', { class: 'scan-banner-icon' }, icon('alert', 28));
+    if (av) mount(bannerAvatar, av); else bannerAvatar.replaceChildren();
+    bannerAvatar.hidden = !av;
     bannerText.textContent = d.text;
     void banner.offsetWidth; // restart the slide-in animation for back-to-back results
     banner.classList.add('is-shown');
@@ -325,7 +327,7 @@ export async function render(root) {
           type: 'button', class: ['list-item picker-row', here && 'is-present'], 'data-student': s.id, disabled: here,
           onClick: () => pick?.(s.id),
         },
-        avatar(s, 40),
+        avatar(s, 40, 'scan'),
         h('span', { class: 'list-main' },
           h('span', { class: 'list-title' }, s.name),
           h('span', { class: 'list-sub' }, s.halaqa || 'بدون حلقة')),

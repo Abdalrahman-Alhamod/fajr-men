@@ -188,7 +188,7 @@ export async function render(root, params = {}) {
       nPresent
         ? h('ul', { class: 'present-grid' }, rep.present.map((p) => h('li', null,
           h('a', { class: 'present-tile', href: `#/student/${encodeURIComponent(p.student.id)}` },
-            h('span', { class: 'tile-avatar' }, avatar(p.student, 56)),
+            (() => { const a = avatar(p.student, 56, 'boards'); return a ? h('span', { class: 'tile-avatar' }, a) : null; })(),
             h('span', { class: 'tile-name' }, p.student.name),
             p.time
               ? h('span', { class: 'tile-time num' }, formatTime(p.time))
@@ -201,7 +201,7 @@ export async function render(root, params = {}) {
         h('span', { class: 'badge badge-absent' }, toArabicDigits(rep.absent.length))),
       h('ul', { class: 'list absent-list' }, rep.absent.map((s) => h('li', null,
         h('a', { class: 'list-item', href: `#/student/${encodeURIComponent(s.id)}` },
-          avatar(s, 40),
+          avatar(s, 40, 'boards'),
           h('span', { class: 'list-main' },
             h('span', { class: 'list-title' }, s.name),
             h('span', { class: 'list-sub' }, s.halaqa || 'بدون حلقة')),
@@ -261,7 +261,7 @@ export async function render(root, params = {}) {
         : h('span', { class: 'list-sub', id: `${base}-s` }, s.halaqa || 'بدون حلقة');
       const badge = h('span', { class: 'badge day-edit-badge', id: `${base}-b`, hidden: true });
       const li = h('li', null, h('label', { class: 'list-item pick-item day-edit-item', 'data-pick': s.id },
-        cb, avatar(s, 40), h('span', { class: 'list-main' }, h('span', { class: 'list-title', id: `${base}-n` }, s.name), sub), badge));
+        cb, avatar(s, 40, 'lists'), h('span', { class: 'list-main' }, h('span', { class: 'list-title', id: `${base}-n` }, s.name), sub), badge));
       rows.set(s.id, { s, li, cb, badge, late });
     }
 

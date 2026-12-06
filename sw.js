@@ -3,7 +3,7 @@
 // they match). Phones then download the new files and show the "يوجد تحديث" toast.
 // Every path is relative to this file, so the app also works under a GitHub Pages subpath (/<repo>/).
 
-const VERSION = 'v1.0.0';
+const VERSION = 'v1.1.0';
 // Cache names include the scope path: several apps can share one origin (e.g. <user>.github.io/<repo>/).
 const SCOPE_PATH = new URL(self.registration.scope).pathname;
 const PREFIX = `fajr-${SCOPE_PATH}-`;
@@ -72,6 +72,7 @@ const ASSETS = [
   './js/views/student-detail.js',
   './js/views/student-form.js',
   './js/views/students.js',
+  './js/views/quick-photos.js',
   './js/views/today.js',
   './vendor/jsQR.js',
   './vendor/qrcode.js',

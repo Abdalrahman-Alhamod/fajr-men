@@ -187,7 +187,7 @@ export async function render(root, params = {}) {
         h('ol', { class: 'board-ranks' }, list.map((x) => h('li', null,
           h('a', { class: ['board-row', x.rank <= 3 && `is-medal is-rank-${x.rank}`], href: `#/student/${encodeURIComponent(x.student.id)}` },
             medal(x.rank),
-            h('span', { class: 'tile-avatar' }, avatar(x.student, x.rank <= 3 ? 52 : 44)),
+            (() => { const a = avatar(x.student, x.rank <= 3 ? 52 : 44, 'boards'); return a ? h('span', { class: 'tile-avatar' }, a) : null; })(),
             h('span', { class: 'board-row-main' },
               h('span', { class: 'board-row-name' }, x.student.name),
               showHalaqa && x.student.halaqa ? h('span', { class: 'board-row-sub' }, x.student.halaqa) : null),
@@ -198,7 +198,7 @@ export async function render(root, params = {}) {
         h('p', { class: 'board-summary' }, summary),
         h('ul', { class: 'board-grid' }, list.map((x) => h('li', null,
           h('a', { class: 'present-tile board-tile', href: `#/student/${encodeURIComponent(x.student.id)}` },
-            h('span', { class: 'tile-avatar' }, avatar(x.student, 64)),
+            (() => { const a = avatar(x.student, 64, 'boards'); return a ? h('span', { class: 'tile-avatar' }, a) : null; })(),
             h('span', { class: 'tile-name' }, x.student.name))))));
     }
     mount(board, head, body);

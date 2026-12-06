@@ -1,4 +1,5 @@
-// Students list: search (debounced), halaqa filter, count and rows with this month's present count.
+// Students list: search (debounced), halaqa filter, photo filter («بدون صورة» / «بصورة», combinable with both),
+// count and rows with this month's present count; a shortcut to the quick photo mode when photos are missing.
 
 import { h, icon, mount, emptyState } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
@@ -12,7 +13,7 @@ import { todayYmd, monthOf, monthRange } from '../core/dates.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
 
 // Kept for the session so returning from a student page restores the same search/filter.
-const filter = { query: '', halaqa: null };
+const filter = { query: '', halaqa: null, photo: 'all' }; // photo: all | none | with
 
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const EMPTY_TEXT = 'لا يوجد طلاب بعد — أضف أول طالب أو امسح بطاقته';
@@ -69,18 +70,32 @@ export async function render(root) {
   const cardsLink = h('a', { class: 'btn btn-icon cards-link', 'data-action': 'print-cards' }, icon('qr'));
   controls.append(cardsLink);
 
+  const hasPhoto = (s) => s.photo instanceof Blob;
+  const missing = students.filter((s) => !hasPhoto(s)).length;
+  const photoChips = [['none', 'بدون صورة'], ['with', 'بصورة']].map(([v, label]) => h('button', {
+    type: 'button', class: 'chip', 'data-photo-filter': v, 'aria-pressed': String(filter.photo === v),
+    onClick: () => {
+      filter.photo = filter.photo === v ? 'all' : v;
+      for (const c of photoChips) c.setAttribute('aria-pressed', String(c.dataset.photoFilter === filter.photo));
+      paint();
+    },
+  }, label, h('span', { class: 'chip-count num' })));
+  const photosBar = h('div', { class: 'students-photo-bar' },
+    h('div', { class: 'chips', role: 'group', 'aria-label': 'تصفية حسب الصورة' }, photoChips),
+    missing ? h('a', { href: '#/students/photos', class: 'btn btn-sm students-quick-photo', 'data-action': 'quick-photos' },
+      icon('camera', 18), 'إضافة الصور بسرعة') : null);
   const countEl = h('span', { class: 'list-meta-count', 'aria-live': 'polite' });
   const meta = h('div', { class: 'list-meta' }, countEl,
     h('span', { class: 'list-meta-month' }, icon('calendar', 16), 'الحضور في ', monthTitle(month)));
   const listHost = h('div');
-  page.append(controls, meta, listHost);
+  page.append(controls, photosBar, meta, listHost);
 
   function row(s) {
     const st = stats.get(s.id);
     const n = st.presentCount;
     const rate = st.rate;
     return h('li', null, h('a', { href: `#/student/${encodeURIComponent(s.id)}`, class: 'list-item student-row' },
-      avatar(s, 44),
+      avatar(s, 44, 'lists'),
       h('span', { class: 'list-main' },
         h('span', { class: 'list-title' }, s.name),
         h('span', { class: 'list-sub' },
@@ -102,14 +117,18 @@ export async function render(root) {
       : `طباعة بطاقات QR — ${filter.halaqa || 'بدون حلقة'}`;
     cardsLink.title = cardsLabel;
     cardsLink.setAttribute('aria-label', cardsLabel);
-    const shown = filterStudents(students, { query: filter.query, halaqa: filter.halaqa });
-    const filtered = filter.query.trim() || filter.halaqa !== null;
+    const base = filterStudents(students, { query: filter.query, halaqa: filter.halaqa });
+    const none = base.filter((s) => !hasPhoto(s)).length;
+    for (const c of photoChips) c.querySelector('.chip-count').textContent = ` (${toArabicDigits(c.dataset.photoFilter === 'none' ? none : base.length - none)})`;
+    const shown = filter.photo === 'all' ? base : base.filter((s) => (filter.photo === 'none') !== hasPhoto(s));
+    const filtered = filter.query.trim() || filter.halaqa !== null || filter.photo !== 'all';
     countEl.textContent = filtered
       ? `${countLabel(shown.length, STUDENTS)} من ${toArabicDigits(students.length)}`
       : countLabel(students.length, STUDENTS);
     if (!shown.length) {
       mount(listHost, h('div', { class: 'card' }, emptyState({
-        icon: 'search', title: 'لا توجد نتائج', text: 'جرّب كلمة أخرى أو اختر حلقة مختلفة.',
+        icon: 'search', title: filter.photo === 'none' ? 'لكل الطلاب هنا صور' : 'لا توجد نتائج',
+        text: filter.photo === 'all' ? 'جرّب كلمة أخرى أو اختر حلقة مختلفة.' : 'جرّب كلمة أخرى أو حلقة مختلفة، أو ألغِ تصفية الصور.',
       })));
       return;
     }

@@ -233,7 +233,7 @@ const AUDIT = `(() => {
 })()`;
 
 // ---------------------------------------------------------------- phase: sweep -----------------------------
-const ROUTES = ['#/scan', '#/students', '#/students/new', '#/student/FAJR22', '#/student/FAJR22/edit', '#/today',
+const ROUTES = ['#/scan', '#/students', '#/students/new', '#/students/photos', '#/student/FAJR22', '#/student/FAJR22/edit', '#/today',
   '#/honor', '#/honor?tab=top', '#/reports', '#/cards', '#/cards?id=FAJR22', '#/settings', '#/install'];
 const CONFIGS = [
   { name: '390-light', w: 390, h: 844, dark: false },

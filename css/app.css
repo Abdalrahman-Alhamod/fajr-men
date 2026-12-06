@@ -1605,3 +1605,24 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
   body { background: #fff; color: #000; }
   .view { padding: 0; }
 }
+.scan-banner-media[hidden] { display: none; }
+
+/* ---------- students: photo filter + quick photo mode ---------- */
+.students-photo-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.students-photo-bar .chips { flex-wrap: wrap; }
+.students-quick-photo { flex: none; }
+.chip-count { font-weight: 500; }
+.photo-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-block-start: 12px; padding: 10px 12px; border-radius: var(--r-control); background: var(--c-surface-2); border: 1px solid var(--c-border); font-size: .9375rem; font-weight: 600; }
+.quick-photos-page { max-inline-size: 520px; margin-inline: auto; inline-size: 100%; }
+.qp-card { display: grid; justify-items: center; gap: 14px; text-align: center; }
+.qp-card[aria-busy="true"] { cursor: progress; }
+.qp-progress { display: grid; gap: 6px; inline-size: 100%; }
+.qp-progress-text { font-weight: 700; color: var(--c-accent); }
+.qp-meter { inline-size: 100%; }
+.qp-media .avatar { box-shadow: 0 0 0 4px var(--c-surface), 0 0 0 6px var(--c-gold); }
+.qp-name { font-size: clamp(1.5rem, 6vw, 2rem); line-height: 1.35; overflow-wrap: anywhere; }
+.qp-sub { color: var(--c-muted); }
+.qp-take { min-block-size: 56px; font-size: 1.0625rem; }
+.qp-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; inline-size: 100%; }
+.qp-actions > [hidden] { display: none; }
+.qp-status { min-block-size: 1.5em; font-weight: 600; color: var(--c-present-text); }

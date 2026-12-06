@@ -76,7 +76,7 @@ export async function render(root, params = {}) {
 
   const profile = h('div', { class: 'card card-hero profile-card' },
     h('div', { class: 'profile-head' },
-      h('div', { class: 'profile-avatar' }, avatar(student, 96)),
+      (() => { const a = avatar(student, 96, 'lists'); return a ? h('div', { class: 'profile-avatar' }, a) : null; })(),
       h('div', { class: 'profile-id' },
         h('h2', { class: 'profile-name' }, student.name),
         h('div', { class: 'profile-tags' },

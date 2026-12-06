@@ -78,6 +78,14 @@ test('cards: layout button switches in place and is remembered; counts «ن بط
   await withDb(async (root) => {
     await seed(25);
     await view(root);
+    assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ بطاقة — ٣ صفحات'); // default: standard badges, 9 per page
+    root.querySelector('[data-layout="badge-lg"]').click();
+    for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
+    await tick(20);
+    assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ بطاقة — ٧ صفحات');
+    root.querySelector('[data-layout="8"]').click();
+    for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
+    await tick(20);
     assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ بطاقة — ٤ صفحات');
     root.querySelector('[data-layout="cr80"]').click();
     for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);

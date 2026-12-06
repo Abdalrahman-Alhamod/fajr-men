@@ -197,7 +197,7 @@ test('settings UI: sections render with halaqa counts and version', async () => 
     await seed();
     root = await mountSettings();
     const text = root.textContent;
-    for (const t of ['عام', 'التقويم', 'الحلقات', 'البيانات', 'معلومات', 'تثبيت التطبيق', 'v1.0.0']) assert(text.includes(t), 'missing ' + t);
+    for (const t of ['عام', 'التقويم', 'الحلقات', 'البيانات', 'معلومات', 'تثبيت التطبيق', 'v1.1.0', 'الصور']) assert(text.includes(t), 'missing ' + t);
     const rows = [...root.querySelectorAll('[data-halaqa]')].map((r) => r.dataset.halaqa);
     assertEqual(rows, ['حلقة أ', 'حلقة ب']);
     assert(root.querySelector('a[href="#/install"]'), 'install link');

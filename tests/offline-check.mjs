@@ -14,7 +14,7 @@ import { join } from 'node:path';
 
 const base = process.argv[2] || 'http://127.0.0.1:8765/';
 const outDir = process.argv[3] || null;
-const ROUTES = ['#/scan', '#/students', '#/students/new', '#/today', '#/honor', '#/reports', '#/cards', '#/settings', '#/install'];
+const ROUTES = ['#/scan', '#/students', '#/students/new', '#/students/photos', '#/today', '#/honor', '#/reports', '#/cards', '#/settings', '#/install'];
 
 const port = 9300 + Math.floor(Math.random() * 500);
 const profile = mkdtempSync(join(tmpdir(), 'offline-'));
