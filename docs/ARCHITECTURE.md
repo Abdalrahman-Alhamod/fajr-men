@@ -77,7 +77,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `ui/card-export.js` | Card PNGs and bounded ZIP parts. |
 | `ui/backup-flow.js`, `ui/backup-banner.js` | Backup now, safeguard backup before destructive actions, the 7-day reminder. |
 | `ui/pwa.js` | Service-worker registration and update toast, install prompt, standalone detection. |
-| **views** | `scan`, `students`, `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings`, `install`. |
+| **views** | `scan`, `students`, `quick-photos` (students without a photo, one at a time), `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings`, `install`. |
 | `js/types.js` | JSDoc typedefs only (`Student`, `Attendance`, `Settings`, `BackupV1`, `CardLayout`, …). Never loaded. |
 | `js/dev-seed.js` | Dev-only demo data (`?seed=1`) and the performance data set (`?seed=perf`); localhost only, not precached. |
 
@@ -113,8 +113,13 @@ back-dated entry has no real time), `method` (`scan` | `manual`), `deviceId`, `c
 
 **Settings** — shared (travel in backups): `mosqueName`, `mosqueLogo` (Blob ≤ 512 px PNG; data URL in files),
 `primaryCalendar` (`hijri` default | `greg`), `hijriOffset` (−1/0/+1), `resetAt`, `countryCode` (`''` or 1–4 digits),
-`messageTemplates` (only the templates that differ from the defaults). **Device-local** (never in a backup, kept on
-replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout`, `cardCutMarks`. The theme is
+`messageTemplates` (only the templates that differ from the defaults), `photoDisplay` (`{scan, cards, boards, lists}`
+booleans, all `true` by default: where student photos appear; a context turned off renders no avatar at all —
+`ui/avatar.avatar(student, size, context)` returns null — and the layout reflows; merge keeps this device's value,
+replace takes the file's). **Device-local** (never in a backup, kept on
+replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout` (new installs: `badge`),
+`cardCutMarks`, `cardHalaqa`, `cardPunchMark`. Settings missing from a stored row (e.g. a v1.0.0 row) take their
+defaults on read (`readSettingsIn`), so new keys never need a migration. The theme is
 also mirrored in `localStorage['fajr-theme']` so `index.html` can paint the right theme before the app boots.
 
 ### 3.1 Invariants
@@ -254,10 +259,20 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
 
 | Key | Layout | Card | Grid | Printed QR (verified) |
 |---|---|---|---|---|
+| `badge` (default) | «بطاقة تعليق — قياسية» (portrait lanyard badge) | 54 × 85.6 mm | 3 × 3 | ≥ 30 mm (≥ 37 mm without photos) |
+| `badge-lg` | «بطاقة تعليق — كبيرة» | 70 × 100 mm | 2 × 2 (3 columns = 210 mm: no margin) | ≥ 40 mm (≥ 45 mm without photos) |
 | `8` | «٨ بطاقات» | 95 × 69 mm | 2 × 4 | ≥ 34 mm |
 | `cr80` | «بطاقة بنكية» (CR80) | 85.6 × 54 mm | 2 × 5 | ≥ 29 mm |
 | `stickers` | «ملصقات» (QR + name) | 48 × 56 mm | 4 × 5 | ≥ 29 mm |
 
+- Badges (`kind: 'badge'`): `badgeBoxes(key, {photo, halaqa})` returns every content box in mm (8 mm lanyard band
+  with the 13 × 3.2 mm punch-hole guide, photo beside the brand panel, name, halaqa, QR, id); the printed card
+  (inline mm styles) and the PNG (`ui/board-canvas.js` `drawBadge`) both draw from it. Badge QR codes use version
+  ≥ 4 (`qrMatrix(text, {minVersion})`) so the quiet zone, hence the layout, is fixed; node tests check that every
+  box stays in the cut-safe area below the band without overlaps and that the symbol is ≥ 30 / 40 mm for versions
+  4–10. Badge PNGs are ≥ 1200 px wide at the exact card proportions, the scale chosen so each module is a whole
+  number of pixels.
+- Cards show the halaqa only when «إظهار الحلقة على البطاقة» is on **and** the student has one (never «بدون حلقة»).
 - Print uses a named page `@page fajr-cards { size: A4; margin: 0 }` plus an injected unnamed `@page` while the
   cards view is mounted (browsers without named pages); the sheet height is 296.5 mm to avoid a blank trailing page.
 - The preview builds sheets three at a time with a yield in between (hundreds of cards never freeze the page).

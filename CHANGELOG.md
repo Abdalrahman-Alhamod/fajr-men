@@ -9,6 +9,30 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.1.0] — 2026-12-06
+
+### Added
+- **Lanyard badges:** two portrait layouts — «بطاقة تعليق — قياسية» 54 × 85.6 mm (CR80 portrait, fits standard badge
+  holders), 3 × 3 = 9 per A4, and «بطاقة تعليق — كبيرة» 70 × 100 mm, 2 × 2 = 4 per A4 (three 70 mm columns would leave
+  no printable margin). Lanyard-safe top band (8 mm) with an optional punch-hole guide («علامة ثقب الشريط»), the
+  mosque logo and name, a large photo (26 / 36 mm wide), the name fitted in up to two lines, the halaqa, a QR of at
+  least 30 / 40 mm (printed symbol, 4-module quiet zone, QR version ≥ 4) low on the card and the id under it. The
+  standard badge is the default layout of new installs; existing installs keep their remembered layout.
+- Badge PNGs (single card download/share and ZIP) at the badge's exact proportions, ≥ 1200 px wide, QR on whole pixels.
+- **Halaqa on cards** option «إظهار الحلقة على البطاقة» (remembered on the device).
+- **Photo visibility** (Settings → «الصور», `settings.photoDisplay`, carried in backups): scan screen, printed cards,
+  boards and the daily report, on-screen lists. A context turned off shows no avatar at all and the layout reflows.
+- **Students without photos:** «بدون صورة (ن)» / «بصورة (ن)» filters on the students list (combined with search and
+  halaqa) and on the cards page and its picker; the count in Settings → الصور; **«إضافة الصور بسرعة»** steps through
+  students without a photo one at a time and saves each photo immediately.
+
+### Changed
+- Landscape cards («٨ بطاقات», «بطاقة بنكية»): the photo is noticeably larger (21 / 16 mm rounded square instead of a
+  13 / 9 mm circle); QR sizes unchanged.
+
+### Fixed
+- A student without a halaqa no longer shows «بدون حلقة» on printed cards or card images.
+
 ## [1.0.0] — 2026-12-03
 
 First release.

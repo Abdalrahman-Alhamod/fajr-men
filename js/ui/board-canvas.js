@@ -985,7 +985,7 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
     // photo (or initials) in a rounded frame with a dawn edge
     if (b.photo) {
       const p = b.photo, r = large ? 3 : 2.4, e = large ? 0.6 : 0.5;
-      const g = ctx.createLinearGradient(m(p.x), m(p.y), m(p.x + p.w), m(p.y + p.h));
+      const g = ctx.createLinearGradient(0, m(p.y), 0, m(p.y + p.h));
       g.addColorStop(0, '#F6C35A'); g.addColorStop(0.4, C.gold); g.addColorStop(1, C.rose);
       rrect(ctx, m(p.x), m(p.y), m(p.w), m(p.h), m(r));
       ctx.fillStyle = g; ctx.fill();
@@ -1006,7 +1006,7 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
 
     // brand panel: logo (or the app mark) and the mosque name
     const P = b.panel;
-    const pg = ctx.createLinearGradient(m(P.x), m(P.y), m(P.x + P.w * 0.4), m(P.y + P.h));
+    const pg = ctx.createLinearGradient(0, m(P.y), 0, m(P.y + P.h)); // vertical: rows stay uniform (small PNG)
     pg.addColorStop(0, C.night); pg.addColorStop(1, '#1F3263');
     rrect(ctx, m(P.x), m(P.y), m(P.w), m(P.h), m(large ? 2.6 : 2.4));
     ctx.fillStyle = pg; ctx.fill();

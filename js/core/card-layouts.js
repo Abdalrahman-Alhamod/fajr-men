@@ -21,7 +21,7 @@ export const LAYOUTS = Object.freeze({
     units: { one: 'بطاقة واحدة', two: 'بطاقتان', few: 'بطاقات', many: 'بطاقة' },
   }),
   'badge-lg': Object.freeze({
-    key: 'badge-lg', label: 'تعليق — كبيرة', title: 'بطاقة تعليق — كبيرة', cols: 2, rows: 2, cardW: 70, cardH: 100, qrMm: 50, safeMm: 3, kind: 'badge',
+    key: 'badge-lg', label: 'تعليق — كبيرة', title: 'بطاقة تعليق — كبيرة', cols: 2, rows: 2, cardW: 70, cardH: 100, qrMm: 50.6, safeMm: 3, kind: 'badge',
     minQrVersion: 4, minSymbolMm: 40,
     units: { one: 'بطاقة واحدة', two: 'بطاقتان', few: 'بطاقات', many: 'بطاقة' },
   }),
@@ -169,7 +169,7 @@ export function badgeBoxes(key, { photo = true, halaqa = true } = {}) {
   const band = { x: 0, y: 0, w: W, h: BADGE_BAND_MM };
   const hole = { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 }; // standard 13 × 3 mm badge slot, centred in the band
   const idH = large ? 2.8 : 2.6;
-  const id = { x: p, y: H - (large ? 1.6 : 1.6) - idH, w: W - 2 * p, h: idH };
+  const id = { x: p, y: H - (large ? 1.5 : 1.6) - idH, w: W - 2 * p, h: idH };
   const qrBottom = id.y - 0.2;
   if (photo) {
     const ph = large ? 36 : 26;
