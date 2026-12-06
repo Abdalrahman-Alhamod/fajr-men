@@ -1044,6 +1044,15 @@ async function phaseLogo() {
     // --- QR cards with the logo: screen + print still decode ---
     await b.viewport(820, 1100);
     await b.hash('#/cards');
+    await cardsReady(b);
+    // badges (the default layout): the logo on its plate and the mosque name in the brand panel
+    await chooseLayout(b, 'badge');
+    const badgeHeads = await b.evaluate(`(() => { const c = [...document.querySelectorAll('#view .qr-badge')]; return { n: c.length,
+      logos: c.filter((x) => { const i = x.querySelector('img.badge-logo:not(.is-mark)'); return i && i.complete && i.naturalWidth > 0; }).length,
+      named: c.filter((x) => x.querySelector('.badge-brand')?.textContent === ${JSON.stringify(mosque)}).length }; })()`);
+    check('logo: every badge shows the logo and the mosque name', badgeHeads.n > 0 && badgeHeads.logos === badgeHeads.n && badgeHeads.named === badgeHeads.n, JSON.stringify(badgeHeads));
+    await b.screenshot(join(dir, '05b-badges-820.png'));
+    await chooseLayout(b, '8'); // the landscape card header checks below
     await b.evaluate(QR_HELPERS);
     const students = await b.evaluate(`import('/js/data/repo.js').then((m) => m.listStudents()).then((a) => a.map((s) => \`FAJR1|\${s.id}|\${s.name}\`))`);
     const heads = await b.evaluate(`(() => { const c = [...document.querySelectorAll('#view .qr-card')]; return { n: c.length,
@@ -2277,11 +2286,11 @@ async function matrixLogoCards() {
           const cards = [...document.querySelectorAll('#view .qr-card')];
           let logos = 0, loaded = 0, headOverlap = 0, nameQr = 0, outside = 0;
           for (const c of cards) {
-            const lg = c.querySelector('.qr-card-logo'); if (lg) { logos++; if (lg.complete && lg.naturalWidth) loaded++; }
-            const parts = [...c.querySelectorAll('.qr-card-head > *')].map((e) => e.getBoundingClientRect());
+            const lg = c.querySelector('.qr-card-logo, img.badge-logo:not(.is-mark)'); if (lg) { logos++; if (lg.complete && lg.naturalWidth) loaded++; }
+            const parts = [...c.querySelectorAll('.qr-card-head > *, .badge-panel > *, .badge-photo, .badge-name, .badge-halaqa, .qr-card-code')].map((e) => e.getBoundingClientRect());
             for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) if (inter(parts[i], parts[j])) headOverlap++;
             const box = c.getBoundingClientRect();
-            for (const e of c.querySelectorAll('.qr-card-head > *, .qr-card-name, .qr-code')) { const q = e.getBoundingClientRect(); if (q.left < box.left - .5 || q.right > box.right + .5 || q.top < box.top - .5 || q.bottom > box.bottom + .5) outside++; }
+            for (const e of c.querySelectorAll('.qr-card-head > *, .badge-panel > *, .badge-photo, .qr-card-name, .qr-code, .qr-card-id')) { const q = e.getBoundingClientRect(); if (q.left < box.left - .5 || q.right > box.right + .5 || q.top < box.top - .5 || q.bottom > box.bottom + .5) outside++; }
             const n = c.querySelector('.qr-card-name').getBoundingClientRect(), q = c.querySelector('.qr-code').getBoundingClientRect();
             if (inter(n, q)) nameQr++;
           }
