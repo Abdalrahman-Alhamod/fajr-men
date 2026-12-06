@@ -164,7 +164,10 @@ async function launch({ flags = [] } = {}) {
     },
     async click(selector) {
       const rect = await b.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)});
-        if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect();
+        if (!el) return null;
+        const panel = el.closest('[data-settings-panel][hidden]'); // settings: open the tab holding the element first
+        if (panel) document.querySelector('[data-settings-tab="' + panel.dataset.settingsPanel + '"]')?.click();
+        el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect();
         const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
         return { x: r.left + r.width / 2, y: r.top + r.height / 2, hit: !!t && (t === el || el.contains(t)), by: t ? (t.className || t.tagName) + ' ' + (t.textContent || '').trim().slice(0, 40) : null }; })()`);
       if (!rect) throw new Error(`click: no element ${selector}`);
@@ -1216,8 +1219,8 @@ async function phaseWa() {
     const presentN = num(/حضر \*([٠-٩]+)\*/.exec(sh?.text || '')?.[1] || '');
     const pagesN = Math.ceil(presentN / 15);
     check('wa today: the PNG pages (15 per image) + summary text through the share sheet', sh && sh.files.length === pagesN
-      && sh.files.every((f, i) => f.type === 'image/png' && f.size > 20000 && (pagesN === 1
-        ? /^تقرير-الفجر-\d{4}-\d{2}-\d{2}\.png$/.test(f.name) : new RegExp(`^تقرير-الفجر-\\d{4}-\\d{2}-\\d{2}-${i + 1}-من-${pagesN}\\.png$`).test(f.name)))
+      && sh.files.every((f, i) => f.type === 'image/jpeg' && f.size > 20000 && (pagesN === 1
+        ? /^تقرير-الفجر-\d{4}-\d{2}-\d{2}\.jpg$/.test(f.name) : new RegExp(`^تقرير-الفجر-\\d{4}-\\d{2}-\\d{2}-${i + 1}-من-${pagesN}\\.jpg$`).test(f.name)))
       && /حضر \*[٠-٩]+\* من [٠-٩]+/.test(sh.text) && sh.text.includes('*الحاضرون:*'), JSON.stringify(sh).slice(0, 300));
 
     for (const [hash, kind] of [['#/honor?tab=participants', 'participants'], ['#/honor?tab=top', 'top']]) {
@@ -1227,7 +1230,7 @@ async function phaseWa() {
       await waTap(b, '#view [data-action="wa-share"]');
       await b.waitFor(`window.__wa.shares.length === ${n + 1}`, 15000);
       sh = (await waState(b)).shares[n];
-      check(`wa honor ${kind}: PNG + list text`, sh && sh.files[0]?.type === 'image/png' && sh.files[0].name.startsWith(kind === 'top' ? 'لوحة-الشرف-الأكثر-حضوراً' : 'لوحة-الشرف-')
+      check(`wa honor ${kind}: JPEG + list text`, sh && sh.files[0]?.type === 'image/jpeg' && sh.files[0].name.startsWith(kind === 'top' ? 'لوحة-الشرف-الأكثر-حضوراً' : 'لوحة-الشرف-')
         && sh.text.startsWith('*لوحة الشرف') && (kind === 'top' ? sh.text.includes('🥇 ١.') : sh.text.includes('• ')), JSON.stringify(sh).slice(0, 300));
     }
 
@@ -1944,7 +1947,7 @@ async function matrixPeriods(b, tag0, { exportExcel = true } = {}) {
           const c = await captured(b, n);
           const names = tab === 'participants' ? model.participants(halaqa, r) : model.top(halaqa, r).map((x) => x.name);
           const v = waList(c?.text || '', tab === 'participants' ? /^• (.+)$/ : /^(?:\S+ )?[٠-٩]+\. (.+?) — /, names);
-          check(`${tag}: WhatsApp PNG + text lists exactly these students (in order)`, c && c.type === 'image/png' && v.ok, v.detail);
+          check(`${tag}: WhatsApp JPEG + text lists exactly these students (in order)`, c && c.type === 'image/jpeg' && v.ok, v.detail);
         }
       }
     }
@@ -2003,7 +2006,7 @@ async function matrixPeriods(b, tag0, { exportExcel = true } = {}) {
         const c = await captured(b, n);
         const v = waList(c?.text || '', /^[٠-٩]+\. (.+)$/, want.present, { ordered: false });
         const counted = (c?.text || '').includes(`حضر *${ar(want.present.length)}* من ${ar(want.present.length + want.absent.length)}`);
-        check(`${tag}: WhatsApp text = the filter's present names only (absentees counted, never named)`, c && c.type === 'image/png' && v.ok && counted, `${v.detail} counted=${counted}`);
+        check(`${tag}: WhatsApp text = the filter's present names only (absentees counted, never named)`, c && c.type === 'image/jpeg' && v.ok && counted, `${v.detail} counted=${counted}`);
       }
     }
   }
@@ -2709,12 +2712,12 @@ async function phasePages() {
           const perShown = await b.evaluate(`document.querySelector('${DIALOG} .per-image-value').textContent`);
           check(`${tag}: dialog shows ${want} image(s) at «${per}»`, shown === want && num(perShown) === per, `${shown} images, value ${perShown}`);
           const sh = await dialogSend(b, kind === 'daily' ? 'send-wa' : 'send-images');
-          const bad = sh.files.filter((f) => f.type !== 'image/png' || f.w !== 1080 || f.h > 1920 || f.h < 400);
+          const bad = sh.files.filter((f) => f.type !== 'image/jpeg' || f.w !== 1080 || f.h > 1920 || f.h < 400);
           const batches = Array.from({ length: Math.ceil(want / 10) }, (_, i) => Math.min(10, want - 10 * i));
-          check(`${tag}: ${want} PNG(s) shared in ${batches.length} tap(s) of ≤ 10, each 1080 × ≤ 1920`, sh.files.length === want && !bad.length
+          check(`${tag}: ${want} JPEG(s) shared in ${batches.length} tap(s) of ≤ 10, each 1080 × ≤ 1920`, sh.files.length === want && !bad.length
             && JSON.stringify(sh.shares) === JSON.stringify(batches) && sh.texts.slice(1).every((t) => !t),
             `${sh.files.length} files in ${JSON.stringify(sh.shares)}; ${JSON.stringify(sh.files.map((f) => `${f.w}x${f.h}`).slice(0, 8))}`);
-          if (want > 1) check(`${tag}: page file names numbered`, sh.files.every((f, i) => f.name.includes(`-${String(i + 1).padStart(String(want).length, '0')}-من-${want}.png`)), sh.files[0].name);
+          if (want > 1) check(`${tag}: page file names numbered`, sh.files.every((f, i) => f.name.includes(`-${String(i + 1).padStart(String(want).length, '0')}-من-${want}.jpg`)), sh.files[0].name);
           const plan = await b.evaluate(PLAN_FROM_DB(kind, per));
           check(`${tag}: renderer pages = ${want}, every present student once (DB), no name shortened`, plan.pages === want && plan.all && plan.cut === 0 && plan.maxH <= 1920,
             JSON.stringify({ pages: plan.pages, sizes: plan.sizes.slice(0, 6), all: plan.all, cut: plan.cut, maxH: plan.maxH }));

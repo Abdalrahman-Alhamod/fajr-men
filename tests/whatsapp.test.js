@@ -271,3 +271,17 @@ test('reportSummaryText: medals follow competition rank (ties share a medal)', (
   const u = reportSummaryText({ periodLabel: 'p', top: [{ name: 'أ', count: 9 }, { name: 'ب', count: 8 }, { name: 'ج', count: 8 }] });
   assert.ok(u.includes('🥇 أ') && u.includes('🥈 ب') && u.includes('🥈 ج'), u);
 });
+
+test('allNames: the daily and honor messages list every name, never «… آخرون»', async () => {
+  const { dailySummaryText, honorText } = await import('../js/core/whatsapp.js');
+  const present = Array.from({ length: 180 }, (_, i) => `طالب رقم ${i + 1} من حلقة الفجر الكبرى`);
+  const short = dailySummaryText({ present, absent: [], total: 180 });
+  assert.ok(short.includes('آخرون'));
+  const full = dailySummaryText({ present, absent: [], total: 180, allNames: true });
+  assert.ok(!full.includes('آخرون'));
+  assert.ok(full.includes('طالب رقم 180 من حلقة الفجر الكبرى'));
+  const entries = present.map((name, i) => ({ name, rank: i + 1, count: 3 }));
+  assert.ok(honorText({ entries }).includes('آخرون'));
+  assert.ok(!honorText({ entries, allNames: true }).includes('آخرون'));
+  assert.ok(!honorText({ kind: 'top', entries, allNames: true }).includes('آخرون'));
+});

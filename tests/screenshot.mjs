@@ -9,6 +9,7 @@
 //   images such as the honor boards, e.g. `(async () => { const m = await import('/js/ui/board-canvas.js'); … })()`.
 // Optional env PRE_JS: path to a JS file evaluated (and awaited) after waitMs; then waits waitMs again before
 //   capturing (e.g. save settings and re-render the view).
+// Optional env CPU_THROTTLE=n: slow the CPU n× (phone-like timings, e.g. 6).
 // Optional env PRINT=1: emulate print media for the screenshot (print CSS applied, no pagination).
 // Optional env PDF=1: write the page printed to PDF (real @page size/margins and page breaks) to <out>
 //   instead of a PNG; rasterize it with e.g. `pdftoppm -png -r 60 out.pdf prefix`.
@@ -56,6 +57,7 @@ try {
     ...(process.env.PRINT === '1' ? { media: 'print' } : {}),
     features: [{ name: 'prefers-color-scheme', value: dark === '1' ? 'dark' : 'light' }],
   });
+  if (process.env.CPU_THROTTLE) await send('Emulation.setCPUThrottlingRate', { rate: +process.env.CPU_THROTTLE });
   await send('Page.enable');
   await send('Page.navigate', { url });
   await sleep(+waitMs);

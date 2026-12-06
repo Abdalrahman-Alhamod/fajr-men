@@ -16,11 +16,19 @@ All notable changes to «رجال الفجر» are documented here. The format f
   (and PDF) with names only.
 - Settings → واتساب: «الأسماء في المنشورات» — full names, first and last name, or first name only in the shared
   images and WhatsApp messages (compound names such as «عبد الرحمن» stay whole).
+- Settings → واتساب: «كل الأسماء في رسالة واتساب» — the daily report and honor board messages list every name
+  in one message instead of shortening long lists to «… و٣٠ آخرون»; a message too long for a wa.me link is
+  copied to the clipboard and WhatsApp opens without it.
 
 ### Changed
 - Card back: the mosque's contact number has its own bar across the bottom; the QR codes grow into the room the
   address lines used.
+- Settings are organised in four tabs: «عام», «المنشورات» (what shared images and WhatsApp messages contain, country
+  code, templates), «الصور والبطاقات» (photo visibility, card back links) and «البيانات» (backup, install, info).
 - Shared images: the mosque logo is larger.
+- Shared board and daily report images are high-quality JPEG instead of PNG: much faster to prepare on phones and
+  about four times smaller to send (WhatsApp re-encodes images as JPEG anyway).
+- Images never wait more than 2 s for the fonts, and the progress text updates between pages.
 
 ### Fixed
 - A browser test compared the settings page with a fixed version string; it now reads `APP_VERSION`.

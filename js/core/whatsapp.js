@@ -251,10 +251,12 @@ const isAll = (label) => !label || label === ALL_STUDENTS;
 /**
  * fitList(build, items, line) → build(listLines) with as many list lines as fit: at most MAX_LIST items, and
  * fewer if the URL-encoded text would exceed the wa.me link budget; dropped items become «… و٧ آخرون».
- * `line(item, index)` renders one item; `build(lines)` returns the whole message around the list.
+ * `line(item, index)` renders one item; `build(lines)` returns the whole message around the list. `allNames`: every
+ * item, no limit (the text then travels with the share sheet; a too-long wa.me link is avoided by whatsapp-share).
  */
-function fitList(build, items, line) {
+function fitList(build, items, line, allNames = false) {
   const make = (k) => build([...items.slice(0, k).map(line), ...(items.length > k ? [`… و${toArabicDigits(items.length - k)} آخرون`] : [])]);
+  if (allNames) return make(items.length); // Settings → «كل الأسماء في رسالة واتساب»: the whole list, never shortened
   const max = Math.min(items.length, MAX_LIST);
   const full = make(max);
   if (encodedLength(full) <= MAX_TEXT_ENCODED) return full;
@@ -271,10 +273,10 @@ function fitList(build, items, line) {
  * then the numbered names of those present (shortened to fit a wa.me link). Absentees are counted but never
  * named (group privacy).
  * @param {{template?: string, mosqueName?: string, dateLabel?: string, filterLabel?: string, present?: string[],
- *   absent?: string[], total?: number}} [opts] present/absent: student names
+ *   absent?: string[], total?: number, allNames?: boolean}} [opts] present/absent: student names; allNames: no shortening
  * @returns {string}
  */
-export function dailySummaryText({ template, mosqueName = '', dateLabel = '', filterLabel = '', present = [], absent = [], total } = {}) {
+export function dailySummaryText({ template, mosqueName = '', dateLabel = '', filterLabel = '', present = [], absent = [], total, allNames = false } = {}) {
   const n = present.length;
   const all = total ?? n + absent.length;
   const head = fillTemplate(typeof template === 'string' && template.trim() ? template : DEFAULT_TEMPLATES.groupDaily, {
@@ -288,17 +290,17 @@ export function dailySummaryText({ template, mosqueName = '', dateLabel = '', fi
   const lines = [head, '', count, absent.length ? `غاب ${countLabel(absent.length, STUDENTS)}` : 'لم يغب أحد — ما شاء الله'];
   if (!n) return lines.join('\n');
   return fitList((list) => [...lines, '', '*الحاضرون:*', ...list, '', 'تقبّل الله منهم.'].join('\n'),
-    present, (name, i) => `${toArabicDigits(i + 1)}. ${name}`);
+    present, (name, i) => `${toArabicDigits(i + 1)}. ${name}`, allNames);
 }
 
 /**
  * Honor board as text. kind 'participants': «• name» lines; kind 'top': ranked lines with medals for the
  * first three ranks and the number of days.
  * @param {{kind?: 'participants'|'top', mosqueName?: string, periodLabel?: string, filterLabel?: string,
- *   entries?: {name: string, rank?: number, count?: number}[]}} [opts]
+ *   entries?: {name: string, rank?: number, count?: number}[], allNames?: boolean}} [opts] allNames: no shortening
  * @returns {string}
  */
-export function honorText({ kind = 'participants', mosqueName = '', periodLabel = '', filterLabel = '', entries = [] } = {}) {
+export function honorText({ kind = 'participants', mosqueName = '', periodLabel = '', filterLabel = '', entries = [], allNames = false } = {}) {
   const top = kind === 'top';
   const lines = [
     `*لوحة الشرف${mosqueName ? ` — ${mosqueName}` : ''}*`,
@@ -308,10 +310,10 @@ export function honorText({ kind = 'participants', mosqueName = '', periodLabel 
   ];
   if (top) {
     return fitList((list) => [...lines, ...list, '', 'بارك الله في مواظبتهم.'].join('\n'), entries,
-      (e) => `${e.rank <= 3 ? MEDALS[e.rank - 1] + ' ' : ''}${toArabicDigits(e.rank)}. ${e.name} — ${daysLabel(e.count)}`);
+      (e) => `${e.rank <= 3 ? MEDALS[e.rank - 1] + ' ' : ''}${toArabicDigits(e.rank)}. ${e.name} — ${daysLabel(e.count)}`, allNames);
   }
   return fitList((list) => [...lines, `*${countLabel(entries.length, PARTICIPANTS)}:*`, ...list, '', 'تقبّل الله منهم.'].join('\n'),
-    entries, (e) => `• ${e.name}`);
+    entries, (e) => `• ${e.name}`, allNames);
 }
 
 /**

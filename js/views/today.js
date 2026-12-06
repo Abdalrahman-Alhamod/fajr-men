@@ -156,6 +156,7 @@ export async function render(root, params = {}) {
         present: rep.present.map((p) => postName(p.student.name)),
         absent: rep.absent.map((x) => postName(x.name)),
         total,
+        allNames: settings.waAllNames === true,
       }),
     } : null;
 

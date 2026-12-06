@@ -158,6 +158,7 @@ export async function render(root, params = {}) {
         periodLabel: lines[0],
         filterLabel,
         entries: list.map((x) => ({ name: nameInStyle(x.student.name, settings.shareNames), rank: x.rank, count: x.count })),
+        allNames: settings.waAllNames === true,
       }),
     } : null;
 

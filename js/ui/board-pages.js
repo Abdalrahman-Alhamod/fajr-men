@@ -398,6 +398,7 @@ export async function renderBoardPages(opts = {}) {
       if (r.thumb) thumbs.push(r.thumb);
       truncated += r.truncated;
       o.onPage?.(i + 1, total);
+      if (i + 1 < total) await new Promise((r) => setTimeout(r, 0)); // let the progress text paint between pages
     }
     return { blobs, thumbs, pages: plan.pages.map((p) => p.entries), sizes, truncated };
   } finally {

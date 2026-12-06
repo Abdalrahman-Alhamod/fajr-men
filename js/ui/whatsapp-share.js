@@ -5,7 +5,7 @@
 
 import { h, icon, modal, toast } from './dom.js';
 import { downloadFiles } from './share.js';
-import { waLink, toIntlPhone, needsCountryCode, normalizeCountryCode, cleanPhone } from '../core/whatsapp.js';
+import { waLink, toIntlPhone, needsCountryCode, normalizeCountryCode, cleanPhone, MAX_LINK_CHARS } from '../core/whatsapp.js';
 import { toArabicDigits } from '../core/format.js';
 
 const WA_LABEL = 'إرسال عبر واتساب';
@@ -43,6 +43,19 @@ function openWhatsApp(url) {
 }
 
 /**
+ * Open WhatsApp with `text`. A message too long for a wa.me link (all names of a big list) is copied to the
+ * clipboard instead and WhatsApp opens without it, so nothing is cut and no link fails.
+ */
+function openWithText(phone, text) {
+  const url = waLink({ phone, text });
+  if (url.length <= MAX_LINK_CHARS) { openWhatsApp(url); return; }
+  navigator.clipboard?.writeText(text).then(
+    () => toast('الرسالة طويلة: نُسخت كاملة — الصقها في المحادثة', 'info', { sticky: true }),
+    () => toast('الرسالة أطول من أن تُرسل برابط — شارك الصور أو اختصر القائمة من الإعدادات', 'warn'));
+  openWhatsApp(waLink({ phone }));
+}
+
+/**
  * Send to WhatsApp (call it straight from the tap, any rendering done beforehand):
  *  - files the platform can share → system share sheet with files + text (the text becomes the caption);
  *  - files it cannot share (desktop) → the files download (more than 10: one ZIP `zipName`), then the wa.me
@@ -73,16 +86,16 @@ export async function shareToWhatsApp({ files = [], text = '', title = '', phone
       // The tap was used up by the failed share, so a popup now would be blocked: WhatsApp opens on a fresh tap.
       const t = toast(DOWNLOADED, 'info', {
         sticky: true,
-        action: { label: OPEN_WA, onClick: () => { t.remove(); openWhatsApp(waLink({ phone, text })); } },
+        action: { label: OPEN_WA, onClick: () => { t.remove(); openWithText(phone, text); } },
       });
     } else {
       toast(DOWNLOADED, 'info');
-      openWhatsApp(waLink({ phone, text }));
+      openWithText(phone, text);
     }
     return 'downloaded';
   }
   toast(phone ? PARENT_CHAT : CHOOSE_CHAT, 'info');
-  openWhatsApp(waLink({ phone, text }));
+  openWithText(phone, text);
   return 'opened';
 }
 

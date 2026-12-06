@@ -113,7 +113,17 @@ function cardTitle(iconName, text) {
     h('span', { class: 'info-icon', 'aria-hidden': 'true' }, icon(iconName, 18)), text);
 }
 
-export async function render(root) {
+// Settings tabs: general, posts (shared images and WhatsApp), photos and cards, data.
+const SETTINGS_TABS = [
+  { id: 'general', label: 'عام', icon: 'settings' },
+  { id: 'posts', label: 'المنشورات', icon: 'share' },
+  { id: 'cards', label: 'الصور والبطاقات', short: 'البطاقات', icon: 'qr' },
+  { id: 'data', label: 'البيانات', icon: 'database' },
+];
+let currentTab = 'general';
+
+export async function render(root, params = {}) {
+  if (SETTINGS_TABS.some((t) => t.id === params.tab)) currentTab = params.tab;
   const page = h('section', { class: 'page settings-page' });
   root.append(page);
   let busy = false; // one data operation (backup / restore / reset / rename) at a time
@@ -155,9 +165,41 @@ export async function render(root) {
     const [s, students, records] = await Promise.all([getSettings(), listStudents(), listAttendance()]);
     settings = s;
     lastBackupNodes = [];
+    // Four tabs, so each screen holds one kind of setting (the open tab is remembered while the app runs).
+    const panels = {
+      general: [generalCard(), calendarCard(), halaqatCard(students)],
+      posts: [postsCard(), whatsappCard()],
+      cards: [photosCard(students), socialCard()],
+      data: [dataCard(), installCard(), infoCard(students, records)],
+    };
+    const panelEls = SETTINGS_TABS.map((t) => h('div', {
+      class: 'settings-panel', id: `settings-panel-${t.id}`, role: 'tabpanel', 'aria-labelledby': `settings-tab-${t.id}`,
+      'data-settings-panel': t.id, hidden: t.id !== currentTab,
+    }, panels[t.id]));
+    const select = (id, focus = false) => {
+      currentTab = id;
+      for (const b of tabBtns) {
+        const on = b.dataset.settingsTab === id;
+        b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
+        if (on && focus) b.focus();
+      }
+      for (const p of panelEls) p.hidden = p.dataset.settingsPanel !== id;
+    };
+    const tabBtns = SETTINGS_TABS.map((t, i) => h('button', {
+      type: 'button', role: 'tab', id: `settings-tab-${t.id}`, 'data-settings-tab': t.id, 'aria-controls': `settings-panel-${t.id}`,
+      'aria-selected': String(t.id === currentTab), tabIndex: t.id === currentTab ? 0 : -1,
+      onClick: () => select(t.id),
+      onKeydown: (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const step = e.key === 'ArrowLeft' ? 1 : -1; // RTL: left = next
+        select(SETTINGS_TABS[(i + step + SETTINGS_TABS.length) % SETTINGS_TABS.length].id, true);
+      },
+    }, icon(t.icon, 18), h('span', { class: t.short ? 'tab-long' : null }, t.label), t.short ? h('span', { class: 'tab-short', 'aria-hidden': 'true' }, t.short) : null));
     mount(page,
-      h('div', { class: 'settings-col' }, generalCard(), photosCard(students), calendarCard(), whatsappCard(), socialCard(), halaqatCard(students)),
-      h('div', { class: 'settings-col' }, dataCard(), installCard(), infoCard(students, records)),
+      h('div', { class: 'segmented is-block settings-tabs', role: 'tablist', 'aria-label': 'أقسام الإعدادات' }, tabBtns),
+      ...panelEls,
       fileInput);
     paintLastBackup();
   }
@@ -376,18 +418,32 @@ export async function render(root) {
       cardTitle('whatsapp', 'واتساب'),
       h('div', { class: 'form-fields' },
         countryCodeField(),
+        h('p', { class: 'notice wa-groups-note' }, icon('users', 18),
+          h('span', null, h('strong', null, 'الإرسال إلى مجموعة: '),
+            'اضغط «إرسال عبر واتساب» في تقرير اليوم أو لوحة الشرف أو التقارير، ثم اختر المجموعة (مثل مجموعة الحلقة أو أولياء الأمور) من قائمة واتساب. لا يستطيع أي تطبيق النشر في مجموعة تلقائياً، فالاختيار والإرسال يكونان منك.')),
+        templatesField()));
+  }
+
+  // ---------- المنشورات: what the shared images and WhatsApp messages contain ----------
+  function postsCard() {
+    return h('div', { class: 'card', 'data-card': 'posts' },
+      cardTitle('share', 'المنشورات'),
+      h('p', { class: 'field-hint' }, 'ما يظهر في صور تقرير اليوم ولوحات الشرف المشارَكة، وفي رسائل واتساب المرسلة معها.'),
+      h('div', { class: 'form-fields' },
         perImageField(),
         nameStyleField(),
+        toggleRow({
+          label: 'كل الأسماء في رسالة واتساب',
+          hint: 'عند التفعيل تُرسل القائمة كاملة في رسالة واحدة مهما طالت. عند الإيقاف تُختصر القائمة الطويلة («… و٣٠ آخرون»). الصور تحمل كل الأسماء دائماً.',
+          checked: settings.waAllNames === true,
+          onChange: (v) => save({ waAllNames: v }).then((next) => { if (next) settings.waAllNames = next.waAllNames; }),
+        }),
         toggleRow({
           label: 'إظهار ساعة الوصول في تقرير اليوم المشارَك',
           hint: 'عند الإيقاف تُنشر صور تقرير اليوم بالأسماء فقط، دون ساعة وصول كل طالب.',
           checked: settings.shareTime !== false,
           onChange: (v) => save({ shareTime: v }).then((next) => { if (next) settings.shareTime = next.shareTime; }),
-        }),
-        h('p', { class: 'notice wa-groups-note' }, icon('users', 18),
-          h('span', null, h('strong', null, 'الإرسال إلى مجموعة: '),
-            'اضغط «إرسال عبر واتساب» في تقرير اليوم أو لوحة الشرف أو التقارير، ثم اختر المجموعة (مثل مجموعة الحلقة أو أولياء الأمور) من قائمة واتساب. لا يستطيع أي تطبيق النشر في مجموعة تلقائياً، فالاختيار والإرسال يكونان منك.')),
-        templatesField()));
+        })));
   }
 
   // Names in shared posts (settings.shareNames): full, first + last, or first only (core/format nameInStyle).

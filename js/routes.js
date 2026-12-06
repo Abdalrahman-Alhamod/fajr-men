@@ -13,7 +13,7 @@ export const ROUTES = [
   { path: '/reports', view: 'reports', title: 'التقارير', nav: 'reports' },
   { path: '/cards', view: 'cards', title: 'بطاقات QR', nav: 'cards' },
   { path: '/settings', view: 'settings', title: 'الإعدادات', nav: 'settings' },
-  { path: '/install', view: 'install', title: 'تثبيت التطبيق', nav: 'settings', back: '#/settings' },
+  { path: '/install', view: 'install', title: 'تثبيت التطبيق', nav: 'settings', back: '#/settings?tab=data' },
 ];
 export const DEFAULT_HASH = '#/scan';
 

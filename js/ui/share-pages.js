@@ -151,13 +151,16 @@ export function openSharePages(spec) {
     setReady(false);
     status.textContent = 'جارٍ تجهيز الصور…';
     try {
+      // JPEG, not PNG: several times faster to encode on phones (iPhones especially) and ~4× smaller to send;
+      // WhatsApp re-encodes images as JPEG anyway. Quality 0.92 keeps the text crisp.
       const r = await renderBoardPages({
-        ...spec.board, perPage: want, thumbWidth: THUMB_W, isCancelled: cancelledFor(my),
+        ...spec.board, perPage: want, thumbWidth: THUMB_W, type: 'image/jpeg', quality: 0.92, isCancelled: cancelledFor(my),
         onPage: (done, total) => { if (my === gen && total > 1) status.textContent = `جارٍ تجهيز الصور… ${toArabicDigits(done)} من ${toArabicDigits(total)}`; },
       });
       if (my !== gen || closed) return;
       const n = r.blobs.length;
-      const files = r.blobs.map((b, i) => new File([b], pageFileName(spec.filename, i, n), { type: 'image/png' }));
+      const jpgName = spec.filename.replace(/\.png$/i, '') + '.jpg';
+      const files = r.blobs.map((b, i) => new File([b], pageFileName(jpgName, i, n), { type: 'image/jpeg' }));
       pages = { perPage: want, files, batches: shareBatches(files.map((f) => f.size)) };
       dropThumbs();
       urls = r.thumbs.map((b) => URL.createObjectURL(b));

@@ -553,7 +553,7 @@ export async function render(root, params = {}) {
 
   const backRow = optionRow('طباعة الوجه الخلفي', backEntries.length
     ? `رموز التواصل (${toArabicDigits(backEntries.length)}) على ظهر كل بطاقة — اطبع على الوجهين واقلب على الحافة الطويلة`
-    : 'أضف روابط المسجد أولاً من الإعدادات ← الوجه الخلفي للبطاقات', 'data-card-back', state.back && backEntries.length > 0, (v) => {
+    : 'أضف روابط المسجد أولاً من الإعدادات ← الصور والبطاقات', 'data-card-back', state.back && backEntries.length > 0, (v) => {
     state.back = v;
     saveSettings({ cardBack: v }).catch(() => {});
     refresh();

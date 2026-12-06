@@ -82,7 +82,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `ui/card-export.js` | Card PNGs and bounded ZIP parts. |
 | `ui/backup-flow.js`, `ui/backup-banner.js` | Backup now, safeguard backup before destructive actions, the 7-day reminder. |
 | `ui/pwa.js` | Service-worker registration and update toast, install prompt, standalone detection. |
-| **views** | `scan`, `students`, `quick-photos` (students without a photo, one at a time), `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings`, `install`. |
+| **views** | `scan`, `students`, `quick-photos` (students without a photo, one at a time), `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings` (four tabs: عام · المنشورات · الصور والبطاقات · البيانات; `#/settings?tab=posts` opens one), `install`. |
 | `js/types.js` | JSDoc typedefs only (`Student`, `Attendance`, `Settings`, `BackupV1`, `CardLayout`, …). Never loaded. |
 | `js/dev-seed.js` | Dev-only demo data (`?seed=1`) and the performance data set (`?seed=perf`); localhost only, not precached. |
 

@@ -62,8 +62,13 @@ export function dayUnit(n) {
 async function ensureFonts() {
   try {
     if (!document.fonts) return;
-    await Promise.all([400, 500, 700].map((w) => document.fonts.load(font(w, 40), FONT_SAMPLE)));
-    await document.fonts.load('700 40px "IBM Plex Sans Arabic"', FONT_SAMPLE).catch(() => {});
+    // never wait more than 2 s for the fonts (a stuck load would hold every share); they are precached, so this
+    // normally resolves at once
+    const loads = Promise.all([
+      ...[400, 500, 700].map((w) => document.fonts.load(font(w, 40), FONT_SAMPLE)),
+      document.fonts.load('700 40px "IBM Plex Sans Arabic"', FONT_SAMPLE).catch(() => {}),
+    ]);
+    await Promise.race([loads, new Promise((r) => setTimeout(r, 2000))]);
   } catch { /* draw with fallback fonts */ }
 }
 

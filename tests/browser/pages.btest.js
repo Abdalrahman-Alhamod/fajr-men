@@ -198,8 +198,8 @@ test('today view → «مشاركة» dialog: 33 present at 15 → 3 images, cha
       await waitFor(() => s.shares.length, 'share');
       const d = s.shares[0];
       assertEqual(d.files.length, 4);
-      assertEqual(d.files.map((f) => f.name), [1, 2, 3, 4].map((k) => `تقرير-الفجر-${todayYmd()}-${k}-من-4.png`));
-      assert(d.files.every((f) => f.type === 'image/png' && f.size > 10000));
+      assertEqual(d.files.map((f) => f.name), [1, 2, 3, 4].map((k) => `تقرير-الفجر-${todayYmd()}-${k}-من-4.jpg`));
+      assert(d.files.every((f) => f.type === 'image/jpeg' && f.size > 10000));
       assert(d.text.includes('حضر *٣٣* من ٣٣'), d.text.slice(0, 120));
       await waitFor(() => !topModal(), 'closed after sending');
       // PDF
@@ -280,7 +280,7 @@ test('share dialog: more than 10 images go out in batches of ≤ 10, one tap eac
       await waitFor(() => s.shares.length === 2, 'second batch');
       assertEqual(s.shares[1].files.length, 2);
       assertEqual(s.shares[1].text || '', '', 'no repeated text');
-      assertEqual([...s.shares[0].files, ...s.shares[1].files].map((f) => f.name).at(-1), `تقرير-الفجر-${todayYmd()}-12-من-12.png`);
+      assertEqual([...s.shares[0].files, ...s.shares[1].files].map((f) => f.name).at(-1), `تقرير-الفجر-${todayYmd()}-12-من-12.jpg`);
       await waitFor(() => !topModal(), 'closed after the last batch');
     } finally { s.restore(); }
   });

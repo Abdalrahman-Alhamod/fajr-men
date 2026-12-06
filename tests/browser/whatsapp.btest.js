@@ -209,8 +209,8 @@ test('today view: «إرسال عبر واتساب» opens the share dialog, the
       await waitFor(() => s.shares.length, 'share call', 15000);
       const d = s.shares[0];
       assertEqual(d.files.length, 1);
-      assertEqual(d.files[0].type, 'image/png');
-      assertEqual(d.files[0].name, `تقرير-الفجر-${todayYmd()}.png`);
+      assertEqual(d.files[0].type, 'image/jpeg');
+      assertEqual(d.files[0].name, `تقرير-الفجر-${todayYmd()}.jpg`);
       assert(d.files[0].size > 1000, 'real PNG');
       assert(d.text.startsWith('*حضور صلاة الفجر — جامع النور*'), d.text.slice(0, 60));
       assert(d.text.includes('حضر *٢* من ٣'), d.text);
@@ -232,7 +232,7 @@ test('today view: custom group header template is used', async () => {
       await sendFromDialog('send-wa');
       await waitFor(() => s.opens.length, 'open', 15000);
       assertEqual(textOf(s.opens[0].url).split('\n')[0], 'مجموعة جامع النور: ٢');
-      assertEqual(s.downloads, [`تقرير-الفجر-${todayYmd()}.png`]);
+      assertEqual(s.downloads, [`تقرير-الفجر-${todayYmd()}.jpg`]);
     });
   });
 });
