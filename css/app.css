@@ -1365,14 +1365,21 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .back-brand { min-width: 0; font-size: 2.6mm; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; text-align: center;
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .back-title { flex: none; margin: 1.2mm 0 .6mm; text-align: center; font-size: 3mm; font-weight: 700; color: #8A5205; line-height: 1.3; }
-.back-grid { flex: 1 1 auto; min-block-size: 0; display: grid; align-content: space-evenly; justify-items: center; gap: 1.2mm 1mm; padding: 0 2.6mm 2.4mm; }
+.back-grid { flex: 1 1 auto; min-block-size: 0; display: grid; align-content: space-evenly; justify-items: center; gap: 1.2mm 1mm; padding: 0 2.6mm 1.6mm; }
 .back-item { display: flex; flex-direction: column; align-items: center; gap: .5mm; min-width: 0; max-inline-size: 100%; }
 .back-qr { line-height: 0; background: #FFFFFF; }
 .back-qr svg { display: block; inline-size: 100%; block-size: 100%; }
 .back-label { font-size: 2.6mm; font-weight: 700; color: #0F1E36; line-height: 1.2; white-space: nowrap; }
 .back-caption { max-inline-size: 100%; font-size: 2.1mm; font-weight: 600; color: #56657C; line-height: 1.2; font-variant-numeric: tabular-nums;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.back-phone .back-caption { font-size: 2.6mm; color: #0F1E36; letter-spacing: .02em; }
+/* the contact number: its own bar across the bottom of the back */
+.back-phone-bar {
+  flex: none; display: flex; align-items: center; justify-content: center; gap: 2mm; block-size: 7mm; padding: 0 3mm; box-sizing: border-box;
+  background: linear-gradient(160deg, #0B1B33 0%, #1F3263 100%); color: #FFFFFF; border-block-start: .6mm solid #F2B544;
+}
+.qr-back.is-badge .back-phone-bar { block-size: 7.5mm; margin: 0 2.6mm 2.6mm; border-radius: 2.4mm; border-block-start: 0; box-shadow: inset 0 -.6mm 0 #F2B544; }
+.back-phone-label { font-size: 2.4mm; font-weight: 600; color: #F6C35A; white-space: nowrap; }
+.back-phone-num { font-size: 3.4mm; font-weight: 700; letter-spacing: .04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .back-whatsapp .back-label, .back-phone .back-label { color: #128C4B; }
 .back-telegram .back-label { color: #1C7DB5; }
 .back-facebook .back-label { color: #1F4FA8; }

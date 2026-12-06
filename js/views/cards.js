@@ -209,7 +209,7 @@ function sheet(students, { layout, single, mosqueName, logoSrc, opts }) {
 
 // ---------- back side: the mosque's contact QR codes (Settings → «الوجه الخلفي للبطاقات») ----------
 
-const BACK_TEXT_MM = 6.4; // label + one caption line under each QR
+const BACK_TEXT_MM = 4; // the label under each QR
 
 /** Best grid for `n` QR codes in a w×h mm area: the column count giving the largest QR. */
 export function backGrid(n, w, h, maxQr) {
@@ -229,7 +229,9 @@ function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
   const top = badge ? 8.8 : 0;
   const headH = badge ? 9 : (L.cardH < 60 ? 9 : 10);
   const pad = L.safeMm;
-  const areaW = L.cardW - 2 * pad, areaH = L.cardH - top - headH - 4.5 - pad;
+  const phone = entries.find((e) => e.key === 'phone');
+  const barH = phone ? (badge ? 7.5 : 7) : 0; // the contact number gets its own bar at the bottom
+  const areaW = L.cardW - 2 * pad, areaH = L.cardH - top - headH - 4.5 - pad - barH;
   const { cols, qr } = backGrid(entries.length, areaW, areaH, entries.length === 1 ? 40 : 32);
   const grid = h('div', { class: 'back-grid' });
   grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
@@ -239,8 +241,7 @@ function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
     Object.assign(code.style, { inlineSize: `${qr}mm`, blockSize: `${qr}mm` });
     const item = h('div', { class: ['back-item', `back-${e.key}`] },
       code,
-      h('span', { class: 'back-label' }, e.label),
-      e.key === 'phone' ? h('span', { class: 'back-caption', dir: 'ltr' }, e.caption) : null); // links: the QR only, no address text
+      h('span', { class: 'back-label' }, e.label)); // the QR only: no address text (the number is in the bottom bar)
     // a lone last item in a row is centred across the row
     if (cols > 1 && i === entries.length - 1 && entries.length % cols) item.style.gridColumn = `1 / -1`;
     grid.append(item);
@@ -253,7 +254,10 @@ function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
     badge ? h('div', { class: 'badge-band back-band' }, punch ? at(h('span', { class: 'badge-hole', 'aria-hidden': 'true' }), badgeBoxes(L.key).hole) : null) : null,
     head,
     h('p', { class: 'back-title' }, 'تواصلوا معنا'),
-    grid);
+    grid,
+    phone ? h('div', { class: 'back-phone-bar' },
+      h('span', { class: 'back-phone-label' }, 'للتواصل'),
+      h('span', { class: 'back-phone-num', dir: 'ltr' }, phone.caption)) : null);
 }
 
 /**
