@@ -15,7 +15,7 @@ import {
 import { validateBackup, MAX_BACKUP_BYTES } from '../core/backup.js';
 import {
   TEMPLATE_KEYS, TEMPLATE_INFO, DEFAULT_TEMPLATES, PLACEHOLDERS, MAX_TEMPLATE_CHARS, templatesOf, cleanTemplates,
-  isTemplateSet, normalizeCountryCode, toIntlPhone, dailySummaryText, parentMessage,
+  isTemplateSet, normalizeCountryCode, toIntlPhone, needsCountryCode, dailySummaryText, parentMessage,
 } from '../core/whatsapp.js';
 import { listHalaqat } from '../core/search.js';
 import { todayYmd, formatHijri, formatGreg } from '../core/dates.js';
@@ -160,6 +160,8 @@ export async function render(root, params = {}) {
   // Nodes showing the last backup time, repainted after a backup without re-rendering the page.
   let lastBackupNodes = [];
   let settings = null;
+  // Repaints the card-back phone warning once the country code (another tab) is saved.
+  let paintPhoneWarning = () => {};
 
   async function draw() {
     const [s, students, records] = await Promise.all([getSettings(), listStudents(), listAttendance()]);
@@ -468,7 +470,7 @@ export async function render(root, params = {}) {
       { key: 'whatsapp', label: 'رابط مجموعة واتساب', placeholder: 'https://chat.whatsapp.com/…' },
       { key: 'telegram', label: 'رابط أو معرّف تيليجرام', placeholder: '@mosque' },
       { key: 'facebook', label: 'رابط صفحة فيسبوك', placeholder: 'https://facebook.com/…' },
-      { key: 'phone', label: 'رقم واتساب للتواصل مع المسجد', placeholder: '05xxxxxxxx', inputmode: 'tel', type: 'tel' },
+      { key: 'phone', label: 'رقم واتساب للتواصل مع المسجد', placeholder: '+9665xxxxxxxx', inputmode: 'tel', type: 'tel' },
     ];
     const inputs = {};
     let timer = 0;
@@ -498,7 +500,17 @@ export async function render(root, params = {}) {
       input.addEventListener('change', flush);
       input.addEventListener('blur', () => { if (timer) flush(); });
       inputs[f.key] = input;
-      return h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, f.label), input);
+      if (f.key !== 'phone') return h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, f.label), input);
+      // A local number (leading 0) cannot become a wa.me QR without the country code: say so instead of
+      // silently printing no QR.
+      const warnId = `${id}-warn`;
+      const warn = h('span', { class: 'field-error', id: warnId, role: 'status', hidden: true, 'data-social-warning': 'phone' },
+        'الرقم يبدأ بـ ٠: أدخل رمز الدولة في الإعدادات ← المنشورات ← واتساب، أو اكتب الرقم بالصيغة الدولية');
+      input.setAttribute('aria-describedby', warnId);
+      paintPhoneWarning = () => { warn.hidden = !(needsCountryCode(input.value) && !settings.countryCode); };
+      input.addEventListener('input', () => paintPhoneWarning());
+      paintPhoneWarning();
+      return h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, f.label), input, warn);
     });
     onCleanup(() => { if (timer) flush(); });
     return h('div', { class: 'card social-settings', 'data-card': 'social' },
@@ -551,7 +563,11 @@ export async function render(root, params = {}) {
       paintExample(v);
       if (v !== (settings.countryCode || '')) {
         // The in-memory copy changes only once the value is stored.
-        save({ countryCode: v }).then((next) => { if (next) settings.countryCode = next.countryCode; });
+        save({ countryCode: v }).then((next) => {
+          if (!next) return;
+          settings.countryCode = next.countryCode;
+          paintPhoneWarning();
+        });
       }
     };
     input.addEventListener('input', () => {

@@ -1,6 +1,6 @@
 // Mosque contact links printed as QR codes on the back of the cards (Settings → «الوجه الخلفي للبطاقات»):
 // WhatsApp group, Telegram, Facebook and the mosque's WhatsApp contact number. Pure, no DOM.
-import { toIntlPhone, cleanPhone } from './whatsapp.js';
+import { toIntlPhone } from './whatsapp.js';
 
 export const SOCIAL_KEYS = Object.freeze(['whatsapp', 'telegram', 'facebook', 'phone']);
 export const SOCIAL_LABELS = Object.freeze({ whatsapp: 'مجموعة واتساب', telegram: 'تيليجرام', facebook: 'فيسبوك', phone: 'تواصل واتساب' });
@@ -41,7 +41,7 @@ function shortUrl(url) {
 /**
  * The QR codes to print, in a fixed order, skipping empty entries.
  * @param {unknown} links settings.socialLinks
- * @param {string} [countryCode] for a local number starting with 0
+ * @param {string} [countryCode] for a local number starting with 0 (without it such a number is skipped)
  * @returns {{key: string, label: string, url: string, caption: string, ltr: boolean}[]}
  */
 export function socialEntries(links, countryCode = '') {
@@ -51,7 +51,8 @@ export function socialEntries(links, countryCode = '') {
     const raw = l[key];
     if (!raw) continue;
     if (key === 'phone') {
-      const intl = toIntlPhone(raw, countryCode) || (cleanPhone(raw) || '').replace(/^\+/, '');
+      // A local number (leading 0) without a country code has no international form: no QR rather than a dead one.
+      const intl = toIntlPhone(raw, countryCode);
       if (!intl) continue;
       out.push({ key, label: SOCIAL_LABELS[key], url: `https://wa.me/${intl}`, caption: `+${intl}`, ltr: true });
     } else {

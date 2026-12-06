@@ -45,3 +45,16 @@ test('socialEntries: full links kept, www stripped from caption, all four in fix
   assert.deepEqual(socialEntries(null), []);
   assert.deepEqual(socialEntries({ whatsapp: '   ' }), []);
 });
+
+test('socialEntries: a local 0-prefixed number needs the country code, else no phone QR', () => {
+  assert.deepEqual(socialEntries({ phone: '0501234567' }), []);
+  assert.deepEqual(socialEntries({ phone: '0501234567', telegram: '@mosque_fajr' }).map((x) => x.key), ['telegram']);
+  const withCode = socialEntries({ phone: '0501234567' }, '966');
+  assert.equal(withCode.length, 1);
+  assert.equal(withCode[0].url, 'https://wa.me/966501234567');
+  assert.equal(withCode[0].caption, '+966501234567');
+  const intl = socialEntries({ phone: '+966 50 123 4567' });
+  assert.equal(intl.length, 1);
+  assert.equal(intl[0].url, 'https://wa.me/966501234567');
+  assert.equal(intl[0].caption, '+966501234567');
+});
