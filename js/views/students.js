@@ -5,7 +5,6 @@ import { h, icon, mount, emptyState } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
 import { onCleanup } from '../ui/shell.js';
 import { halaqaFilter, monthTitle } from '../ui/period-picker.js';
-import { appState } from '../app.js';
 import { listStudents, listAttendance, getSettings } from '../data/repo.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
 import { studentStats, sessionDays, presenceIndex } from '../core/attendance.js';
@@ -19,7 +18,7 @@ const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب
 const EMPTY_TEXT = 'لا يوجد طلاب بعد — أضف أول طالب أو امسح بطاقته';
 
 export async function render(root) {
-  const settings = appState.settings || await getSettings();
+  const settings = await getSettings(); // not appState: importing app.js would boot the app (tests)
   const cal = settings.primaryCalendar === 'greg' ? 'greg' : 'hijri';
   const offset = cal === 'hijri' ? Number(settings.hijriOffset) || 0 : 0;
   const [students, records] = await Promise.all([listStudents(), listAttendance()]);
