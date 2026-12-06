@@ -1213,9 +1213,12 @@ async function phaseWa() {
     await b.waitFor('window.__wa.shares.length === 1', 15000);
     let st = await waState(b);
     let sh = st.shares[0];
-    check('wa today: PNG + summary text through the share sheet', sh && sh.files.length === 1 && sh.files[0].type === 'image/png'
-      && /^تقرير-الفجر-\d{4}-\d{2}-\d{2}\.png$/.test(sh.files[0].name) && sh.files[0].size > 20000 && /حضر \*[٠-٩]+\* من [٠-٩]+/.test(sh.text)
-      && sh.text.includes('*الحاضرون:*'), JSON.stringify(sh).slice(0, 300));
+    const presentN = num(/حضر \*([٠-٩]+)\*/.exec(sh?.text || '')?.[1] || '');
+    const pagesN = Math.ceil(presentN / 15);
+    check('wa today: the PNG pages (15 per image) + summary text through the share sheet', sh && sh.files.length === pagesN
+      && sh.files.every((f, i) => f.type === 'image/png' && f.size > 20000 && (pagesN === 1
+        ? /^تقرير-الفجر-\d{4}-\d{2}-\d{2}\.png$/.test(f.name) : new RegExp(`^تقرير-الفجر-\\d{4}-\\d{2}-\\d{2}-${i + 1}-من-${pagesN}\\.png$`).test(f.name)))
+      && /حضر \*[٠-٩]+\* من [٠-٩]+/.test(sh.text) && sh.text.includes('*الحاضرون:*'), JSON.stringify(sh).slice(0, 300));
 
     for (const [hash, kind] of [['#/honor?tab=participants', 'participants'], ['#/honor?tab=top', 'top']]) {
       await b.hash(hash);
