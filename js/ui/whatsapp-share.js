@@ -13,6 +13,9 @@ export const CHOOSE_CHAT = 'اختر المحادثة أو المجموعة في
 const PARENT_CHAT = 'تُفتح محادثة ولي الأمر في واتساب — راجع الرسالة ثم أرسلها';
 const DOWNLOADED = 'نُزّل الملف على جهازك — أرفقه في محادثة واتساب بعد اختيارها';
 const OPEN_WA = 'فتح واتساب';
+const COPY_AND_OPEN_WA = 'نسخ الرسالة وفتح واتساب';
+const COPIED = 'الرسالة طويلة: نُسخت كاملة — الصقها في المحادثة';
+const NOT_COPIED = 'الرسالة أطول من أن تُرسل برابط — شارك الصور أو اختصر القائمة من الإعدادات';
 
 /**
  * «إرسال عبر واتساب»-style button: h() props plus the WhatsApp chat icon (no brand logo file).
@@ -42,16 +45,28 @@ function openWhatsApp(url) {
   window.open(url, '_blank', 'noopener');
 }
 
+/** True when `text` does not fit in a wa.me link and has to go through the clipboard. */
+function tooLongForLink(phone, text) {
+  return waLink({ phone, text }).length > MAX_LINK_CHARS;
+}
+
 /**
  * Open WhatsApp with `text`. A message too long for a wa.me link (all names of a big list) is copied to the
- * clipboard instead and WhatsApp opens without it, so nothing is cut and no link fails.
+ * clipboard instead and WhatsApp opens without it, so nothing is cut and no link fails. The copy needs a
+ * user activation: call it straight from a tap. When the clipboard is missing or refuses, a warning says so.
  */
 function openWithText(phone, text) {
   const url = waLink({ phone, text });
   if (url.length <= MAX_LINK_CHARS) { openWhatsApp(url); return; }
-  navigator.clipboard?.writeText(text).then(
-    () => toast('الرسالة طويلة: نُسخت كاملة — الصقها في المحادثة', 'info', { sticky: true }),
-    () => toast('الرسالة أطول من أن تُرسل برابط — شارك الصور أو اختصر القائمة من الإعدادات', 'warn'));
+  const notCopied = () => toast(NOT_COPIED, 'warn');
+  let copy = null;
+  try {
+    copy = navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : null;
+  } catch {
+    copy = null;
+  }
+  if (copy) copy.then(() => toast(COPIED, 'info', { sticky: true }), notCopied);
+  else notCopied();
   openWhatsApp(waLink({ phone }));
 }
 
@@ -62,6 +77,8 @@ function openWithText(phone, text) {
  *    text link opens;
  *  - a failed share (not a cancel) → the files download and a sticky toast offers «فتح واتساب» (a fresh tap,
  *    since the original tap was used up and a popup would be blocked);
+ *  - downloaded files with a text too long for a wa.me link → the same sticky toast, offering «نسخ الرسالة وفتح
+ *    واتساب» (copying needs a fresh tap too);
  *  - text only → the wa.me link opens (chat chooser, or the chat with `phone`).
  * @param {{files?: File[], text?: string, title?: string, phone?: string, zipName?: string}} [opts] phone: international digits
  * @returns {Promise<'shared'|'opened'|'downloaded'|false>} false = the user closed the share sheet
@@ -82,11 +99,13 @@ export async function shareToWhatsApp({ files = [], text = '', title = '', phone
   }
   if (list.length) {
     await downloadFiles(list, zipName);
-    if (shareFailed) {
-      // The tap was used up by the failed share, so a popup now would be blocked: WhatsApp opens on a fresh tap.
+    if (shareFailed || tooLongForLink(phone, text)) {
+      // A fresh tap: after a failed share the original tap is used up (a popup now would be blocked), and a
+      // message too long for a link must be copied, which also needs a tap (the download took time).
+      const label = shareFailed && !tooLongForLink(phone, text) ? OPEN_WA : COPY_AND_OPEN_WA;
       const t = toast(DOWNLOADED, 'info', {
         sticky: true,
-        action: { label: OPEN_WA, onClick: () => { t.remove(); openWithText(phone, text); } },
+        action: { label, onClick: () => { t.remove(); openWithText(phone, text); } },
       });
     } else {
       toast(DOWNLOADED, 'info');
