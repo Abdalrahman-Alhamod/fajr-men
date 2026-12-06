@@ -9,6 +9,27 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.1.2] — 2026-12-06
+
+### Added
+- Settings → واتساب: «إظهار ساعة الوصول في تقرير اليوم المشارَك» — turn it off to share the daily report images
+  (and PDF) with names only.
+- Settings → واتساب: «الأسماء في المنشورات» — full names, first and last name, or first name only in the shared
+  images and WhatsApp messages (compound names such as «عبد الرحمن» stay whole).
+
+### Changed
+- Card back: the mosque's contact number has its own bar across the bottom; the QR codes grow into the room the
+  address lines used.
+- Shared images: the mosque logo is larger.
+
+### Fixed
+- A browser test compared the settings page with a fixed version string; it now reads `APP_VERSION`.
+
+## [1.1.1] — 2026-12-06
+
+### Changed
+- Card back: link QR codes print without the address text (the platform name stays).
+
 ## [1.1.0] — 2026-12-06
 
 ### Added
