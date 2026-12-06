@@ -504,8 +504,8 @@ export async function render(root, params = {}) {
       // A local number (leading 0) cannot become a wa.me QR without the country code: say so instead of
       // silently printing no QR.
       const warnId = `${id}-warn`;
-      const warn = h('span', { class: 'field-error', id: warnId, role: 'status', hidden: true, 'data-social-warning': 'phone' },
-        'الرقم يبدأ بـ ٠: أدخل رمز الدولة في الإعدادات ← المنشورات ← واتساب، أو اكتب الرقم بالصيغة الدولية');
+      const warn = h('span', { class: 'field-error', id: warnId, hidden: true, 'data-social-warning': 'phone' },
+        'رقم محلي دون رمز الدولة: أدخل رمز الدولة في الإعدادات ← المنشورات ← واتساب، أو اكتب الرقم بالصيغة الدولية');
       input.setAttribute('aria-describedby', warnId);
       paintPhoneWarning = () => { warn.hidden = !(needsCountryCode(input.value) && !settings.countryCode); };
       input.addEventListener('input', () => paintPhoneWarning());
