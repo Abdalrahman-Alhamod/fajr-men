@@ -1,0 +1,125 @@
+<div dir="rtl">
+
+**ملخّص:** هذا خادم المزامنة بين أجهزة المسجد الواحد: صندوق بريد مشفَّر يعمل على حساب Cloudflare مجاني (Worker + قاعدة
+D1). لا يرى الخادم أسماء الطلاب ولا أرقام الأهالي، بل بيانات مشفّرة فقط. يُنشر مرة واحدة بالأوامر أدناه، ولا يُرفع أي سرّ
+إلى المستودع.
+
+</div>
+
+# Sync server (Cloudflare Worker + D1)
+
+An end-to-end encrypted mailbox for multi-device sync. Devices push encrypted records (`{key, kind, updatedAt,
+data}`); the server keeps the newest version of each key and hands out changes by a per-group sequence number. It
+never sees plaintext. Design: [`docs/specs/2026-12-07-multi-device-sync-design.md`](../docs/specs/2026-12-07-multi-device-sync-design.md)
+§5.4 and §5.8.
+
+| File | What |
+|---|---|
+| `src/handler.js` | All routes, limits and the daily cleanup |
+| `src/index.js` | Worker entry (`fetch` + `scheduled`) |
+| `schema.sql` | D1 tables |
+| `wrangler.toml` | Worker config (no secrets, no account ids) |
+
+The handler imports `js/core/pow.js` and `js/core/sync-crypto.js` from the app, and `wrangler` bundles them, so
+deploy from a full checkout of this repository.
+
+## Deploy
+
+You need a free Cloudflare account and Node 22+. Run from this `server/` folder (`npx wrangler` works the same as a
+global install with `npm i -g wrangler`):
+
+```sh
+npx wrangler login
+npx wrangler d1 create fajr-sync
+#   → copy the printed database_id into wrangler.toml (replace REPLACE_WITH_YOUR_D1_ID)
+npx wrangler d1 execute fajr-sync --remote --file=schema.sql
+npx wrangler secret put SECRET        # paste a long random string, e.g. from: openssl rand -hex 32
+npx wrangler deploy
+```
+
+`wrangler deploy` prints the Worker URL (`https://fajr-sync.<you>.workers.dev`). Check it with
+`curl https://fajr-sync.<you>.workers.dev/v1/challenge`; it answers with a JSON challenge.
+
+The daily cron (`17 3 * * *`, UTC) deletes groups that never uploaded data within 7 days and groups untouched for
+about 18 months, plus expired invites and old rate-limit rows.
+
+## Secrets: read this before you push
+
+- **Never commit** the Cloudflare API token, account credentials or the value of `SECRET`. `SECRET` lives only in
+  Cloudflare (`wrangler secret put`). Deploys from GitHub Actions take credentials from repository secrets.
+- Your own `database_id` is not a secret, but keep the committed `wrangler.toml` generic
+  (`REPLACE_WITH_YOUR_D1_ID`) so forks do not deploy against your database.
+- The Worker URL is **not** a secret: it ships in the app's public JavaScript. Security comes from device tokens,
+  single-use invites and end-to-end encryption.
+- Changing `SECRET` only invalidates challenges issued in the last 10 minutes; nothing else depends on it.
+
+## Free-plan limits
+
+Cloudflare's free limits are per account. Check the current numbers in the Cloudflare docs; at the time of writing:
+
+| Resource | Free limit | What it means here |
+|---|---|---|
+| Worker requests | 100,000 / day | about 100–200 requests per mosque per day → several hundred mosques |
+| Worker CPU time | 10 ms / request | enough: hashing and one or two queries per request |
+| D1 rows written | 100,000 / day | the binding limit; one row per record, one counter update per push batch |
+| D1 rows read | 5 million / day | pulls read only rows newer than the device's last seq |
+| D1 database size | 500 MB per database | about 100 mosques with photos, far more without |
+| Cron triggers | 5 per account | this Worker uses 1 |
+
+Going over a daily limit pauses sync until 00:00 UTC. It never costs money and never stops scanning. The scale path
+(sharding across databases, photos in R2, the paid plan) is in §5.9 of the design.
+
+## Server-side limits
+
+Constants at the top of `src/handler.js`:
+
+| Limit | Value |
+|---|---|
+| Record `data` | photo 64 KB, day 128 KB, setting 8 KB, student 4 KB, reset 1 KB |
+| Rows per push / per pull page | 200 / 500 |
+| Devices per group | 20 |
+| Bytes per group | 50 MB |
+| Group creation | proof-of-work (`POW_BITS`, default 18) + 5 per IP per day |
+| Join attempts | 30 per IP per hour, 60 per group per hour |
+| Requests per device | 300 per 10 minutes, counted in memory per Worker instance (best effort, no D1 writes) |
+
+## API (`/v1`)
+
+All bodies are JSON. Errors are `{error: code}`. Authenticated routes take `Authorization: Bearer <device token>`.
+CORS allows any origin (`Retry-After` is exposed).
+
+| Route | Body / query | Answer |
+|---|---|---|
+| `GET /v1/challenge` | | `{challenge, bits}` (valid 10 min) |
+| `POST /v1/groups` | `{challenge, nonce, deviceName}` | `{group, token, deviceId, recovery}` |
+| `POST /v1/join` | `{group, secret, deviceName}` | `{token, deviceId, role: 'member'}`, or with the recovery secret `{token, deviceId, role: 'main', recovery}` (rotated) |
+| `POST /v1/invites` (main) | | `{secret, expiresAt}` (10 min, one join) |
+| `POST /v1/recovery` (main) | | `{recovery}`; the old one stops working |
+| `GET /v1/devices` | | `{devices: [{id, name, role, joinedAt, lastSeen, me}]}` |
+| `PATCH /v1/devices/:id` (main) | `{role: 'main'\|'member'}` | `{ok: true}` |
+| `DELETE /v1/devices/:id` (main), `DELETE /v1/devices/me` | | `{ok: true}` |
+| `DELETE /v1/groups/me` (main) | | `{ok: true}` |
+| `POST /v1/push` | `[{key, kind, updatedAt, data}]` | `{accepted, seq}` |
+| `GET /v1/pull?since=<seq>&limit=<n>` | | `{rows: [{key, kind, updatedAt, data, seq}], next, done}` |
+
+Push stores a row only when its `updatedAt` is strictly greater than the stored one (ties keep the stored row).
+Duplicate keys in one batch keep the newest. A batch containing a `reset` row from a member is refused whole with
+403 `forbidden`.
+
+| Status | Code |
+|---|---|
+| 401 | `unauthorized` (missing/unknown token, wrong join secret) |
+| 403 | `removed`, `forbidden` (not main) |
+| 404 | `no_group` (unknown group, or the group was deleted) |
+| 409 | `last_main` |
+| 410 | `invite_used`, `invite_expired` |
+| 413 | `too_large` |
+| 422 | `bad_request` |
+| 429 | `rate_limited` (with `Retry-After`) |
+| 507 | `group_full` (20 devices or 50 MB) |
+
+## Local development
+
+`node tests/server/dev-server.mjs 8787` runs the same handler behind `node:http` with an in-memory SQLite database
+(Node 22.5+, `node:sqlite`). `POW_BITS` defaults to 12 there; `SECRET`, `RATE_CREATE_PER_DAY` and
+`RATE_JOIN_PER_HOUR` can be set in the environment. Tests: `node --test tests/server/handler.test.js`.

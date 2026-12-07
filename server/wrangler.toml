@@ -1,0 +1,17 @@
+# Cloudflare Worker for «رجال الفجر» multi-device sync. Non-secret settings only.
+# SECRET is set with `wrangler secret put SECRET` and is never committed.
+name = "fajr-sync"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Proof-of-work difficulty for group creation (leading zero bits). 18 is a few seconds on a phone.
+POW_BITS = "18"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "fajr-sync"
+database_id = "REPLACE_WITH_YOUR_D1_ID"
+
+[triggers]
+crons = ["17 3 * * *"]

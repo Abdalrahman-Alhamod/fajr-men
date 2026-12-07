@@ -1,0 +1,49 @@
+-- Sync mailbox schema (Cloudflare D1 / SQLite). The server sees only encrypted record data.
+
+CREATE TABLE IF NOT EXISTS groups (
+  id            TEXT PRIMARY KEY,
+  recovery_hash TEXT NOT NULL,          -- SHA-256 hex of the current recovery secret
+  created_at    INTEGER NOT NULL,       -- epoch ms
+  seq           INTEGER NOT NULL DEFAULT 0,  -- last assigned record seq
+  bytes         INTEGER NOT NULL DEFAULT 0,  -- total size of stored record data
+  updated_at    INTEGER NOT NULL,       -- last push or device activity (cleanup)
+  has_data      INTEGER NOT NULL DEFAULT 0   -- 1 after the first accepted push
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+  id         TEXT PRIMARY KEY,
+  group_id   TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,      -- SHA-256 hex of the device token
+  name       TEXT NOT NULL,
+  role       TEXT NOT NULL,             -- 'main' | 'member'
+  joined_at  INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL,          -- written at most once an hour
+  removed    INTEGER NOT NULL DEFAULT 0 -- 0 active, 1 removed by a main, 2 group deleted
+);
+CREATE INDEX IF NOT EXISTS devices_group ON devices (group_id);
+
+CREATE TABLE IF NOT EXISTS invites (
+  hash       TEXT PRIMARY KEY,          -- SHA-256 hex of the invite secret
+  group_id   TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS invites_group ON invites (group_id);
+
+CREATE TABLE IF NOT EXISTS records (
+  group_id   TEXT NOT NULL,
+  key        TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  seq        INTEGER NOT NULL,
+  data       TEXT NOT NULL,
+  PRIMARY KEY (group_id, key)
+);
+CREATE INDEX IF NOT EXISTS records_seq ON records (group_id, seq);
+
+-- Fixed-window counters for group creation and join attempts only.
+CREATE TABLE IF NOT EXISTS rate (
+  k     TEXT PRIMARY KEY,
+  n     INTEGER NOT NULL,
+  until INTEGER NOT NULL
+);
