@@ -1484,7 +1484,7 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 /* ---------- view: settings ---------- */
 .settings-page { align-items: start; }
 .settings-col { display: grid; gap: 16px; min-width: 0; }
-/* four tabs (عام · المنشورات · الصور والبطاقات · البيانات); the open panel lays its cards in two columns on wide screens */
+/* five tabs (عام · المنشورات · الصور والبطاقات · البيانات · المزامنة); the open panel lays its cards in two columns on wide screens */
 .settings-tabs { position: sticky; inset-block-start: 72px; z-index: 5; box-shadow: var(--shadow-1); }
 .settings-tabs > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding-inline: 6px; }
 .settings-tabs > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

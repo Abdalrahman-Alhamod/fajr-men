@@ -2,9 +2,14 @@
 
 ## How data is handled
 
-- **Everything stays on the device.** Students (names, photos, parent phone numbers, birth dates), attendance and
-  settings are stored only in the browser's IndexedDB on the supervisor's device. There is no server, no account, no
-  analytics, no third-party script and no network request with user data.
+- **Everything stays on the device unless sync is turned on.** Students (names, photos, parent phone numbers, birth
+  dates), attendance and settings are stored in the browser's IndexedDB on the supervisor's device. There is no
+  account, no analytics, no third-party script, and with sync off no network request with user data.
+- **Optional sync is end-to-end encrypted.** When a mosque turns sync on, records are sealed on the phone (AES-GCM,
+  keys derived from a group key that travels only in the invite QR and the recovery code) before they reach the
+  sync server, which sees only opaque keys, kinds, sizes and timestamps. Phones join only through a single-use
+  invite shown on a main device; a main device can remove any phone. Device tokens, the group key and the recovery
+  secret never go into backups or logs. Threat model: [docs/SYNC-SERVER.md](docs/SYNC-SERVER.md#5-threat-model-summary-of-design-581).
 - **The app is static files.** After the first visit every file comes from the service worker cache; the app never
   loads code from a CDN.
 - **Sharing is always explicit.** Images, Excel files and messages leave the device only when the user taps a share
@@ -14,7 +19,8 @@
   and student photos must be base64 PNG/JPEG/WebP data URLs — never SVG); names from QR codes are stripped of
   control and bidi characters; restored data is rendered as text (no HTML injection), and `h()` refuses
   inline handlers and `javascript:` URLs.
-- **Permissions:** the camera (scanning, student photos) and, optionally, persistent storage. Nothing else.
+- **Permissions:** the camera (scanning, student photos, sync join codes) and, optionally, persistent storage.
+  Nothing else.
 
 ## Supported versions
 
@@ -37,8 +43,9 @@ installed app picks them up.
 
 ## الأمان والخصوصية (ملخص)
 
-- كل البيانات على جهاز المشرف فقط؛ لا خادم ولا حسابات ولا تتبّع، ولا يُرسل التطبيق شيئاً إلا حين تضغط زر المشاركة
-  وتختار الوجهة بنفسك.
+- كل البيانات على جهاز المشرف؛ لا حسابات ولا تتبّع، ولا يُرسل التطبيق شيئاً إلا حين تضغط زر المشاركة وتختار الوجهة
+  بنفسك — أو حين تفعّل المزامنة: عندها تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها —
+  ولا صاحب الخادم.
 - ملف النسخة الاحتياطية يحوي أسماء الطلاب وصورهم وأرقام أولياء الأمور: احفظه في مكان آمن ولا تنشره.
 - للإبلاغ عن ثغرة أمنية: **لا تفتح بلاغاً عاماً**؛ استخدم «Report a vulnerability» في تبويب Security في المستودع أو
   راسل صاحب المستودع بشكل خاص، دون إرفاق بيانات حقيقية.

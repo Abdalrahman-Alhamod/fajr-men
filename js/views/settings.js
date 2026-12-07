@@ -1,5 +1,6 @@
-// Settings: عام (name, logo, theme, sound, vibration) · التقويم (primary month, Hijri offset) · واتساب (country
-// code, students per shared image, message templates) · الحلقات (rename/merge) · البيانات (backup, restore replace/merge, reset with auto-backup) · تثبيت التطبيق · معلومات.
+// Settings, in five tabs: عام (name, logo, theme, sound, vibration, calendar, halaqat) · المنشورات (what shared images
+// and WhatsApp messages hold, country code, templates) · الصور والبطاقات (photo visibility, card back links) · البيانات
+// (backup, restore replace/merge, reset with auto-backup, install, info) · المزامنة (views/settings-sync.js).
 // Every change saves immediately; app.js hears 'fajr:settings' and re-applies theme/branding.
 // Does not import app.js (that would boot the app inside the browser tests).
 

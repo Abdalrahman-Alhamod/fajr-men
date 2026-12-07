@@ -9,6 +9,46 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.2.0] — 2026-12-07
+
+### Added
+- **Sync between the mosque's phones (optional).** Settings → «المزامنة»: one phone taps «إنشاء مزامنة للمسجد» and
+  becomes the main device; other phones join by scanning the QR of «إضافة جهاز» («انضمام بمسح الرمز», or «إدخال
+  الرمز يدوياً»), valid 10 minutes for one phone. Students, photos, attendance and the mosque's shared settings then
+  become the same on every phone, automatically (at start, when back online or in the app, shortly after each change,
+  every 5 minutes) or with «مزامنة الآن». Scanning never waits for the network; changes made offline are sent later.
+- Two phones scanning the same student on the same day keep one record with the **earliest** arrival time.
+- The main device lists the phones («الأجهزة») and can remove one («إزالة») or make it main («جعله رئيسياً»); a
+  removed phone keeps its data and works on its own. «خيارات متقدمة»: «رمز استرداد جديد», «حذف مزامنة المسجد»,
+  «الخروج من المزامنة», and the server address before creating a group.
+- **Recovery code** («احفظ رمز الاسترداد»), printable or copied, shown at creation: on any phone it joins as main
+  after a lost main phone, and is then replaced by a new one.
+- Sync status: a coloured dot in the top bar (green synced, amber waiting or offline, red failed) and «آخر مزامنة:
+  …», «… بانتظار الرفع» in the tab.
+- **Before sending** the daily report, an honor board or a report with changes not yet synced: «لم تكتمل المزامنة»
+  with «مزامنة الآن ثم الإرسال» or «إرسال على أي حال».
+- **«طالبان بالاسم نفسه»:** two students with the same name (e.g. added on two phones offline) are flagged on the
+  students list and the student page; «دمج» makes them one student with both attendances and both cards working,
+  «مختلفان» opens the rename. With sync, only a main device decides; others show «بانتظار قرار الجهاز الرئيسي».
+- The sync server (`server/`): an end-to-end encrypted mailbox for a free Cloudflare account (Worker + D1), with
+  proof-of-work on group creation, single-use invites, rate limits and quotas. Deploy, self-hosting, free limits,
+  secrets and threat model: `docs/SYNC-SERVER.md`.
+- Tests: the server's handler tests, sync browser tests and a two-phone end-to-end check against a local sync
+  server (`tests/e2e/sync-e2e.mjs`, also in CI).
+
+### Changed
+- **Unique names:** a student can no longer be added or renamed to a name another student already has (Arabic
+  spelling variants folded): «يوجد طالب بهذا الاسم — اكتب الاسم الثلاثي». Applies with or without sync.
+- Settings has a fifth tab, «المزامنة».
+- While synced, restore «استبدال» is unavailable («أوقف المزامنة أولاً»; «دمج» works and syncs) and resetting
+  attendance is for the main device only.
+- Database schema version 2 (adds the local `outbox` and `meta` stores; existing data is untouched). Students may
+  carry `aliases`, `mergedInto` and `photoAt`, also in backup files (still format version 1; older files stay valid).
+
+### Security
+- Sync data is encrypted on the phone (AES-GCM) before upload; the server never sees names, phone numbers, photos
+  or attendance. Device tokens, the group key and the recovery code are never written to backups or logs.
+
 ## [1.1.3] — 2026-12-06
 
 ### Fixed

@@ -7,7 +7,8 @@
 الجهاز نفسه**.
 
 **لماذا؟** لتشجيع الشباب على المحافظة على صلاة الفجر: المشرف يمسح طابور الطلاب في ثوانٍ، والتطبيق يحسب الحضور والغياب
-بعدل، ويصنع لوحات شرف جميلة تُعلَّق في المسجد أو تُرسل لمجموعة الحلقة.
+بعدل، ويصنع لوحات شرف جميلة تُعلَّق في المسجد أو تُرسل لمجموعة الحلقة. وإن كان للمسجد أكثر من مشرف، تجعل **المزامنة**
+(اختيارية) البيانات واحدة على جوالاتهم كلها.
 
 <p>
 <img src="docs/images/today.png" width="240" alt="تقرير اليوم">
@@ -27,6 +28,7 @@
 - **واتساب**: إرسال الصور والتقارير إلى أي مجموعة أو محادثة، ورسائل لأولياء الأمور بقوالب قابلة للتعديل.
 - **بطاقات QR للطباعة** بثلاثة تخطيطات على A4 (٨ بطاقات، بطاقة بنكية، ملصقات) مع علامات القص، أو صور عالية الدقة (ZIP).
 - **هوية المسجد**: الاسم والشعار على اللوحات والبطاقات والتقارير.
+- **مزامنة بين جوالات المشرفين** (اختيارية): كلٌّ يمسح على جواله، وتصبح البيانات واحدة على الجميع، مشفّرة، ودون حسابات.
 - **لا تضيع البيانات**: حفظ فوري، نسخ احتياطي واستعادة (استبدال أو دمج بين أجهزة)، نسخة تلقائية قبل التصفير، وتذكير أسبوعي.
 - مظهر فاتح وداكن، عربي بالكامل، يمكن الوصول إليه (تباين AA، أهداف لمس ٤٤ بكسل، لوحة مفاتيح وقارئ شاشة).
 
@@ -45,6 +47,18 @@
 Internet. على متصفح أقدم تظهر صفحة «حدّث نظام الجهاز أو المتصفح» بدل التطبيق.
 
 ثم اتبع [دليل المستخدم](docs/USER-GUIDE.md): بيانات المسجد، إضافة الطلاب، طباعة البطاقات، ثم المسح عند الفجر.
+
+## المزامنة بين جوالات المسجد (اختيارية)
+
+للمسجد الذي يسجّل فيه أكثر من مشرف من جوالاتهم: جوال واحد يضغط **الإعدادات ← المزامنة ← «إنشاء مزامنة للمسجد»**،
+والجوالات الأخرى تنضم بمسح رمز يظهر على شاشته («إضافة جهاز»). بعدها تتزامن البيانات وحدها متى توفّر الإنترنت، والمسح
+لا ينتظر الإنترنت أبداً. قبل إرسال التقرير ينبّه التطبيق إن لم تكتمل المزامنة. دون المزامنة يعمل التطبيق كما هو على جهاز
+واحد. الشرح الكامل: [دليل المستخدم ← المزامنة](docs/USER-GUIDE.md#١٠-المزامنة-بين-جوالات-المسجد).
+
+> **الخصوصية:** تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم.
+
+المزامنة تحتاج خادماً صغيراً مجانياً (Cloudflare) يحفظ البيانات المشفّرة فقط. نشره، أو تشغيل خادم خاص بمسجدك:
+[docs/SYNC-SERVER.md](docs/SYNC-SERVER.md).
 
 ## النشر على GitHub Pages (مجاناً)
 
@@ -83,6 +97,7 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 | الوثيقة | المحتوى |
 |---|---|
 | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | دليل المستخدم المصوّر (عربي) |
+| [docs/SYNC-SERVER.md](docs/SYNC-SERVER.md) · [server/README.md](server/README.md) | خادم المزامنة: النشر، الاستضافة الذاتية، الحدود المجانية، الأسرار، نموذج التهديد (إنجليزي) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | البنية، نموذج البيانات، قواعد الدمج، العمل دون إنترنت، الأداء، التوسع (إنجليزي) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | المساهمة: الإعداد، أسلوب الشيفرة، الاختبارات، إضافة شاشة |
 | [CHANGELOG.md](CHANGELOG.md) | سجل الإصدارات |
@@ -91,8 +106,11 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 
 ## الخصوصية
 
-- كل البيانات (الطلاب وصورهم والحضور والإعدادات) **على جهازك فقط**، في ذاكرة المتصفح. لا خادم، لا حسابات، لا إحصاءات
-  تتبّع، ولا يُرسل التطبيق أي بيانات إلى أي جهة.
+- كل البيانات (الطلاب وصورهم والحضور والإعدادات) **على جهازك**، في ذاكرة المتصفح. لا حسابات، لا إحصاءات تتبّع، ودون
+  المزامنة لا يُرسل التطبيق أي بيانات إلى أي جهة.
+- **مع المزامنة:** تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم. يرى
+  الخادم أرقاماً لا معنى لها: عدد السجلات وأحجامها وأوقات تعديلها، لا الأسماء ولا الأرقام. لا يدخل جوال إلا بمسح رمز من
+  الجهاز الرئيسي، والجهاز الرئيسي يستطيع إزالة أي جوال.
 - الإرسال إلى واتساب لا يحدث إلا حين تضغط الزر وتختار المحادثة بنفسك.
 - ملف النسخة الاحتياطية يحوي بيانات الطلاب وأرقام أولياء الأمور: احفظه في مكان آمن ولا تنشره.
 
@@ -118,8 +136,11 @@ attendance at the dawn (Fajr) prayer by scanning a QR card per student. It compu
 monthly calendar per student (Hijri Umm al-Qura and Gregorian), produces honor boards and daily reports as images,
 exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL).
 
-**No server, no accounts, no build step, no npm dependencies.** Plain HTML/CSS/ES modules; the data lives in the
-browser's IndexedDB on the supervisor's device; a service worker makes it work fully offline.
+**No accounts, no build step, no npm dependencies.** Plain HTML/CSS/ES modules; the data lives in the browser's
+IndexedDB on the supervisor's device; a service worker makes it work fully offline. **Optional multi-device sync**
+keeps the phones of one mosque's supervisors in step through a small end-to-end encrypted mailbox (a Cloudflare
+Worker + D1 on the free plan, in `server/`); the server never sees names or phone numbers. Deploying it and
+self-hosting: [docs/SYNC-SERVER.md](docs/SYNC-SERVER.md).
 
 ### Structure
 
@@ -132,7 +153,9 @@ js/ui/      DOM helpers, canvas/PNG rendering, camera, sharing, PWA glue
 js/views/   one module per screen
 css/        app.css (design tokens, light/dark themes, RTL via logical properties)
 vendor/     jsQR, qrcode-generator, SheetJS (with licences)   fonts/  IBM Plex Sans Arabic   icons/  app icons
-tests/      node tests, browser tests (tests/browser), end-to-end checks (tests/e2e), offline/update/perf checks
+server/     the optional sync server (Cloudflare Worker + D1): handler, schema, wrangler.toml, deploy steps
+tests/      node tests, browser tests (tests/browser), end-to-end checks (tests/e2e), offline/update/perf checks,
+            sync server tests and a local dev sync server (tests/server)
 docs/       architecture, user guide, device checklist, UI verification, screenshots
 ```
 
@@ -155,10 +178,12 @@ npm run test:offline -- <url>              # every route offline → OFFLINE:PAS
 npm run test:update -- <url>               # update toast → one reload, data kept → UPDATE:PASS
 npm run test:e2e -- <url>                  # screens, flows, print, WhatsApp, a11y → VERIFY:PASS
 npm run test:perf -- <url>                 # 1000 students × 365 days → PERF:PASS
+npm run test:sync -- <url>                 # two phones + a local sync server → SYNC-E2E:PASS
 ```
 
 `<url>` is a running static server (default `http://127.0.0.1:8765/`); `CHROME_BIN` selects the browser. CI runs
-the node, browser, offline, update and accessibility checks on every push and pull request
+the node (including the sync server's handler tests), browser, offline, update, accessibility and sync end-to-end
+checks on every push and pull request
 (`.github/workflows/test.yml`). Manual device checklist: [docs/TESTING.md](docs/TESTING.md).
 
 ### Deploy

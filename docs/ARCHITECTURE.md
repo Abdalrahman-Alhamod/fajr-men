@@ -1,12 +1,14 @@
 # Architecture — رجال الفجر (Fajr attendance PWA)
 
 > **ملخص بالعربية.** «رجال الفجر» تطبيق ويب تقدّمي (PWA) من ملفات ثابتة فقط — HTML وCSS وJavaScript (وحدات ES) — دون
-> خطوة بناء ودون خادم ودون أي مكتبة تُحمَّل من الإنترنت. تُحفظ كل البيانات في IndexedDB على جهاز المشرف، ويعمل التطبيق
+> خطوة بناء ودون أي مكتبة تُحمَّل من الإنترنت. تُحفظ كل البيانات في IndexedDB على جهاز المشرف، ويعمل التطبيق
 > كاملاً دون إنترنت بعد أول فتح عبر Service Worker يخزّن كل الملفات مسبقاً. الشيفرة مقسّمة إلى طبقات: منطق بحت بلا
 > واجهة (`js/core`) يُختبر في Node، ومستودع بيانات وحيد يكتب في IndexedDB (`js/data`)، وأدوات واجهة (`js/ui`)،
 > وشاشات (`js/views`) يحمّلها موجّه بسيط بالـ hash. الحضور سجل واحد لكل طالب في اليوم (`studentId_date`)، والحذف
 > «ناعم» بعلامة، والدمج يعتمد الأحدث `updatedAt`، فيمكن دمج نسخ عدة أجهزة دون تكرار. واتساب مجرد وجهة مشاركة
-> (قائمة المشاركة في النظام أو رابط wa.me)، فلا خوادم ولا واجهات مدفوعة. هذه الوثيقة للمطوّرين (بالإنجليزية)؛ دليل
+> (قائمة المشاركة في النظام أو رابط wa.me)، فلا واجهات مدفوعة. **المزامنة بين جوالات المسجد اختيارية**: صندوق بريد
+> مشفَّر طرفاً لطرف على Cloudflare المجاني (`server/`) لا يرى إلا بيانات مقفلة، وكل تعارض يُحسم على الأجهزة بقواعد دمج
+> حتمية (§13). هذه الوثيقة للمطوّرين (بالإنجليزية)؛ دليل
 > المستخدم بالعربية في [USER-GUIDE.md](USER-GUIDE.md).
 
 This document explains how the code is organised and the rules it implements. User-visible behaviour is described in
@@ -16,13 +18,14 @@ the user guide ([USER-GUIDE.md](USER-GUIDE.md)); section references below (§3.2
 
 | Constraint | Consequence in the code |
 |---|---|
-| Zero cost, no accounts, no server | Static files on GitHub Pages; all data in the browser (IndexedDB); WhatsApp only as a share target. |
+| Zero cost, no accounts, an **optional** sync server | Static files on GitHub Pages; all data in the browser (IndexedDB); WhatsApp only as a share target. Multi-device sync is opt-in: an end-to-end encrypted mailbox on Cloudflare's free plan (`server/`), self-hostable, configurable URL; with sync off nothing leaves the device (§13). |
 | Works offline at Fajr | Service worker precaches every file (`sw.js` `ASSETS`); fonts and libraries are vendored (`fonts/`, `vendor/`). |
 | No build step (simplicity, easy hosting and contribution) | Native ES modules, plain CSS, JSDoc for types; `index.html` loads `js/app.js` directly. |
 | Minimum: iOS/iPadOS 15.4 or a current browser | `index.html` feature-checks `crypto.randomUUID` and `structuredClone` before the app boots and otherwise shows «حدّث نظام الجهاز أو المتصفح»; `BroadcastChannel` and `inert` are optional. |
 | iPhone (Safari) is a first-class target | jsQR fallback (no `BarcodeDetector` on iOS), audio unlock on first tap, Web Share for files, `navigator.storage.persist()`. |
 | Arabic, right-to-left | `<html lang="ar" dir="rtl">`, CSS logical properties, Arabic-Indic digits in the UI, Latin digits in exports (Excel, file names). |
-| Data must never be lost | Every change is saved immediately; soft deletes; validated backups; automatic backup before reset/replace; reminder after 7 days. |
+| Data must never be lost | Every change is saved immediately; soft deletes; validated backups; automatic backup before reset/replace; reminder after 7 days. With sync, every phone keeps a full copy; conflicts are resolved by deterministic joins that never drop a live record (§13). |
+| Scanning never waits for the network | Sync runs in the background on its own triggers; a scan only writes IndexedDB and queues an outbox key in the same transaction. |
 
 ## 2. Layers
 
@@ -34,10 +37,12 @@ index.html ── js/app.js (boot, theme, shell, brand, router wiring, ?seed dev
                 │      │ uses
                 ├── js/ui/*.js                      DOM helpers, canvas/PNG, camera, share, PWA glue
                 │      │ uses
-                ├── js/data/repo.js → js/data/db.js  the ONLY reader/writer of IndexedDB
+                ├── js/data/sync.js → sync-api.js    sync engine (HTTPS to the optional server)
+                ├── js/data/repo.js → js/data/db.js  the ONLY reader/writer of IndexedDB (+ repo-sync.js)
                 │      │ uses
                 └── js/core/*.js                    pure logic: no DOM, no IndexedDB, no globals (node-tested)
 sw.js  (service worker: precache + offline + update flow)          vendor/ (jsQR, qrcode, SheetJS: classic scripts)
+server/ (optional sync server: Cloudflare Worker + D1; imports js/core/pow.js and js/core/sync-crypto.js)
 ```
 
 Dependency rule: **core ← data ← ui ← views ← app**. `js/core` never imports from the other layers and runs in Node
@@ -64,6 +69,11 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/pdf.js` | Minimal PDF 1.4 writer: one baseline JPEG per page embedded as-is (DCTDecode), fitted in A4 margins, classic xref. |
 | `core/social.js` | `settings.socialLinks` (clean/validate) and `socialEntries()`: the back-of-card QR list (absolute URLs, Telegram @handle → t.me, phone → wa.me with the country code). |
 | `core/pages.js` | `settings.studentsPerImage` (5–40, default 15: clean/validate), pagination, «١ من ٣» labels, page file names. |
+| `core/names.js` | Unique names: `nameKey` (folded comparison key), `duplicateGroups` (live students sharing a key), the «يوجد طالب بهذا الاسم — اكتب الاسم الثلاثي» message. |
+| `core/sync-join.js` | The deterministic joins of two versions of a synced record (student, photo, day, setting, reset; attendance keeps the earliest live `time`), canonical JSON tie-break, and the hybrid clock. |
+| `core/sync-crypto.js` | Web Crypto only (runs in node, the browser and the Worker): data key, HKDF-derived AES-GCM and HMAC keys, `seal`/`open`, opaque `recordKey`, base64url. |
+| `core/sync-code.js` | Invite and recovery codes (`FAJRSYNC1|I|…`, `FAJRSYNC1|R|…`), the printable recovery groups, `isSyncServer` (https, or http on localhost). |
+| `core/pow.js` | Proof-of-work for group creation (SHA-256 leading zero bits), shared by the client and the Worker. |
 | `core/format.js` | Arabic digits, plural phrases, percent, 12-hour time, avatar colours (WCAG contrast helper). |
 | **data** | |
 | `data/db.js` | `openDb` (schema v2: v1's `students`, `attendance`, `settings` plus `outbox` and `meta` for sync; another tab's upgrade closes the connection and calls back), `req`, `withTx` (resolves only after commit; aborts on throw). |
@@ -85,7 +95,10 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `ui/card-export.js` | Card PNGs and bounded ZIP parts. |
 | `ui/backup-flow.js`, `ui/backup-banner.js` | Backup now, safeguard backup before destructive actions, the 7-day reminder. |
 | `ui/pwa.js` | Service-worker registration and update toast, install prompt, standalone detection. |
-| **views** | `scan`, `students`, `quick-photos` (students without a photo, one at a time), `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings` (four tabs: عام · المنشورات · الصور والبطاقات · البيانات; `#/settings?tab=posts` opens one), `install`. |
+| `ui/sync-status.js` | Sync status in words and colour (`syncStatusText`, `pendingText`, `syncTone`), the header dot (`createSyncIndicator`), and the pre-send check `ensureSyncedBeforeSend` («لم تكتمل المزامنة»). |
+| `ui/sync-gate.js` | Who may resolve a same-name pair: this device with sync off, else a main device (synchronous; the role is pushed in by the status). |
+| `ui/duplicates.js` | «طالبان بالاسم نفسه» notice (students list, student page) and the resolve dialog («دمج» → `repo.mergeStudents`, «مختلفان» → rename; members see «بانتظار قرار الجهاز الرئيسي»). |
+| **views** | `scan`, `students`, `quick-photos` (students without a photo, one at a time), `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings` (five tabs: عام · المنشورات · الصور والبطاقات · البيانات · المزامنة; `#/settings?tab=posts` opens one), `settings-sync` (the «المزامنة» tab: create, join by scan or paste, status and «مزامنة الآن», invite QR with countdown, devices, recovery, leave/delete), `install`. |
 | `js/types.js` | JSDoc typedefs only (`Student`, `Attendance`, `Settings`, `BackupV1`, `CardLayout`, …). Never loaded. |
 | `js/dev-seed.js` | Dev-only demo data (`?seed=1`) and the performance data set (`?seed=perf`); localhost only, not precached. |
 
@@ -104,17 +117,23 @@ Cross-view events on `window`: `fajr:settings` (settings saved → theme, brand,
 
 ## 3. Data model
 
-IndexedDB database `fajr-attendance`, schema version 1 (`js/data/db.js`). Typedefs: `js/types.js`.
+IndexedDB database `fajr-attendance`, schema version 2 (`js/data/db.js`; v1 → v2 only adds the two sync stores, no
+data migration). Typedefs: `js/types.js`.
 
 | Store | Key | Indexes | Record |
 |---|---|---|---|
 | `students` | `id` | — | `Student` |
 | `attendance` | `id` = `studentId_date` | `studentId`, `date` | `Attendance` |
 | `settings` | `key` (single row `'app'`) | — | `Settings` |
+| `outbox` | `key` (`student:<id>`, `photo:<id>`, `day:<ymd>`, `setting:<name>`, `reset:`) | — | `{key, stamp}`: a synced record changed here and not yet pushed |
+| `meta` | `key` | — | `sync` (the `SyncState`: server, group, token, role, data key, `lastSeq`, …; absent = sync off), `clock` (hybrid clock), `stamps` (per-key settings stamps), and the «removed» marker |
 
 **Student** — `id` (6 chars from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`), `name` (required), `photo` (Blob, 256×256 JPEG, or
 null), `parentPhone`, `birthDate`, `halaqa` (optional strings, `''` when absent), `registeredOn` (`YYYY-MM-DD`),
-`createdAt`, `updatedAt` (epoch ms), `deleted` (tombstone), `deviceId`.
+`createdAt`, `updatedAt` (epoch ms), `deleted` (tombstone), `deviceId`. Since v1.2.0 also: `aliases` (ids of students
+merged into this one: their printed cards record this student), `mergedInto` (on a tombstone left by «دمج»: the
+survivor's id; a scan of that card records the survivor), and `photoAt` (the photo's own version stamp: the photo
+syncs as a separate record, so a name edit and a photo edit on two phones do not overwrite each other).
 
 **Attendance** — `id`, `studentId`, `date`, `time` (`HH:MM` local; `''` for a manual entry made on a later day — a
 back-dated entry has no real time), `method` (`scan` | `manual`), `deviceId`, `createdAt`, `updatedAt`, `deleted`.
@@ -129,7 +148,9 @@ rules; files without it stay valid), `socialLinks` (`{whatsapp, telegram, facebo
 `''` when unset: the mosque contacts printed as QR codes on the card back; files without it stay valid; merge fills
 only the links empty on this device, replace takes the file's). **Device-local** (never in a backup, kept on
 replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout` (new installs: `badge`),
-`cardCutMarks`, `cardHalaqa`, `cardPunchMark`, `cardBack`, `shareTime`, `shareNames`, `waAllNames`. Settings missing from a stored row (e.g. a v1.0.0 row) take their
+`cardCutMarks`, `cardHalaqa`, `cardPunchMark`, `cardBack`, `shareTime`, `shareNames`, `waAllNames`, `syncServer` (the address typed
+before creating a group). Sync secrets (token, data key, recovery secret, server URL of the group) live in `meta`, never in
+`settings`, backups or logs. Settings missing from a stored row (e.g. a v1.0.0 row) take their
 defaults on read (`readSettingsIn`), so new keys never need a migration. The theme is
 also mirrored in `localStorage['fajr-theme']` so `index.html` can paint the right theme before the app boots.
 
@@ -229,7 +250,10 @@ code, templates that are not strings ≤ 1000 chars), a logo that is not a base6
 student fields of the wrong type (`halaqa`/`parentPhone`/`birthDate` must be strings or absent; `photo` absent/null or a
 base64 JPEG/PNG/WebP data URL), and any
 attendance record whose `id` is not `studentId_date` or is duplicated. Unknown template keys from a newer version are
-ignored. Tombstones are included in files so deletes propagate through merges.
+ignored. Tombstones are included in files so deletes propagate through merges. Since v1.2.0 a student may also carry
+`aliases` and `mergedInto` (validated when present) and `photoAt` (exported as stored); older files stay valid and the
+format version stays 1. While synced, a merge restore gives everything it added or changed a fresh clock stamp so the
+other phones take it (photos are compared by size, see §13.5).
 
 A future format change must bump `version`, keep reading v1, and add node tests in `tests/backup.test.js`.
 
@@ -318,16 +342,20 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
 
 | Layer | Tool | Command | What it proves |
 |---|---|---|---|
-| Pure logic | `node:test` | `npm test` | dates/Hijri, absence rules, ranking, merge, backup validation, ZIP, WhatsApp texts and phones, card geometry, routes, `sw.js` asset list + versions, colour contrast of the design tokens. |
+| Pure logic | `node:test` | `npm test` | dates/Hijri, absence rules, ranking, merge, sync joins (both orders), record crypto, sync codes, proof-of-work, name folding, backup validation, ZIP, WhatsApp texts and phones, card geometry, routes, `sw.js` asset list + versions, colour contrast of the design tokens. |
 | Browser units | in-page harness (`tests/browser/*.btest.js`) in headless Chromium | `bash tests/run-browser.sh` | repo/IndexedDB (incl. the read cache), router, shell, views (scan, reports, boards, cards, settings, WhatsApp payloads with stubbed `navigator.share`/`window.open`), images, logo. |
 | End-to-end UI | CDP, no deps | `node tests/e2e/verify-ui.mjs` (`ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate`) | every route × 390 light/dark, 1280, 360, empty DB (no JS errors, no overflow, Arabic digits); user flows; real PDF printing with every QR decoded; ZIP contents; logo everywhere; WhatsApp payloads; accessibility audit; option matrix (theme × calendar × offset incl. month boundaries, period × halaqa vs the raw DB, Excel parsed, data shapes, overlap check); back-dated bulk entry vs the raw DB. |
 | Offline | CDP | `node tests/offline-check.mjs` | every route works with the network cut, all responses from the SW. |
 | Update | CDP | `node tests/update-check.mjs` | update toast → one reload → new cache, data kept. |
 | Firefox print | WebDriver BiDi | `node tests/e2e/firefox-print.mjs` | the card sheets print and decode in Firefox too. |
+| Sync server | `node:test` + `node:sqlite` D1 stand-in | `npm test` (`tests/server/handler.test.js`) | every route of `server/src/handler.js`: auth, roles, single-use invites and challenges, proof-of-work, push upsert by `updatedAt`, paging by rows and bytes, quotas, rate limits, cleanup. |
+| Sync in the browser | in-page harness | `bash tests/run-browser.sh` (`outbox`, `sync`, `sync-ui`, `duplicates` `.btest.js`) | outbox and stamps, `applyRemote` joins, the engine against a fake server (batches, backoff, removal, refused pushes), lifecycle, the sync tab, status dot, pre-send check, duplicates dialog. |
+| Sync end-to-end | CDP, two browser profiles + `tests/server/dev-server.mjs` | `node tests/e2e/sync-e2e.mjs` | create, invite QR decoded from a screenshot, join by paste, offline scans on both phones, «مزامنة الآن», earliest arrival time kept, «طالبان بالاسم نفسه» → «دمج», device removal keeps data, «لم تكتمل المزامنة». |
 | Performance | CDP | `node tests/perf/perf.mjs` | render budgets with 1000 students × 365 days (below). |
 | Devices | manual | [`docs/TESTING.md`](TESTING.md) | install, camera at dawn, iOS sound, airplane mode, WhatsApp on real phones. |
 
-CI (`.github/workflows/test.yml`) runs node tests, browser tests, offline, update and a11y checks on every push in
+CI (`.github/workflows/test.yml`) runs node tests (with the server's), browser tests, offline, update, a11y and the
+sync end-to-end checks on every push in
 the runner's Google Chrome (`CHROME_BIN`). Results of the full manual + automated sweep: [`UI-VERIFICATION.md`](UI-VERIFICATION.md).
 
 ## 9. Performance
@@ -382,10 +410,9 @@ with ≈ 14 MB JS heap, board PNGs capped at 16 megapixels (`MAX_HEIGHT`), photo
   that, next steps in order: query attendance by date range through the `date` index for period screens; virtualize
   very long lists (the student list already skips off-screen layout); move PNG/ZIP rendering to a worker with
   `OffscreenCanvas` where Safari supports it.
-- **Several devices / supervisors.** The model is merge-ready: globally unique ids, one record per student per day,
-  tombstones, `updatedAt`/`deviceId` on every record, `resetAt`. Today devices sync by exchanging backup files
-  (restore → «دمج»). A sync service would only have to exchange records changed since a timestamp and apply
-  `mergeData` — no schema change. Conflict policy (last writer wins per record) is documented in §3.2.
+- **Several devices / supervisors.** Built in v1.2.0 as optional sync (§13). Exchanging backup files (restore →
+  «دمج», §3.2) still works without it. The server's scale path (several D1 databases, photos in R2, the paid plan) is
+  in [`SYNC-SERVER.md`](SYNC-SERVER.md) and §5.9 of the design.
 - **Other languages (future i18n).** Out of scope for now; strings are Arabic literals in views and
   `core/whatsapp.js`. The path: move strings into a per-locale dictionary module, keep logical CSS properties (RTL/LTR
   already work), make `toArabicDigits` locale-aware, and keep Excel/file names Latin. Hijri/Gregorian handling and
@@ -398,7 +425,7 @@ with ≈ 14 MB JS heap, board PNGs capped at 16 megapixels (`MAX_HEIGHT`), photo
 - Data lives on one device; losing the phone without a backup loses the data. Safari may evict data of non-installed
   sites after weeks without use — the app asks for persistent storage, encourages installing and reminds about
   backups.
-- No automatic sync between devices (merge via backup files only).
+- Sync needs the app open (no background sync on iOS) and a server; its own limitations are in §13.5.
 - WhatsApp cannot be posted to automatically (no free API); the user picks the chat/group. Some iOS WhatsApp versions
   drop the caption when a file is shared — the text must then be pasted.
 - Hijri dates follow Umm al-Qura with one global ±1 day offset; a local sighting that differs within a month is not
@@ -408,3 +435,79 @@ with ≈ 14 MB JS heap, board PNGs capped at 16 megapixels (`MAX_HEIGHT`), photo
 - Board PNGs with very many entries are capped in height (16 megapixels) and shrink avatars; a 1000-name board is
   large (~9 MB).
 - Strings are Arabic only.
+
+## 13. Multi-device sync (optional, v1.2.0)
+
+Design and rationale: [`specs/2026-12-07-multi-device-sync-design.md`](specs/2026-12-07-multi-device-sync-design.md).
+Server, deploy and threat model: [`SYNC-SERVER.md`](SYNC-SERVER.md), [`../server/README.md`](../server/README.md).
+With sync off (no `meta.sync` row) nothing below runs and the data stays as before, except the unique-name rule
+(`core/names.js`), which applies always.
+
+### 13.1 Group, roles, codes
+
+- «إنشاء مزامنة للمسجد» (`sync.createGroup`): solve the proof-of-work on a server challenge, create the group, make a
+  random 32-byte data key, store the `SyncState` in `meta`, show the recovery code, then upload everything
+  (`repo.queueAll` + a run) with progress. This device is **main**.
+- «إضافة جهاز» (`createInvite`, main): a `FAJRSYNC1|I|…` QR with the server URL, group id, a 128-bit single-use secret
+  (10 minutes) and the data key. The new phone scans it («انضمام بمسح الرمز») or pastes it («إدخال الرمز يدوياً»),
+  joins as **member** and uploads its own data too. A recovery code (`FAJRSYNC1|R|…`) joins as **main** and is
+  rotated (the new one is shown).
+- Main only: devices list (remove, promote), new recovery code, delete the group, reset attendance, resolving
+  same-name pairs. Anyone: leave. A group keeps at least one main (`last_main`).
+- Create and join refuse while live students share a name (`duplicates`), so a group never starts with a pair.
+- The scan view never records a sync code (it shows where to use it); a sync code is never parsed as a student card.
+
+### 13.2 What travels
+
+`data/repo-sync.js` turns local data into plaintext records, `core/sync-crypto.js` seals each `{kind, id, payload}`
+whole (AES-GCM, random IV), and the server sees only `{key: HMAC(kind:id), kind, updatedAt, data}`:
+
+| Kind | Payload | `updatedAt` |
+|---|---|---|
+| `student` | the student without `photo`/`photoAt` (incl. `aliases`, `mergedInto`) | `student.updatedAt` |
+| `photo` | `{id, photoAt, dataUrl \| null}` | `photoAt` |
+| `day` | `{date, entries: {studentId: Attendance}}`, **compact**: entries without `id`, `date`, `studentId` (rebuilt on apply); tombstones included | largest entry `updatedAt` |
+| `setting` | `{key, value, updatedAt}` per shared key (`FILE_KEYS` + the logo as a data URL) | the key's stamp (`meta.stamps`) |
+| `reset` | `{resetAt}` | `resetAt` |
+
+Local-only settings (theme, sound, card layout, share options, `syncServer`, …) never sync.
+
+### 13.3 Stamps, outbox, joins
+
+- **Hybrid clock** (`meta.clock`): while synced, every mutation stamps `updatedAt = max(now, last seen + 1)`, so a
+  phone with a slow clock still wins with its newer edits. Pulled stamps move the clock forward.
+- **Outbox**: every repo transaction that changes a synced record queues its key in the same transaction (the scan
+  path included: no network on the critical path) and fires `fajr:outbox`. `ackOutbox` removes a key only if its
+  stamp did not change since it was read, so an edit made during a push stays queued.
+- **Joins** (`core/sync-join.js`, applied by `repo.applyRemote` in one transaction): newest `updatedAt` wins, ties by
+  canonical JSON; per attendance entry inside a day, and when both versions are live the **earliest non-empty
+  `time`** is kept; students keep the earliest `registeredOn` and the union of `aliases`; `resetAt` is the max and
+  drops attendance created before it. When the joined result differs from the pulled one, the key is queued with a
+  stamp above it (the server keeps its row on a tie), so every device converges after one more round.
+- **Same-name pairs** are derived (`duplicateGroups`), never stored. «دمج» (`repo.mergeStudents`): the earlier
+  `createdAt` survives, the other becomes a tombstone with `mergedInto`, its attendance moves over (earliest time
+  per day), its id joins `aliases`, empty fields are filled. A card of either id then records the survivor.
+
+### 13.4 The engine (`data/sync.js`)
+
+One run (Web Lock `fajr-sync`): push the outbox in batches (≤ 200 rows, ≤ ~3 MB), ack after each 200; pull pages
+from `lastSeq`, decrypt (rows that fail are skipped, never stop sync), `applyRemote`, advance `lastSeq`; learn this
+device's role from the device list; push again if the apply queued anything. Triggers: start, `online`, visible,
+20 s after the last local write, every 5 min while visible, «مزامنة الآن». Offline waits for `online`; other failures
+back off 30 s / 2 min / 10 min. 401 / 403 `removed` / 404 turn sync off, keep the data and leave the «removed»
+marker. A push refused for its content keeps its rows queued without blocking the pull.
+
+UI: the header dot and the tab's status (`ui/sync-status.js`), the pre-send check before every report share
+(today, honor, reports: pending changes or no pull in 2 minutes → «لم تكتمل المزامنة»), the duplicates notice and
+gate (`ui/duplicates.js`, `ui/sync-gate.js`). While synced, restore «استبدال» is refused («أوقف المزامنة أولاً»)
+and a member cannot reset attendance.
+
+### 13.5 Known limitations
+
+- A merge restore detects changed photos by **byte size** (a Blob cannot be read inside the transaction): a
+  replaced photo of the same size is not re-sent.
+- Good rows that shared a batch with a refused row stay queued and are re-sent with it on the next run.
+- Members follow the group's reset; only a main pushes `reset:`.
+- Same-name pairs wait for a main device's decision; until then both students count separately.
+- Leaving or deleting a group needs the server to answer; there is no local-only leave for a server that is gone.
+- Sync runs only while the app is open; a removed device keeps what it already had (no key rotation).

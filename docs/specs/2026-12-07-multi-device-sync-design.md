@@ -171,6 +171,16 @@ path.
 
 `LOCAL_KEYS` (theme, sound, card layout, share options and the rest) never sync.
 
+**As built (v1.2.0).**
+
+- `photoRev` became **`photoAt`**: a local field on the student, the epoch-ms (hybrid-clock) stamp of the last photo
+  change. It is not part of the `student` record; the `photo` record carries it as `{id, photoAt, dataUrl}` with
+  `updatedAt = photoAt`. A photo stored before v1.2.0 (no `photoAt`) takes the student's `updatedAt`. Backups export
+  it with the student.
+- The `day` payload is **compact**: `{date, entries: {studentId: Attendance}}` with each entry sent without `id`,
+  `date` and `studentId` (rebuilt from the key and the day on apply), so a day of 300 students stays far below the
+  server's 512 KB cap.
+
 **Why day bundles.** The free limit that binds first is D1's 100k *rows written* per day, shared by the whole
 account. One row per attendance record would cost hundreds of writes per mosque per day, and the first upload of a
 year of history (about 100k records) would exceed the whole account's daily budget. With one row per date, a day
@@ -290,11 +300,11 @@ idempotent. The server keeps only the newest version of a key, so a join result 
   - *Replace* restore is disabled while synced, because it would push mass tombstones. Its message is «أوقف
     المزامنة أولاً».
 - **Reset attendance while synced.** Main only. It propagates through `resetAt`.
-- **New settings tab «المزامنة»,** next to the four existing tabs:
+- **New settings tab «المزامنة»,** next to the four existing tabs (built as the fifth tab):
   - **Not set up:** create a group; join by scanning or by entering a code.
   - **Set up:** the status, «مزامنة الآن», this device's name and role.
   - **Main only:** «إضافة جهاز» (shows the invite QR with a countdown), the device list with remove and promote,
-    show recovery code, delete group.
+    show recovery code (built as «رمز استرداد جديد», which issues a new code as §5.1 describes), delete group.
   - **Everyone:** leave group.
   - Advanced, collapsed: the server URL.
 

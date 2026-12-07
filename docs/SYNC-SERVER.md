@@ -1,0 +1,152 @@
+<div dir="rtl">
+
+> **ملخص بالعربية.** المزامنة بين جوالات المسجد اختيارية، وتحتاج خادماً صغيراً: «صندوق بريد» مشفَّر يعمل مجاناً على
+> حساب Cloudflare (Worker + قاعدة D1)، ومصدره في مجلد `server/`. صاحب المشروع ينشر خادماً واحداً لكل المساجد، ويستطيع أي
+> مسجد أن ينشر خادمه الخاص بالخطوات نفسها ثم يكتب عنوانه في «خيارات متقدمة» ← «عنوان خادم المزامنة» قبل إنشاء
+> المزامنة. **تُشفَّر بيانات المسجد على الجهاز قبل رفعها**، فلا يقرأ الخادم ولا صاحبه أسماء الطلاب ولا أرقام أولياء
+> الأمور. الخطة المجانية لا تحتاج بطاقة دفع: تجاوز الحد يوقف المزامنة حتى منتصف الليل (UTC) ولا يكلّف شيئاً، والمسح يعمل
+> دائماً. **لا تضع أي سرّ في المستودع**: مفتاح Cloudflare وقيمة `SECRET` تبقى في Cloudflare أو في أسرار مستودع GitHub.
+> هذه الوثيقة للمطوّرين ومن يدير الخادم (بالإنجليزية).
+
+</div>
+
+# Sync server: deploy, self-host, limits, threat model
+
+Multi-device sync is optional. When a mosque turns it on, its phones exchange **end-to-end encrypted** records
+through a small server: a Cloudflare Worker with a D1 database, on the free plan. The server is a mailbox. It keeps
+the newest version of each opaque record and hands out changes by sequence number. It never sees plaintext.
+
+- Server source, deploy commands and the API: [`server/README.md`](../server/README.md)
+- Design: [`docs/specs/2026-12-07-multi-device-sync-design.md`](specs/2026-12-07-multi-device-sync-design.md)
+- Client side: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) §13
+- For supervisors (Arabic): [`docs/USER-GUIDE.md`](USER-GUIDE.md) §10
+
+## 1. Deploy (the project's public server)
+
+The project owner deploys one server for every mosque that uses the published app. It takes a free Cloudflare
+account (no card) and Node 22+, from a full checkout of this repository: `wrangler` bundles two modules of the app
+(`js/core/pow.js`, `js/core/sync-crypto.js`) into the Worker. The commands, run from `server/`, are in
+[`server/README.md` → Deploy](../server/README.md#deploy):
+
+1. `npx wrangler login`
+2. `npx wrangler d1 create fajr-sync`, then put the printed `database_id` into your **local** `wrangler.toml`
+3. `npx wrangler d1 execute fajr-sync --remote --file=schema.sql`
+4. `npx wrangler secret put SECRET` (a long random string)
+5. `npx wrangler deploy`, which prints `https://fajr-sync.<account>.workers.dev`
+
+Check it with `curl https://fajr-sync.<account>.workers.dev/v1/challenge`; the answer is a JSON challenge.
+
+Then make the app use the server by default: set `DEFAULT_SYNC_SERVER` in `js/data/sync.js` to the Worker URL,
+bump the version (`sw.js` `VERSION`, `js/version.js`, `package.json`) and publish the app. Until that constant is
+set, the first phone of a mosque must enter the address in «خيارات متقدمة» ← «عنوان خادم المزامنة». Other phones never
+need it: the invite QR carries the server URL.
+
+**Updating the server.** Run `npx wrangler deploy` again from `server/`. The schema has no migrations yet; a future
+change to `schema.sql` must come with an `ALTER` script run through `wrangler d1 execute`.
+
+## 2. Self-hosting (a mosque that wants its own server)
+
+A mosque does not depend on the project owner. Anyone can run the same server on their own free Cloudflare account:
+
+1. Deploy as in §1 with your own account. Give the Worker another `name` in `wrangler.toml` if you like.
+2. On the first phone, before «إنشاء مزامنة للمسجد», open «خيارات متقدمة» and enter your Worker URL in «عنوان خادم
+   المزامنة». The app accepts `https://` addresses (and `http://localhost` / `http://127.0.0.1` for development).
+3. Add the other phones as usual («إضافة جهاز»). The invite QR carries your URL.
+
+**Moving a mosque to another server.** A group lives on one server. To move: on the main device, «حذف مزامنة
+المسجد» (every phone keeps its data), then create a new group with the new address and add the phones again. The
+first upload of each phone carries its full history, and the joins merge it, so nothing is lost.
+
+**If a server disappears** (account suspended, abandoned), sync stops but no mosque loses data. Every phone holds a
+full copy and keeps working; the status says «تعذّرت المزامنة — ستُعاد المحاولة تلقائياً». Moving needs each phone to
+leave its group first («الخروج من المزامنة»), and leaving asks the server: **a phone cannot yet leave a group whose
+server no longer answers** (see §6). Move while the old server still works.
+
+You can also host the handler elsewhere. `server/src/handler.js` is a plain `fetch(request, env)` handler over a D1
+binding; `tests/server/dev-server.mjs` runs it under `node:http` with SQLite, which shows the interface any host must
+provide. Use HTTPS.
+
+## 3. Free limits
+
+Cloudflare's free limits are **per account**, shared by every mosque on that server. At the time of writing
+(verified 2026-12; check the Cloudflare docs for current numbers):
+
+| Resource | Free limit | Use here |
+|---|---|---|
+| Worker requests | 100,000 / day (resets 00:00 UTC) | about 100–200 per mosque per day → several hundred mosques |
+| D1 rows written | 100,000 / day | the binding limit: attendance travels as **one record per day**, so a session costs a few dozen writes per mosque; a year of history is about 365 day rows on the first upload |
+| D1 rows read | 5 million / day | pulls read only rows newer than the device's last sequence number |
+| D1 storage | 500 MB per database | about 100 mosques with photos (≈ 25 KB each), far more without |
+| Worker CPU | 10 ms per request | push bodies ≤ 3 MB and pull pages ≈ 2 MB keep JSON parsing inside it |
+
+No card is needed. **Over a limit, requests fail until 00:00 UTC; nothing is ever billed.** Scanning never depends
+on the server. The scale path (several D1 databases, photos in R2, the paid plan) is §5.9 of the design. The
+server's own caps (record sizes, devices and bytes per group, rate limits) are listed in
+[`server/README.md` → Server-side limits](../server/README.md#server-side-limits).
+
+## 4. Secrets: never commit them
+
+- **Never commit** a Cloudflare API token, account credentials, or the value of `SECRET`. `SECRET` is set with
+  `npx wrangler secret put SECRET` and lives only in Cloudflare.
+- **Deploying from GitHub Actions:** store the API token (scoped to Workers and D1 of that account) and the account
+  id as **repository secrets** (Settings → Secrets and variables → Actions), e.g. `CLOUDFLARE_API_TOKEN` and
+  `CLOUDFLARE_ACCOUNT_ID`, and pass them to `wrangler` as environment variables. Never echo them in a step.
+- Keep the committed `wrangler.toml` generic (`database_id = "REPLACE_WITH_YOUR_D1_ID"`) so forks do not deploy
+  against your database. Your own `database_id` is not a secret, but it belongs in your local copy.
+- The server URL is **not** a secret: it ships in the app's public JavaScript. Security never relies on hiding it.
+- The app never writes its own secrets (device token, data key, recovery secret, server URL) to backups, logs or
+  the console.
+
+## 5. Threat model (summary of design §5.8.1)
+
+What protects a mosque's data:
+
+- **End-to-end encryption.** Each group has a 256-bit data key, created on the first phone. Records are sealed with
+  AES-GCM (keys derived with HKDF) before they leave the phone. Record keys are HMACs of `kind:id`, so the server
+  sees neither student ids nor dates. The data key travels only inside the invite QR and the recovery code.
+- **In-person joining.** A phone joins only with an invite shown on a main device: 128-bit secret, valid 10 minutes,
+  one use. The recovery code joins as main; using it rotates it.
+- **Device tokens.** 256-bit random bearer tokens; the server stores only their SHA-256. A removed device's token is
+  refused from then on.
+
+What the server (or a curious operator, or an attacker who breaches it) can see: group ids, the number, kinds,
+sizes and timestamps of records, device names and roles, and the IP addresses in the platform's logs. **Not**
+student names, parent phone numbers, photos or attendance.
+
+The real risk of a public server is **quota exhaustion**: anyone can call it, and the free limits are per account,
+so a spammer could pause sync for every mosque until 00:00 UTC (never a bill, never a stop to scanning). Defences:
+
+- group creation needs a proof-of-work on a single-use challenge (a few seconds on a phone, no third-party captcha)
+  and is limited per IP per day;
+- join attempts are limited per IP and per group (guessing a 128-bit secret is hopeless anyway);
+- every authenticated route is rate-limited per device (429 with `Retry-After`; the app backs off);
+- quotas per group: devices, records and bytes;
+- a daily cleanup deletes groups that never uploaded within 7 days and groups untouched for about 18 months;
+- Cloudflare's free DDoS protection sits in front of the Worker.
+
+**The single point of failure is the operator's account.** If it is suspended or abandoned, sync stops, data stays
+on every phone, and mosques can move to another server (§2).
+
+Out of scope by design: key rotation after a device is removed (a removed phone keeps what it already had, but gets
+nothing new), and anyone who holds the recovery code (it controls the group; the app says so).
+
+## 6. Known limitations
+
+- **Merge restore and photos.** After «دمج» from a backup file, the app decides which photos changed by comparing
+  their **byte size** (a photo cannot be read inside the database transaction). A replaced photo of exactly the same
+  size is not re-sent to the other phones; editing the photo again sends it.
+- **A refused batch is re-sent whole.** When the server refuses a push batch for its content (403, 413, 422, 507),
+  the good rows that shared the batch stay queued with it and are sent again on the next run. Harmless (the server
+  keeps the newest version), but it costs a few extra writes. The pull still runs, so the phone keeps receiving.
+- **Members follow the group's reset.** Only a main device can reset attendance while synced. A member never pushes
+  a reset; it adopts the group's `resetAt` and drops the older attendance like every other phone.
+- **Same-name pairs need the main device.** Two phones offline can each add a student with the same name. The app
+  never merges on its own: both stay live and count separately until a main device chooses «دمج» or «مختلفان».
+  Members see «بانتظار قرار الجهاز الرئيسي».
+- **Sync runs only while the app is open** (no background sync on iOS). Opening the app for a minute after the
+  session, online, is enough.
+- **Leaving needs the server.** «الخروج من المزامنة» and «حذف مزامنة المسجد» ask the server first; a server that is
+  gone for good (not just offline for a while) leaves the phones in their group, still working locally, with no way
+  to start a group elsewhere. A local-only leave for that case is a follow-up.
+- **Records over the server's size caps** (a very large day, a photo over 64 KB) are not sent; the app says
+  «بعض بيانات يوم كبير لم تُرفع» until dismissed. They stay on the phone and in its backups.
