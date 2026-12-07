@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS groups (
   created_at    INTEGER NOT NULL,       -- epoch ms
   seq           INTEGER NOT NULL DEFAULT 0,  -- last assigned record seq
   bytes         INTEGER NOT NULL DEFAULT 0,  -- total size of stored record data
+  nrecords      INTEGER NOT NULL DEFAULT 0,  -- number of stored records
   updated_at    INTEGER NOT NULL,       -- last push or device activity (cleanup)
   has_data      INTEGER NOT NULL DEFAULT 0   -- 1 after the first accepted push
 );
@@ -41,7 +42,8 @@ CREATE TABLE IF NOT EXISTS records (
 );
 CREATE INDEX IF NOT EXISTS records_seq ON records (group_id, seq);
 
--- Fixed-window counters for group creation and join attempts only.
+-- Fixed-window counters for group creation and join attempts, plus claimed creation challenges ('ch:<sig>',
+-- kept until the challenge expires) so each challenge creates one group at most.
 CREATE TABLE IF NOT EXISTS rate (
   k     TEXT PRIMARY KEY,
   n     INTEGER NOT NULL,

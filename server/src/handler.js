@@ -11,12 +11,16 @@ export const MAX_PUSH_ROWS = 200;
 export const MAX_PULL_ROWS = 500;
 export const MAX_DEVICES = 20;
 export const MAX_GROUP_BYTES = 50 * 1024 * 1024;
-export const MAX_BODY = 32 * 1024 * 1024;
+export const MAX_BODY = 3 * 1024 * 1024; // push body; clients batch by bytes as well as by rows
+export const MAX_PULL_BYTES = 2 * 1024 * 1024; // data per pull page (a page always carries at least one row)
+export const MAX_RECORDS = 20_000; // records per group
+export const MAX_FUTURE = 365 * 24 * 60 * 60_000; // updatedAt may be at most this far ahead of the server clock
 export const CREATE_PER_DAY = 5;
 export const JOIN_PER_HOUR_IP = 30;
 export const JOIN_PER_HOUR_GROUP = 60;
 export const DEVICE_REQS = 300; // per device per window, in memory per isolate (best effort)
 export const DEVICE_WINDOW = 10 * 60_000;
+export const DEVICE_ROWS = 5000; // rows written per device per hour, in memory per isolate (best effort)
 export const DEFAULT_POW_BITS = 18;
 export const CHALLENGE_TTL = 10 * 60_000;
 export const INVITE_TTL = 10 * 60_000;
@@ -25,9 +29,15 @@ export const EMPTY_GROUP_TTL = 7 * 24 * 60 * 60_000;
 export const IDLE_GROUP_TTL = 548 * 24 * 60 * 60_000; // about 18 months
 export const ORPHAN_DEVICE_TTL = 30 * 24 * 60 * 60_000;
 export const D1_MAX_PARAMS = 90; // D1 allows 100 bound parameters per statement
+export const UPSERT_ROWS = 19; // rows per multi-row upsert: 1 shared + 5 per row = 96 parameters
+// D1 Free allows 50 queries per Worker invocation (batch statements count one by one). Every route stays well
+// below it: a 200-row push is auth 1 + last_seen 2 + pre-read 3 + upserts 11 + counter 1 = 18.
 
 const KINDS = new Set(Object.keys(MAX_DATA));
 const B64URL = /^[A-Za-z0-9_-]+$/;
+const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+// C0/C1 controls and bidi embeddings/overrides/isolates (ZWJ/ZWNJ stay: Persian and Urdu names use them).
+const NAME_JUNK = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
@@ -72,9 +82,26 @@ function num(v, dflt) {
   return v === undefined || v === null || v === '' || !Number.isFinite(n) ? dflt : n;
 }
 
+/**
+ * Rate-limit key for the caller's address: IPv4 as is, IPv6 by its /64 prefix (one subscriber usually holds a
+ * whole /64, so keying on the full address would let one host rotate through 2^64 keys).
+ * @param {string} ip
+ */
+export function ipKey(ip) {
+  ip = ip.trim().toLowerCase().replace(/%.*$/, '');
+  if (!ip.includes(':')) return ip || 'unknown';
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
+  if (mapped) return mapped[1];
+  const [head, tail] = ip.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const full = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+  return `${full.slice(0, 4).map((x) => (parseInt(x, 16) || 0).toString(16)).join(':')}::/64`;
+}
+
 /** @param {Request} req */
 function clientIp(req) {
-  return req.headers.get('CF-Connecting-IP') || 'unknown';
+  return ipKey(req.headers.get('CF-Connecting-IP') || 'unknown');
 }
 
 /** @param {Request} req */
@@ -98,7 +125,7 @@ function secretStr(v, max = 64) {
 /** @param {any} v */
 function deviceName(v) {
   if (typeof v !== 'string') throw bad();
-  const s = v.trim();
+  const s = v.replace(NAME_JUNK, '').trim();
   if (!s || s.length > 60) throw bad();
   return s;
 }
@@ -121,20 +148,24 @@ async function makeChallenge(env, now) {
   return `${body}.${b64urlEncode(sig)}`;
 }
 
-/** @param {any} env @param {any} challenge @param {number} now */
+/**
+ * @param {any} env @param {any} challenge @param {number} now
+ * @returns {Promise<{ts: number, sig: string}|null>} the parts when the HMAC and age check out
+ */
 async function validChallenge(env, challenge, now) {
-  if (typeof challenge !== 'string' || challenge.length > 128) return false;
+  if (typeof challenge !== 'string' || challenge.length > 128) return null;
   const parts = challenge.split('.');
-  if (parts.length !== 3 || !/^\d{1,15}$/.test(parts[0]) || !secretStr(parts[1]) || !secretStr(parts[2])) return false;
+  if (parts.length !== 3 || !/^\d{1,15}$/.test(parts[0]) || !secretStr(parts[1]) || !secretStr(parts[2])) return null;
   const ts = Number(parts[0]);
-  if (ts > now + 60_000 || now - ts > CHALLENGE_TTL) return false;
+  if (ts > now + 60_000 || now - ts > CHALLENGE_TTL) return null;
   let sig;
   try {
     sig = b64urlDecode(parts[2]);
   } catch {
-    return false;
+    return null;
   }
-  return crypto.subtle.verify('HMAC', await hmacKey(env.SECRET), sig, new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  const ok = await crypto.subtle.verify('HMAC', await hmacKey(env.SECRET), sig, new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  return ok ? { ts, sig: parts[2] } : null;
 }
 
 // ---- Rate limits ----
@@ -170,11 +201,31 @@ function deviceLimit(id, now) {
   if (++h.n > DEVICE_REQS) throw new HttpError(429, 'rate_limited', Math.max(1, Math.ceil((h.until - now) / 1000)));
 }
 
+/** In-memory rows-written budget per device and hour (best effort, like deviceHits). */
+const deviceRows = new Map();
+
+/** @param {string} id @param {number} now @returns {{left: number, retryAfter: number}} */
+function deviceRowsLeft(id, now) {
+  let h = deviceRows.get(id);
+  if (!h || h.until <= now) {
+    if (deviceRows.size > 10_000) deviceRows.clear();
+    h = { n: 0, until: now + HOUR };
+    deviceRows.set(id, h);
+  }
+  return { left: DEVICE_ROWS - h.n, retryAfter: Math.max(1, Math.ceil((h.until - now) / 1000)) };
+}
+
+/** @param {string} id @param {number} rows */
+function chargeDeviceRows(id, rows) {
+  const h = deviceRows.get(id);
+  if (h) h.n += rows;
+}
+
 // ---- Auth ----
 
 /**
  * @typedef {{id: string, group_id: string, role: string, removed: number, last_seen: number, seq: number|null,
- *   bytes: number|null, gid: string|null}} Me
+ *   bytes: number|null, nrecords: number|null, gid: string|null}} Me
  */
 
 /** @param {Request} req @param {any} env @param {number} now @returns {Promise<Me>} */
@@ -182,7 +233,7 @@ async function auth(req, env, now) {
   const m = /^Bearer\s+(\S+)$/.exec(req.headers.get('Authorization') || '');
   if (!m || !secretStr(m[1])) throw new HttpError(401, 'unauthorized');
   const me = await env.DB.prepare(
-    `SELECT d.id, d.group_id, d.role, d.removed, d.last_seen, g.id AS gid, g.seq, g.bytes
+    `SELECT d.id, d.group_id, d.role, d.removed, d.last_seen, g.id AS gid, g.seq, g.bytes, g.nrecords
      FROM devices d LEFT JOIN groups g ON g.id = d.group_id WHERE d.token_hash = ?`,
   )
     .bind(await sha256Hex(m[1]))
@@ -205,13 +256,23 @@ function mainOnly(me) {
   if (me.role !== 'main') throw new HttpError(403, 'forbidden');
 }
 
-/** @param {any} env @param {string} group @param {string} role @param {string} name @param {number} now */
-async function newDevice(env, group, role, name, now) {
+/**
+ * A device insert. With `cap`, the insert itself checks the active-device count, so concurrent joins cannot pass
+ * the cap; it then changes no row when the group is full.
+ * @param {any} env @param {string} group @param {string} role @param {string} name @param {number} now @param {number} [cap]
+ */
+async function newDevice(env, group, role, name, now, cap) {
   const token = randomSecret(32);
   const id = randomSecret(9);
-  const stmt = env.DB.prepare(
-    'INSERT INTO devices (id, group_id, token_hash, name, role, joined_at, last_seen, removed) VALUES (?, ?, ?, ?, ?, ?, ?, 0)',
-  ).bind(id, group, await sha256Hex(token), name, role, now, now);
+  const cols = 'INSERT INTO devices (id, group_id, token_hash, name, role, joined_at, last_seen, removed)';
+  const hash = await sha256Hex(token);
+  const stmt =
+    cap === undefined
+      ? env.DB.prepare(`${cols} VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0)`).bind(id, group, hash, name, role, now)
+      : env.DB.prepare(
+          `${cols} SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, 0
+           WHERE (SELECT COUNT(*) FROM devices WHERE group_id = ?2 AND removed = 0) < ?7`,
+        ).bind(id, group, hash, name, role, now, cap);
   return { token, id, stmt };
 }
 
@@ -224,8 +285,14 @@ async function createGroupRoute(req, env, now) {
   const name = deviceName(b.deviceName);
   const bits = num(env.POW_BITS, DEFAULT_POW_BITS);
   if (!secretStr(b.nonce)) throw bad();
-  if (!(await validChallenge(env, b.challenge, now))) throw bad();
+  const ch = await validChallenge(env, b.challenge, now);
+  if (!ch) throw bad();
   if (!(await checkPow(b.challenge, b.nonce, bits))) throw bad();
+  // Single use: the first create claims the challenge; the row expires with it and cleanup purges it.
+  const claim = await env.DB.prepare('INSERT INTO rate (k, n, until) VALUES (?, 1, ?) ON CONFLICT (k) DO NOTHING')
+    .bind(`ch:${ch.sig}`, ch.ts + CHALLENGE_TTL)
+    .run();
+  if (claim.meta.changes !== 1) throw bad();
   await rateLimit(env, `create:${clientIp(req)}`, num(env.RATE_CREATE_PER_DAY, CREATE_PER_DAY), DAY, now);
 
   const group = randomSecret(12);
@@ -233,7 +300,7 @@ async function createGroupRoute(req, env, now) {
   const dev = await newDevice(env, group, 'main', name, now);
   await env.DB.batch([
     env.DB.prepare(
-      'INSERT INTO groups (id, recovery_hash, created_at, seq, bytes, updated_at, has_data) VALUES (?, ?, ?, 0, 0, ?, 0)',
+      'INSERT INTO groups (id, recovery_hash, created_at, seq, bytes, nrecords, updated_at, has_data) VALUES (?, ?, ?, 0, 0, 0, ?, 0)',
     ).bind(group, await sha256Hex(recovery), now, now),
     dev.stmt,
   ]);
@@ -248,20 +315,25 @@ async function joinRoute(req, env, now) {
   await rateLimit(env, `join:${clientIp(req)}`, num(env.RATE_JOIN_PER_HOUR, JOIN_PER_HOUR_IP), HOUR, now);
   const g = await env.DB.prepare('SELECT id, recovery_hash FROM groups WHERE id = ?').bind(b.group).first();
   if (!g) throw new HttpError(404, 'no_group');
-  await rateLimit(env, `joing:${g.id}`, JOIN_PER_HOUR_GROUP, HOUR, now);
 
   const hash = await sha256Hex(b.secret);
   const inv = await env.DB.prepare('SELECT used, expires_at FROM invites WHERE hash = ? AND group_id = ?').bind(hash, g.id).first();
   const isRecovery = !inv && hash === g.recovery_hash;
-  if (!inv && !isRecovery) throw new HttpError(401, 'unauthorized');
+  if (!inv && !isRecovery) {
+    // Only wrong secrets count against the group, so knowing a group id is not enough to block its real joins
+    // or its recovery.
+    await rateLimit(env, `joing:${g.id}`, JOIN_PER_HOUR_GROUP, HOUR, now);
+    throw new HttpError(401, 'unauthorized');
+  }
   if (inv?.used) throw new HttpError(410, 'invite_used');
   if (inv && inv.expires_at < now) throw new HttpError(410, 'invite_expired');
 
-  const active = await env.DB.prepare('SELECT COUNT(*) AS n FROM devices WHERE group_id = ? AND removed = 0').bind(g.id).first('n');
-  if (active >= MAX_DEVICES) throw new HttpError(507, 'group_full');
-
+  // Recovery is the escape hatch for a lost main phone, so it is exempt from the device cap.
   const role = isRecovery ? 'main' : 'member';
-  const dev = await newDevice(env, g.id, role, name, now);
+  const dev = await newDevice(env, g.id, role, name, now, isRecovery ? undefined : MAX_DEVICES);
+  const ins = await dev.stmt.run();
+  if (!ins.meta.changes) throw new HttpError(507, 'group_full');
+
   let recovery;
   let claim;
   if (isRecovery) {
@@ -275,10 +347,12 @@ async function joinRoute(req, env, now) {
   } else {
     claim = env.DB.prepare('UPDATE invites SET used = 1 WHERE hash = ? AND used = 0').bind(hash);
   }
-  // Claim first; a concurrent join that already claimed the same secret makes this one fail.
+  // A concurrent join that already claimed the same secret makes this one fail; its device row is dropped again.
   const res = await claim.run();
-  if (!res.meta.changes) throw isRecovery ? new HttpError(401, 'unauthorized') : new HttpError(410, 'invite_used');
-  await dev.stmt.run();
+  if (!res.meta.changes) {
+    await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(dev.id).run();
+    throw isRecovery ? new HttpError(401, 'unauthorized') : new HttpError(410, 'invite_used');
+  }
   return json(isRecovery ? { token: dev.token, deviceId: dev.id, role, recovery } : { token: dev.token, deviceId: dev.id, role });
 }
 
@@ -387,52 +461,74 @@ async function pushRoute(req, env, me, now) {
     const { key, kind, updatedAt, data } = r;
     if (typeof key !== 'string' || !key || key.length > 128 || !B64URL.test(key)) throw bad();
     if (!KINDS.has(kind)) throw bad();
-    if (!Number.isSafeInteger(updatedAt) || updatedAt <= 0) throw bad();
+    if (!Number.isSafeInteger(updatedAt) || updatedAt <= 0 || updatedAt > now + MAX_FUTURE) throw bad();
     if (typeof data !== 'string' || !data) throw bad();
     if (data.length > MAX_DATA[kind]) throw new HttpError(413, 'too_large');
+    if (!B64.test(data)) throw bad();
     if (kind === 'reset' && me.role !== 'main') throw new HttpError(403, 'forbidden');
     const prev = byKey.get(key);
     if (!prev || updatedAt > prev.updatedAt) byKey.set(key, { key, kind, updatedAt, data });
   }
 
-  // Read the stored versions to drop stale rows before writing (keeps seq dense and bytes exact).
+  // Read the stored versions to drop stale rows before writing (keeps seq dense and the counters exact).
   const list = [...byKey.values()];
-  /** @type {Map<string, {updated_at: number, size: number}>} */
+  /** @type {Map<string, {kind: string, updated_at: number, size: number}>} */
   const stored = new Map();
   for (let i = 0; i < list.length; i += D1_MAX_PARAMS) {
     const part = list.slice(i, i + D1_MAX_PARAMS);
     const { results } = await env.DB.prepare(
-      `SELECT key, updated_at, LENGTH(data) AS size FROM records WHERE group_id = ? AND key IN (${part.map(() => '?').join(',')})`,
+      `SELECT key, kind, updated_at, LENGTH(data) AS size FROM records WHERE group_id = ? AND key IN (${part.map(() => '?').join(',')})`,
     )
       .bind(me.group_id, ...part.map((r) => r.key))
       .all();
     for (const s of results) stored.set(s.key, s);
   }
-  const fresh = list.filter((r) => !stored.has(r.key) || r.updatedAt > stored.get(r.key).updated_at);
+  // A key never changes kind: a row whose kind differs from the stored one is ignored.
+  const fresh = list.filter((r) => {
+    const old = stored.get(r.key);
+    return !old || (r.updatedAt > old.updated_at && r.kind === old.kind);
+  });
   if (!fresh.length) return json({ accepted: 0, seq: me.seq });
 
   let delta = 0;
-  for (const r of fresh) delta += r.data.length - (stored.get(r.key)?.size ?? 0);
-  if (me.bytes + delta > MAX_GROUP_BYTES) throw new HttpError(507, 'group_full');
+  let added = 0;
+  for (const r of fresh) {
+    const old = stored.get(r.key);
+    delta += r.data.length - (old?.size ?? 0);
+    if (!old) added++;
+  }
+  if (me.bytes + delta > MAX_GROUP_BYTES || me.nrecords + added > MAX_RECORDS) throw new HttpError(507, 'group_full');
+  const budget = deviceRowsLeft(me.id, now);
+  if (fresh.length > budget.left) throw new HttpError(429, 'rate_limited', budget.retryAfter);
 
-  // One transaction: guarded upserts with consecutive seqs above the group's counter, then one counter update.
-  const stmts = fresh.map((r, i) =>
-    env.DB.prepare(
-      `INSERT INTO records (group_id, key, kind, updated_at, seq, data)
-       VALUES (?1, ?2, ?3, ?4, (SELECT seq FROM groups WHERE id = ?1) + ?5, ?6)
-       ON CONFLICT (group_id, key) DO UPDATE SET
-         kind = excluded.kind, updated_at = excluded.updated_at, seq = excluded.seq, data = excluded.data
-       WHERE excluded.updated_at > records.updated_at`,
-    ).bind(me.group_id, r.key, r.kind, r.updatedAt, i + 1, r.data),
-  );
+  // One transaction: multi-row guarded upserts with consecutive seqs above the group's counter (few statements,
+  // for D1's per-invocation query limit), then one counter update.
+  const cols = `INSERT INTO records (group_id, key, kind, updated_at, seq, data) VALUES `;
+  const guard = ` ON CONFLICT (group_id, key) DO UPDATE SET
+       updated_at = excluded.updated_at, seq = excluded.seq, data = excluded.data
+     WHERE excluded.updated_at > records.updated_at AND excluded.kind = records.kind`;
+  const stmts = [];
+  for (let i = 0; i < fresh.length; i += UPSERT_ROWS) {
+    const part = fresh.slice(i, i + UPSERT_ROWS);
+    const args = [me.group_id];
+    const values = part.map((r, j) => {
+      const p = 2 + j * 5;
+      args.push(r.key, r.kind, r.updatedAt, i + j + 1, r.data);
+      return `(?1, ?${p}, ?${p + 1}, ?${p + 2}, (SELECT seq FROM groups WHERE id = ?1) + ?${p + 3}, ?${p + 4})`;
+    });
+    stmts.push(env.DB.prepare(cols + values.join(', ') + guard).bind(...args));
+  }
+  const upserts = stmts.length;
   stmts.push(
     env.DB.prepare(
-      'UPDATE groups SET seq = seq + ?, bytes = MAX(0, bytes + ?), updated_at = ?, has_data = 1 WHERE id = ? RETURNING seq',
-    ).bind(fresh.length, delta, now, me.group_id),
+      `UPDATE groups SET seq = seq + ?, bytes = MAX(0, bytes + ?), nrecords = nrecords + ?, updated_at = ?, has_data = 1
+       WHERE id = ? RETURNING seq`,
+    ).bind(fresh.length, delta, added, now, me.group_id),
   );
   const out = await env.DB.batch(stmts);
   let accepted = 0;
-  for (let i = 0; i < fresh.length; i++) accepted += out[i].meta.changes ? 1 : 0;
+  for (let i = 0; i < upserts; i++) accepted += out[i].meta.changes;
+  chargeDeviceRows(me.id, accepted);
   return json({ accepted, seq: out[out.length - 1].results[0].seq });
 }
 
@@ -443,13 +539,24 @@ async function pullRoute(url, env, me) {
   if (!/^\d{1,15}$/.test(sinceS) || !/^\d{1,4}$/.test(limitS)) throw bad();
   const since = Number(sinceS);
   const limit = Math.min(MAX_PULL_ROWS, Math.max(1, Number(limitS)));
-  const { results } = await env.DB.prepare(
-    'SELECT key, kind, updated_at, data, seq FROM records WHERE group_id = ? AND seq > ? ORDER BY seq LIMIT ?',
+  // Sizes first, so the page stops at MAX_PULL_BYTES of data without loading more than it returns.
+  const { results: sizes } = await env.DB.prepare(
+    'SELECT seq, LENGTH(data) AS size FROM records WHERE group_id = ? AND seq > ? ORDER BY seq LIMIT ?',
   )
     .bind(me.group_id, since, limit)
     .all();
+  if (!sizes.length) return json({ rows: [], next: since, done: true });
+  let total = 0;
+  let n = 0;
+  while (n < sizes.length && (n === 0 || total + sizes[n].size <= MAX_PULL_BYTES)) total += sizes[n++].size;
+  const last = sizes[n - 1].seq;
+  const { results } = await env.DB.prepare(
+    'SELECT key, kind, updated_at, data, seq FROM records WHERE group_id = ? AND seq > ? AND seq <= ? ORDER BY seq',
+  )
+    .bind(me.group_id, since, last)
+    .all();
   const rows = results.map((r) => ({ key: r.key, kind: r.kind, updatedAt: r.updated_at, data: r.data, seq: r.seq }));
-  return json({ rows, next: rows.length ? rows[rows.length - 1].seq : since, done: rows.length < limit });
+  return json({ rows, next: last, done: n === sizes.length && sizes.length < limit });
 }
 
 /**

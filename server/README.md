@@ -60,9 +60,10 @@ Cloudflare's free limits are per account. Check the current numbers in the Cloud
 | Resource | Free limit | What it means here |
 |---|---|---|
 | Worker requests | 100,000 / day | about 100–200 requests per mosque per day → several hundred mosques |
-| Worker CPU time | 10 ms / request | enough: hashing and one or two queries per request |
-| D1 rows written | 100,000 / day | the binding limit; one row per record, one counter update per push batch |
+| Worker CPU time | 10 ms / request | waiting on D1 does not count; parsing JSON does, which is why push bodies are capped at 3 MB and pull pages at about 2 MB of data |
+| D1 rows written | 100,000 / day | the binding limit; one row per record, one counter update per push batch; capped per device (5,000 rows / hour) |
 | D1 rows read | 5 million / day | pulls read only rows newer than the device's last seq |
+| D1 queries | 50 per Worker invocation | a 200-row push uses about 18 (multi-row upserts) |
 | D1 database size | 500 MB per database | about 100 mosques with photos, far more without |
 | Cron triggers | 5 per account | this Worker uses 1 |
 
@@ -77,11 +78,16 @@ Constants at the top of `src/handler.js`:
 |---|---|
 | Record `data` | photo 64 KB, day 128 KB, setting 8 KB, student 4 KB, reset 1 KB |
 | Rows per push / per pull page | 200 / 500 |
+| Push body / pull page data | 3 MB / about 2 MB (a page always holds at least one row) |
+| Records per group | 20,000 |
 | Devices per group | 20 |
 | Bytes per group | 50 MB |
-| Group creation | proof-of-work (`POW_BITS`, default 18) + 5 per IP per day |
-| Join attempts | 30 per IP per hour, 60 per group per hour |
+| Group creation | proof-of-work (`POW_BITS`, default 18) on a single-use challenge + 5 per IP per day |
+| Join attempts | 30 per IP per hour; 60 wrong secrets per group per hour (valid secrets are never blocked) |
+| Rows written per device | 5,000 per hour, in memory per Worker instance (best effort) |
 | Requests per device | 300 per 10 minutes, counted in memory per Worker instance (best effort, no D1 writes) |
+
+Per-IP counters use the full IPv4 address and the /64 prefix of an IPv6 address.
 
 ## API (`/v1`)
 
@@ -90,7 +96,7 @@ CORS allows any origin (`Retry-After` is exposed).
 
 | Route | Body / query | Answer |
 |---|---|---|
-| `GET /v1/challenge` | | `{challenge, bits}` (valid 10 min) |
+| `GET /v1/challenge` | | `{challenge, bits}` (valid 10 min, creates one group) |
 | `POST /v1/groups` | `{challenge, nonce, deviceName}` | `{group, token, deviceId, recovery}` |
 | `POST /v1/join` | `{group, secret, deviceName}` | `{token, deviceId, role: 'member'}`, or with the recovery secret `{token, deviceId, role: 'main', recovery}` (rotated) |
 | `POST /v1/invites` (main) | | `{secret, expiresAt}` (10 min, one join) |
@@ -103,7 +109,10 @@ CORS allows any origin (`Retry-After` is exposed).
 | `GET /v1/pull?since=<seq>&limit=<n>` | | `{rows: [{key, kind, updatedAt, data, seq}], next, done}` |
 
 Push stores a row only when its `updatedAt` is strictly greater than the stored one (ties keep the stored row).
-Duplicate keys in one batch keep the newest. A batch containing a `reset` row from a member is refused whole with
+Duplicate keys in one batch keep the newest. A key never changes kind: a row whose kind differs from the stored
+one is not accepted. `data` must be standard base64, and `updatedAt` at most a year ahead of the server clock.
+Clients must split pushes by bytes too (3 MB per body). A pull page ends after about 2 MB of data even when fewer
+than `limit` rows are returned; follow `next` until `done`. A batch containing a `reset` row from a member is refused whole with
 403 `forbidden`.
 
 | Status | Code |
@@ -116,7 +125,7 @@ Duplicate keys in one batch keep the newest. A batch containing a `reset` row fr
 | 413 | `too_large` |
 | 422 | `bad_request` |
 | 429 | `rate_limited` (with `Retry-After`) |
-| 507 | `group_full` (20 devices or 50 MB) |
+| 507 | `group_full` (20 devices, 50 MB or 20,000 records; recovery joins ignore the device cap) |
 
 ## Local development
 

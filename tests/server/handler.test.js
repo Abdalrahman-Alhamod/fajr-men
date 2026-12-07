@@ -6,7 +6,7 @@ import { solvePow } from '../../js/core/pow.js';
 import { sha256Hex } from '../../js/core/sync-crypto.js';
 
 const skip = hasSqlite ? false : 'node:sqlite is not available in this Node version; server tests skipped';
-const { handle, cleanup } = hasSqlite ? await import('../../server/src/handler.js') : /** @type {any} */ ({});
+const { handle, cleanup, ipKey } = hasSqlite ? await import('../../server/src/handler.js') : /** @type {any} */ ({});
 const SCHEMA = readFileSync(new URL('../../server/schema.sql', import.meta.url), 'utf8');
 
 const T0 = Date.UTC(2026, 11, 7, 3, 0, 0);
@@ -353,4 +353,165 @@ test('cleanup: empty group > 7 days and untouched group > 18 months go, others s
   assert.equal(await env.DB.prepare("SELECT COUNT(*) AS n FROM rate WHERE k = 'old'").first('n'), 0);
   assert.equal(await env.DB.prepare("SELECT COUNT(*) AS n FROM invites WHERE hash = 'h'").first('n'), 0);
   assert.equal((await call(env, 'GET', '/v1/devices', { token: stale.token })).status, 404);
+});
+
+// ---- Fix round 1: abuse resistance ----
+
+const b64 = (n) => 'A'.repeat(n);
+
+test('1. a solved challenge creates one group only; IPv6 counters are keyed by /64', { skip }, async () => {
+  const env = await setup();
+  const ch = await call(env, 'GET', '/v1/challenge');
+  const nonce = await solvePow(ch.json.challenge, 4);
+  const body = { challenge: ch.json.challenge, nonce, deviceName: 'x' };
+  assert.equal((await call(env, 'POST', '/v1/groups', { body, ip: '10.4.0.1' })).status, 200);
+  const again = await call(env, 'POST', '/v1/groups', { body, ip: '10.4.0.2' });
+  assert.equal(again.status, 422);
+  assert.deepEqual(again.json, { error: 'bad_request' });
+
+  assert.equal(ipKey('2001:db8:1:2:aaaa::1'), '2001:db8:1:2::/64');
+  assert.equal(ipKey('2001:DB8:1:2:ffff:ffff:ffff:ffff'), '2001:db8:1:2::/64');
+  assert.equal(ipKey('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(ipKey('::ffff:1.2.3.4'), '1.2.3.4');
+  assert.equal(ipKey('1.2.3.4'), '1.2.3.4');
+  for (let i = 0; i < 5; i++) await createGroup(env, `2001:db8:5:6::${i + 1}`);
+  const ch2 = await call(env, 'GET', '/v1/challenge');
+  const n2 = await solvePow(ch2.json.challenge, 4);
+  const r = await call(env, 'POST', '/v1/groups', { body: { challenge: ch2.json.challenge, nonce: n2, deviceName: 'x' }, ip: '2001:db8:5:6:dead:beef::9' });
+  assert.equal(r.status, 429);
+
+  // cleanup purges the claimed challenge once it has expired
+  env.NOW = T0 + 11 * MIN;
+  await cleanup(env);
+  assert.equal(await env.DB.prepare("SELECT COUNT(*) AS n FROM rate WHERE k LIKE 'ch:%'").first('n'), 0);
+});
+
+test('2. wrong secrets cannot block real joins or recovery of a group', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  for (let i = 0; i < 60; i++) {
+    assert.equal((await join(env, g.group, 'AAAAAAAAAAAAAAAAAAAAAA', `10.20.${i}.1`)).status, 401);
+  }
+  assert.equal((await join(env, g.group, 'AAAAAAAAAAAAAAAAAAAAAA', '10.21.0.1')).status, 429, 'failed guesses are limited per group');
+  const inv = await invite(env, g.token);
+  assert.equal((await join(env, g.group, inv.secret, '10.22.0.1')).status, 200);
+  const rec = await join(env, g.group, g.recovery, '10.22.0.2');
+  assert.equal(rec.status, 200);
+  assert.equal(rec.json.role, 'main');
+});
+
+test('3. record cap per group → 507; rows-written budget per device → 429', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  await call(env, 'POST', '/v1/push', { token: g.token, body: [row('a', 1)] });
+  await env.DB.prepare('UPDATE groups SET nrecords = ? WHERE id = ?').bind(19_999, g.group).run();
+  const full = await call(env, 'POST', '/v1/push', { token: g.token, body: [row('b', 1), row('c', 1)] });
+  assert.equal(full.status, 507);
+  assert.deepEqual(full.json, { error: 'group_full' });
+  assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('a', 2), row('b', 1)] })).status, 200, 'updates and one new key fit');
+  assert.equal(await env.DB.prepare('SELECT nrecords FROM groups WHERE id = ?').bind(g.group).first('nrecords'), 20_000);
+
+  const env2 = await setup();
+  const h = await createGroup(env2);
+  for (let b = 0; b < 25; b++) {
+    const rows = Array.from({ length: 200 }, (_, i) => row(`r${b}_${i}`, 1));
+    assert.equal((await call(env2, 'POST', '/v1/push', { token: h.token, body: rows })).status, 200);
+  }
+  const over = await call(env2, 'POST', '/v1/push', { token: h.token, body: [row('one-more', 1)] });
+  assert.equal(over.status, 429);
+  assert.ok(Number(over.headers.get('retry-after')) > 0);
+  env2.NOW = T0 + 61 * MIN;
+  assert.equal((await call(env2, 'POST', '/v1/push', { token: h.token, body: [row('one-more', 1)] })).status, 200);
+});
+
+test('4. pull pages stop at ~2 MB of data; push bodies over 3 MB → 413', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  // 40 photos × 64 KB = 2.5 MB: the first page holds 32 (2 MB), the second the rest
+  for (let b = 0; b < 2; b++) {
+    const rows = Array.from({ length: 20 }, (_, i) => row(`p${b}_${i}`, 1, b64(64 * 1024), 'photo'));
+    assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: rows })).status, 200);
+  }
+  const p1 = await call(env, 'GET', '/v1/pull?since=0', { token: g.token });
+  assert.equal(p1.json.rows.length, 32);
+  assert.equal(p1.json.done, false);
+  assert.equal(p1.json.next, 32);
+  const p2 = await call(env, 'GET', `/v1/pull?since=${p1.json.next}`, { token: g.token });
+  assert.equal(p2.json.rows.length, 8);
+  assert.equal(p2.json.done, true);
+
+  const rows = Array.from({ length: 30 }, (_, i) => row(`d${i}`, 1, b64(110 * 1024), 'day'));
+  const big = await call(env, 'POST', '/v1/push', { token: g.token, body: rows });
+  assert.equal(big.status, 413);
+  assert.deepEqual(big.json, { error: 'too_large' });
+});
+
+test('5. a 200-row push stays under the D1 per-invocation query limit', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  env.NOW = T0 + 2 * 60 * MIN; // also pay for the hourly last_seen write
+  let count = 0;
+  const real = env.DB;
+  env.DB = { ...real, prepare: (sql) => (count++, real.prepare(sql)), batch: (s) => real.batch(s) };
+  const rows = Array.from({ length: 200 }, (_, i) => row(`k${i}`, 1));
+  const r = await call(env, 'POST', '/v1/push', { token: g.token, body: rows });
+  assert.deepEqual(r.json, { accepted: 200, seq: 200 });
+  assert.ok(count <= 40, `statements: ${count}`);
+  count = 0;
+  const r2 = await call(env, 'POST', '/v1/push', { token: g.token, body: rows.map((x) => ({ ...x, updatedAt: 2 })) });
+  assert.deepEqual(r2.json, { accepted: 200, seq: 400 });
+  assert.ok(count <= 40, `statements: ${count}`);
+  const pull = await call(env, 'GET', '/v1/pull?since=200', { token: g.token });
+  assert.equal(pull.json.rows.length, 200);
+  assert.deepEqual(pull.json.rows.map((x) => x.seq), Array.from({ length: 200 }, (_, i) => 201 + i));
+});
+
+test('6. a newer row with another kind does not replace the stored one', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  await call(env, 'POST', '/v1/push', { token: g.token, body: [row('a', 1, 'AAAA', 'student')] });
+  const r = await call(env, 'POST', '/v1/push', { token: g.token, body: [row('a', 5, 'BBBB', 'photo')] });
+  assert.deepEqual(r.json, { accepted: 0, seq: 1 });
+  const p = await call(env, 'GET', '/v1/pull?since=0', { token: g.token });
+  assert.deepEqual(p.json.rows.map((x) => [x.kind, x.data]), [['student', 'AAAA']]);
+});
+
+test('7. updatedAt more than a year ahead → 422', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('a', T0 + 366 * DAY)] })).status, 422);
+  assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('a', T0 + 300 * DAY)] })).status, 200);
+});
+
+test('8. data must be base64', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  for (const data of ['not base64!', 'AA==A', 'AB-_', '<script>']) {
+    assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('a', 1, data)] })).status, 422, data);
+  }
+  assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('a', 1, 'ab+/AA==')] })).status, 200);
+});
+
+test('9/10. device cap is enforced in the insert; recovery joins are exempt', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  for (let i = 0; i < 19; i++) await member(env, g);
+  const inv = await invite(env, g.token);
+  assert.equal((await join(env, g.group, inv.secret)).status, 507);
+  assert.equal(await env.DB.prepare('SELECT used FROM invites WHERE hash = ?').bind(await sha256Hex(inv.secret)).first('used'), 0, 'invite not burned');
+  const rec = await join(env, g.group, g.recovery);
+  assert.equal(rec.status, 200);
+  assert.equal(rec.json.role, 'main');
+});
+
+test('11. control and bidi override characters are stripped from device names', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const inv = await invite(env, g.token);
+  const r = await call(env, 'POST', '/v1/join', { body: { group: g.group, secret: inv.secret, deviceName: '‮جوال\u0007 أبي\nمحمد⁦' }, ip: '10.30.0.1' });
+  assert.equal(r.status, 200);
+  const list = await call(env, 'GET', '/v1/devices', { token: r.json.token });
+  assert.equal(list.json.devices.find((d) => d.me).name, 'جوال أبيمحمد');
+  const empty = await call(env, 'POST', '/v1/join', { body: { group: g.group, secret: inv.secret, deviceName: '‮\u0000' }, ip: '10.30.0.2' });
+  assert.equal(empty.status, 422);
 });
