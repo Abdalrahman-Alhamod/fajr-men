@@ -47,3 +47,12 @@ export function parseStudentQr(text) {
   if (!isStudentId(id) || !name) return null;
   return { id, name };
 }
+
+/**
+ * True when a scanned/pasted text looks like a sync join or recovery code (cheap prefix check, no parsing).
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function isSyncCodeText(text) {
+  return typeof text === 'string' && text.trim().startsWith('FAJRSYNC1|');
+}
