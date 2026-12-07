@@ -52,6 +52,8 @@ const ASSETS = [
   './js/data/db.js',
   './js/data/repo.js',
   './js/data/repo-sync.js',
+  './js/data/sync-api.js',
+  './js/data/sync.js',
   './js/router.js',
   './js/routes.js',
   './js/ui/avatar.js',

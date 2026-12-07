@@ -168,6 +168,8 @@ async function syncIn(t) {
       if (moved) await req(meta.put(clock));
       const box = t.objectStore('outbox');
       for (const key of keys) await req(box.put({ key, stamp: last }));
+      // The sync engine's "after a local write" trigger (it ignores the ones its own applyRemote causes).
+      if (keys.size && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('fajr:outbox'));
     },
   };
   return ctx;
