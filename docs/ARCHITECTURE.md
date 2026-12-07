@@ -70,7 +70,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/social.js` | `settings.socialLinks` (clean/validate) and `socialEntries()`: the back-of-card QR list (absolute URLs, Telegram @handle → t.me, phone → wa.me with the country code). |
 | `core/pages.js` | `settings.studentsPerImage` (5–40, default 15: clean/validate), pagination, «١ من ٣» labels, page file names. |
 | `core/names.js` | Unique names: `nameKey` (folded comparison key), `duplicateGroups` (live students sharing a key), the «يوجد طالب بهذا الاسم — اكتب الاسم الثلاثي» message. |
-| `core/sync-join.js` | The deterministic joins of two versions of a synced record (student, photo, day, setting, reset; attendance keeps the earliest live `time`), canonical JSON tie-break, and the hybrid clock. |
+| `core/sync-join.js` | The deterministic joins of two versions of a synced record (student, photo, day, setting, reset; attendance keeps the earliest live `time`; a card stub never beats a real student), canonical JSON tie-break, the reset rule while synced (`resetDrops`) and the hybrid clock. |
 | `core/sync-crypto.js` | Web Crypto only (runs in node, the browser and the Worker): data key, HKDF-derived AES-GCM and HMAC keys, `seal`/`open`, opaque `recordKey`, base64url. |
 | `core/sync-code.js` | Invite and recovery codes (`FAJRSYNC1|I|…`, `FAJRSYNC1|R|…`), the printable recovery groups, `isSyncServer` (https, or http on localhost). |
 | `core/pow.js` | Proof-of-work for group creation (SHA-256 leading zero bits), shared by the client and the Worker. |
@@ -132,8 +132,9 @@ data migration). Typedefs: `js/types.js`.
 null), `parentPhone`, `birthDate`, `halaqa` (optional strings, `''` when absent), `registeredOn` (`YYYY-MM-DD`),
 `createdAt`, `updatedAt` (epoch ms), `deleted` (tombstone), `deviceId`. Since v1.2.0 also: `aliases` (ids of students
 merged into this one: their printed cards record this student), `mergedInto` (on a tombstone left by «دمج»: the
-survivor's id; a scan of that card records the survivor), and `photoAt` (the photo's own version stamp: the photo
-syncs as a separate record, so a name edit and a photo edit on two phones do not overwrite each other).
+survivor's id; a scan of that card records the survivor), `photoAt` (the photo's own version stamp: the photo
+syncs as a separate record, so a name edit and a photo edit on two phones do not overwrite each other) and
+`fromCard` (true on a student made by scanning an unknown card, id and name only; cleared by any edit; §13.3).
 
 **Attendance** — `id`, `studentId`, `date`, `time` (`HH:MM` local; `''` for a manual entry made on a later day — a
 back-dated entry has no real time), `method` (`scan` | `manual`), `deviceId`, `createdAt`, `updatedAt`, `deleted`.
@@ -251,8 +252,8 @@ student fields of the wrong type (`halaqa`/`parentPhone`/`birthDate` must be str
 base64 JPEG/PNG/WebP data URL), and any
 attendance record whose `id` is not `studentId_date` or is duplicated. Unknown template keys from a newer version are
 ignored. Tombstones are included in files so deletes propagate through merges. Since v1.2.0 a student may also carry
-`aliases` and `mergedInto` (validated when present) and `photoAt` (exported as stored); older files stay valid and the
-format version stays 1. While synced, a merge restore gives everything it added or changed a fresh clock stamp so the
+`aliases`, `mergedInto` and `fromCard` (validated when present) and `photoAt` (exported as stored); older files stay
+valid, 1.1.x ignores these fields, and the format version stays 1. While synced, a merge restore gives everything it added or changed a fresh clock stamp so the
 other phones take it (photos are compared by size, see §13.5).
 
 A future format change must bump `version`, keep reading v1, and add node tests in `tests/backup.test.js`.
@@ -451,7 +452,8 @@ With sync off (no `meta.sync` row) nothing below runs and the data stays as befo
 - «إضافة جهاز» (`createInvite`, main): a `FAJRSYNC1|I|…` QR with the server URL, group id, a 128-bit single-use secret
   (10 minutes) and the data key. The new phone scans it («انضمام بمسح الرمز») or pastes it («إدخال الرمز يدوياً»),
   joins as **member** and uploads its own data too. A recovery code (`FAJRSYNC1|R|…`) joins as **main** and is
-  rotated (the new one is shown).
+  rotated (the new one is shown). The invite's expiry is checked by the server only (the joining phone's clock may
+  be wrong).
 - Main only: devices list (remove, promote), new recovery code, delete the group, reset attendance, resolving
   same-name pairs. Anyone: leave (`leaveGroup`; when the server cannot be reached, `leaveLocally` after a
   confirmation, so a mosque can always move to another server). A group keeps at least one main (`last_main`).
@@ -465,10 +467,16 @@ whole (AES-GCM, random IV), and the server sees only `{key: HMAC(kind:id), kind,
 
 | Kind | Payload | `updatedAt` |
 |---|---|---|
-| `student` | the student without `photo`/`photoAt` (incl. `aliases`, `mergedInto`) | `student.updatedAt` |
+| `student` | the student without `photo`/`photoAt` (incl. `aliases`, `mergedInto`, `fromCard`) | `student.updatedAt` |
 | `photo` | `{id, photoAt, dataUrl \| null}` | `photoAt` |
 | `day` | `{date, entries: {studentId: Attendance}}`, **compact**: entries without `id`, `date`, `studentId` (rebuilt on apply); tombstones included | largest entry `updatedAt` |
 | `setting` | `{key, value, updatedAt}` per shared key (`FILE_KEYS` + the logo as a data URL) | the key's stamp (`meta.stamps`) |
+
+Size caps per sealed record (server and `sync-api.MAX_DATA`): photo 64 KB, day 512 KB, **setting 512 KB** (the logo,
+a ≤ 512 px PNG: about 290 KB of PNG fits), student 4 KB, reset 1 KB. A record over its cap is never sent: it stays on
+the phone and in its backups, and the tab shows «بعض البيانات كبيرة جداً ولم تُرفع» until dismissed.
+Pulled students and day entries are checked with the backup record rules (`core/backup` `isStudentRecord`,
+`isAttendanceRecord`); a malformed one is skipped, so a later backup always validates.
 | `reset` | `{resetAt}` | `resetAt` |
 
 Local-only settings (theme, sound, card layout, share options, `syncServer`, …) never sync.
@@ -482,9 +490,17 @@ Local-only settings (theme, sound, card layout, share options, `syncServer`, …
   stamp did not change since it was read, so an edit made during a push stays queued.
 - **Joins** (`core/sync-join.js`, applied by `repo.applyRemote` in one transaction): newest `updatedAt` wins, ties by
   canonical JSON; per attendance entry inside a day, and when both versions are live the **earliest non-empty
-  `time`** is kept; students keep the earliest `registeredOn` and the union of `aliases`; `resetAt` is the max and
-  drops attendance created before it. When the joined result differs from the pulled one, the key is queued with a
+  `time`** is kept; a student follows the winning version (its `registeredOn` too) and keeps the union of
+  `aliases`; `resetAt` is the max. When the joined result differs from the pulled one, the key is queued with a
   stamp above it (the server keeps its row on a tie), so every device converges after one more round.
+- **Card stubs**: a card scanned on a phone that does not have the student yet creates one from the card's id and
+  name, marked `fromCard: true` (cleared by any edit but a photo, by delete and by «دمج»). In the student join a
+  stub never wins over a real version, whatever the stamps: a live one is kept as is, a deleted one comes back (as a
+  card scan revives it, registered on the stub's day), a merged one stays merged (the scan moves to the survivor);
+  the result gets `max + 1` so the server takes it over the stub.
+- **Reset rule** (`resetDrops`): a reset drops the attendance created before `resetAt` **and dated on or before the
+  reset's local day**, on the main and on every phone that pulls it; a scan from a later day survives a phone whose
+  clock is behind. (A backup merge keeps the plain `createdAt < resetAt` rule of invariant 5.)
 - **Same-name pairs** are derived (`duplicateGroups`), never stored. «دمج» (`repo.mergeStudents`): the earlier
   `createdAt` survives, the other becomes a tombstone with `mergedInto`, its attendance moves over (earliest time
   per day), its id joins `aliases`, empty fields are filled. A card of either id then records the survivor.
@@ -493,14 +509,18 @@ Local-only settings (theme, sound, card layout, share options, `syncServer`, …
 
 One run (Web Lock `fajr-sync`): push the outbox in batches (≤ 200 rows, ≤ ~3 MB), ack after each 200; pull pages
 from `lastSeq`, decrypt (rows that fail are skipped, never stop sync), `applyRemote`, advance `lastSeq`; learn this
-device's role from the device list; push again if the apply queued anything. Triggers: start, `online`, visible,
+device's role from the device list (the first run after start, manual runs, every 6th run, and right after a push
+refused as `forbidden`); push again if the apply queued anything. Triggers: start, `online`, visible,
 20 s after the last local write, every 5 min while visible, «مزامنة الآن». Offline waits for `online`; other failures
-back off 30 s / 2 min / 10 min. 401 / 403 `removed` / 404 turn sync off, keep the data and leave the «removed»
-marker. A push refused for its content keeps its rows queued without blocking the pull.
+back off 30 s / 2 min / 10 min. 401 / 403 `removed` / 404 turn sync off, keep the data and leave a marker: «أُزيل
+هذا الجهاز…» (removed) or «حُذفت مزامنة هذا المسجد» (404 `no_group`). A push refused for its content keeps its rows
+queued without blocking the pull.
 
 UI: the header dot and the tab's status (`ui/sync-status.js`), the pre-send check before every report share
-(today, honor, reports: pending changes or no pull in 2 minutes → «لم تكتمل المزامنة»), the duplicates notice and
-gate (`ui/duplicates.js`, `ui/sync-gate.js`). While synced, restore «استبدال» is refused («أوقف المزامنة أولاً»)
+(today, honor, reports: pending changes or no pull in 2 minutes → «لم تكتمل المزامنة»; with sync on the view then
+reloads students and attendance before it builds the report, question or not), the duplicates notice and gate
+(`ui/duplicates.js`, `ui/sync-gate.js`). Open views (today, honor, reports, students) redraw on `fajr:data`
+(`ui/shell.onDataChange`: grouped, not while a dialog is open or the day is being edited, removed with the view). While synced, restore «استبدال» is refused («أوقف المزامنة أولاً»)
 and a member cannot reset attendance.
 
 ### 13.5 Known limitations
@@ -510,8 +530,13 @@ and a member cannot reset attendance.
 - Good rows that shared a batch with a refused row stay queued and are re-sent with it on the next run.
 - Members follow the group's reset; only a main pushes `reset:`.
 - Same-name pairs wait for a main device's decision; until then both students count separately.
-- A leave or delete the server cannot answer (`UNREACHABLE_CODES`: unreachable, offline, 5xx) offers
-  «الخروج على هذا الجهاز» (`sync.leaveLocally`: sync off on this device, data kept, no «removed» marker); the server
-  keeps listing that device until a main removes it or the group is cleaned up.
+- A leave or delete the server cannot answer (`UNREACHABLE_CODES`: unreachable, 5xx) offers «الخروج على هذا
+  الجهاز» (`sync.leaveLocally`: sync off on this device, data kept, no «removed» marker), with a warning when this
+  is a main that knows of no other main (the group then needs the recovery code); this phone offline only says
+  «اتصل بالإنترنت ثم حاول». The server keeps listing that device until a main removes it or the group is cleaned up.
+- A reset made during a session can drop that day's scans from a phone whose clock is behind and that had not
+  pulled the reset yet; the guide says to reset outside a session.
+- A member could push a `reset:` key disguised as kind `setting` before any reset exists, blocking later resets of
+  the group (accepted: members are trusted supervisors; see SECURITY.md).
 - Device names are not encrypted (the server lists them); the UI suggests «جوال المشرف ١».
 - Sync runs only while the app is open; a removed device keeps what it already had (no key rotation).

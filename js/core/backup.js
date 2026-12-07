@@ -139,7 +139,8 @@ const optStr = (v) => v == null || typeof v === 'string';
  * @returns {boolean}
  */
 export function isStudentRecord(s) {
-  if (!s || typeof s !== 'object' || !nonEmpty(s.id) || !nonEmpty(s.name) || !isValidYmd(s.registeredOn) || !stamps(s)) return false;
+  if (!s || typeof s !== 'object' || !nonEmpty(s.id) || !nonEmpty(s.name)) return false;
+  if (!isValidYmd(s.registeredOn) || !stamps(s)) return false;
   if (!optStr(s.halaqa) || !optStr(s.parentPhone) || !optStr(s.birthDate)) return false;
   if (s.photo != null && !isPhotoDataUrl(s.photo)) return false;
   // A merge (spec §5.5): the survivor's old card ids, and the merged student's survivor.

@@ -36,6 +36,11 @@ All notable changes to «رجال الفجر» are documented here. The format f
   secrets and threat model: `docs/SYNC-SERVER.md`.
 - Tests: the server's handler tests, sync browser tests and a two-phone end-to-end check against a local sync
   server (`tests/e2e/sync-e2e.mjs`, also in CI).
+- Open screens (today, honor board, reports, students) update by themselves when records arrive from the other
+  phones, and every report is rebuilt from what the phone holds at the moment it is sent.
+- A card scanned on a phone that does not have that student yet records the attendance without ever wiping the
+  student's details (halaqa, parent phone) on the other phones; a deleted student's card brings him back with his
+  details, as on the phone itself.
 
 ### Changed
 - **Unique names:** a student can no longer be added or renamed to a name another student already has (Arabic
@@ -44,7 +49,11 @@ All notable changes to «رجال الفجر» are documented here. The format f
 - While synced, restore «استبدال» is unavailable («أوقف المزامنة أولاً»; «دمج» works and syncs) and resetting
   attendance is for the main device only.
 - Database schema version 2 (adds the local `outbox` and `meta` stores; existing data is untouched). Students may
-  carry `aliases`, `mergedInto` and `photoAt`, also in backup files (still format version 1; older files stay valid).
+  carry `aliases`, `mergedInto`, `photoAt` and `fromCard`, also in backup files (still format version 1; older files
+  stay valid, and 1.1.x reads these files too).
+- While synced, a student's registration date follows the latest edit; a reset drops the attendance recorded before
+  it on or before its day (a later day's scans survive a phone whose clock is behind): reset outside a session.
+- Requires Node 22.13 or later for development (`node:sqlite` in the server tests).
 
 ### Security
 - Sync data is encrypted on the phone (AES-GCM) before upload; the server never sees names, phone numbers, photos

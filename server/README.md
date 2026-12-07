@@ -76,7 +76,7 @@ Constants at the top of `src/handler.js`:
 
 | Limit | Value |
 |---|---|
-| Record `data` | photo 64 KB, day 512 KB, setting 8 KB, student 4 KB, reset 1 KB |
+| Record `data` | photo 64 KB, day 512 KB, setting 512 KB (the mosque logo), student 4 KB, reset 1 KB |
 | Rows per push / per pull page | 200 / 500 |
 | Push body / pull page data | 3 MB / about 2 MB (a page always holds at least one row) |
 | Records per group | 20,000 |

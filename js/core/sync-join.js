@@ -2,8 +2,8 @@
 //
 // Every join is commutative and idempotent, and joining the result with either input returns the result, so a
 // write-back stops after one round. A join that derives a field (attendance `time`, student `aliases`, a student
-// kept over a newer card stub) returns a record that can differ from both inputs; it then gets `updatedAt = max + 1` so the server,
-// which keeps a key only when the incoming `updatedAt` is strictly greater, takes it.
+// kept over a newer card stub) returns a record that can differ from both inputs; it then gets `updatedAt = max + 1`
+// so the server, which keeps a key only when the incoming `updatedAt` is strictly greater, takes it.
 //
 // Associativity. joinSetting, joinPhoto and joinReset pick one input by a total order, so they are associative.
 // joinAttendance, joinStudent and joinDay cannot be, with the +1 write-back: with a = (05:10, 100),

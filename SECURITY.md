@@ -11,6 +11,9 @@
   encrypted) and the phones' IP addresses. Phones join only through a single-use
   invite shown on a main device; a main device can remove any phone. Device tokens, the group key and the recovery
   secret never go into backups or logs. Threat model: [docs/SYNC-SERVER.md](docs/SYNC-SERVER.md#5-threat-model-summary-of-design-581).
+  Accepted limitation: a member device could push the reset's record key declared as a setting before any reset
+  exists, so later resets of the group would be ignored (the server cannot tell which record an opaque key stands
+  for; members are let in by a main device in person and can be removed).
 - **The app is static files.** After the first visit every file comes from the service worker cache; the app never
   loads code from a CDN.
 - **Sharing is always explicit.** Images, Excel files and messages leave the device only when the user taps a share

@@ -180,6 +180,37 @@ path.
 - The `day` payload is **compact**: `{date, entries: {studentId: Attendance}}` with each entry sent without `id`,
   `date` and `studentId` (rebuilt from the key and the day on apply), so a day of 300 students stays far below the
   server's 512 KB cap.
+- **`registeredOn` follows the winning version** (newest `updatedAt`), instead of the earliest of both: a user who
+  moves a registration date later is not undone by an older copy. (A backup merge still keeps the earlier one.)
+- **Card stubs never win.** A card scanned on a phone that does not have the student yet creates a student from the
+  card's id and name with `fromCard: true` (cleared by any edit but a photo, by delete and by «دمج»; an optional
+  boolean in backups, which 1.1.x ignores). In the student join a stub never wins over a real version, whatever the
+  stamps: a live real version is kept as is (the stub's empty phone, halaqa and birth date never reach the other
+  phones), a deleted one comes back to life registered on the stub's day (as a card scan revives it locally), a
+  merged one stays merged and the scan moves to its survivor. The result is stamped `max + 1`. The join stays
+  commutative and idempotent; with a stub among three versions the content can depend on the order (the stub's
+  phone pulls only the server's latest version, so this does not arise in practice).
+- **Reset rule while synced:** a reset drops attendance created before `resetAt` **and dated on or before the
+  reset's local day**, so a later day's scan from a phone whose clock is behind survives. On the reset day itself
+  only `createdAt` decides: the guide says to reset outside a session.
+- **Pulled rows are validated** with the backup record rules (`isStudentRecord`, `isAttendanceRecord`); malformed
+  students or day entries are skipped.
+- **Setting cap 512 KB** (not 8 KB): the `mosqueLogo` setting is a ≤ 512 px PNG as a data URL, sealed about 1.8 × the
+  PNG. The too-large notice is generic: «بعض البيانات كبيرة جداً ولم تُرفع».
+- **Invite expiry** is checked by the server only; the joining phone's clock does not decide.
+- **Role learning:** the device list is asked for on the first run after start, on manual runs, every 6th run and
+  right after a push refused as `forbidden` (not on every run).
+- **Fresh reports:** open views (today, honor, reports, students) redraw when a pull changes data, and with sync on
+  every share or export reloads students and attendance before it builds, whether or not «لم تكتمل المزامنة» was
+  asked (a background pull can land between drawing the view and sending).
+- **Endings:** a deleted group (404 `no_group`) shows «حُذفت مزامنة هذا المسجد» rather than the removal notice. A
+  leave or delete with this phone offline says «اتصل بالإنترنت ثم حاول» (no local-leave offer); the local-leave offer
+  warns a main that knows of no other main that the group stays without one (recovery code needed). The device list
+  shows «آخر ظهور» (the server notes `last_seen` hourly).
+- **Accepted limitation:** a member holds the group key, so it can compute the reset's record key and push it
+  declared as kind `setting` (the server checks only the declared kind), with a stamp up to a year ahead, before any
+  reset exists; later resets of the group are then ignored. Members are let in in person by a main and can be
+  removed.
 
 **Why day bundles.** The free limit that binds first is D1's 100k *rows written* per day, shared by the whole
 account. One row per attendance record would cost hundreds of writes per mosque per day, and the first upload of a
@@ -220,7 +251,8 @@ idempotent. The server keeps only the newest version of a key, so a join result 
   - `records(group_id, key, kind, updated_at, seq, data)` with primary key `(group_id, key)` and an index on
     `(group_id, seq)`
 - **Server-side limits.**
-  - Maximum record size, e.g. 64 KB for photos and 8 KB for the rest.
+  - Maximum record size, e.g. 64 KB for photos and 8 KB for the rest. (As built: photo 64 KB, day 512 KB, setting
+    512 KB for the logo, student 4 KB, reset 1 KB.)
   - Maximum records per group.
   - Rate limits on creating groups and on joining.
   - Every request requires a non-removed device token, except create and join.

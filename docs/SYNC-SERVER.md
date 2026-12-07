@@ -150,5 +150,10 @@ nothing new), and anyone who holds the recovery code (it controls the group; the
 - **A local leave is not seen by the server.** After «الخروج على هذا الجهاز» (offered when the server cannot be
   reached) the server still lists the phone until a main device removes it or the group is cleaned up. It holds no
   secret anymore on that phone, and it pushes nothing.
-- **Records over the server's size caps** (a very large day, a photo over 64 KB) are not sent; the app says
-  «بعض بيانات يوم كبير لم تُرفع» until dismissed. They stay on the phone and in its backups.
+- **Records over the server's size caps** (a very large day, a photo over 64 KB, a mosque logo whose PNG is over
+  about 290 KB: a setting may be 512 KB sealed) are not sent; the app says «بعض البيانات كبيرة جداً ولم تُرفع» until
+  dismissed. They stay on the phone and in its backups.
+- **A member can block later resets.** The server checks only a row's declared `kind`, not which record its opaque
+  key stands for. A member device (it holds the group key) could push the reset's key declared as a `setting`, with
+  a stamp up to a year ahead, before any reset exists; the group's later resets would then be ignored. Accepted:
+  members are supervisors the main device let in, in person, and can be removed.
