@@ -595,7 +595,7 @@ test('sync (r1 #1): a member with a later local reset never pushes it, pushes ev
     const keys = await importKeys(s.dataKey);
     const resetRow = s.fake.rows(s.group).find((r) => r.kind === 'reset');
     assertEqual(resetRow.key, await recordKey(keys, 'reset', ''));
-    assertEqual((await open(keys, resetRow.data)).payload.resetAt < (await repo.getSettings()).resetAt, true, 'the server keeps A\'s reset');
+    assertEqual((await open(keys, resetRow.data)).payload.resetAt, (await repo.getSettings()).resetAt, 'B adopted A\'s reset');
     await s.run('A');
     await s.use('A');
     assert((await repo.listStudents()).some((x) => x.id === b.id), 'A got B\'s student');
@@ -742,5 +742,42 @@ test('sync (r1 #6): needsSyncBeforeSend is false on a closed repo', async () => 
     await repo.createStudent({ name: 'نوح' });
     repo.closeRepo();
     assertEqual(await sync.needsSyncBeforeSend(), false);
+  } finally { await cleanup(); }
+});
+
+test('sync: a member with a later local reset ends with the same attendance as main (members adopt the group reset)', async () => {
+  try {
+    const s = await setup();
+    const ymd = todayYmd();
+    const yesterday = addDays(ymd, -1);
+    // Main: attendance from before and after its reset.
+    await s.device('A', 'main');
+    const a1 = await repo.createStudent({ name: 'قاسم', registeredOn: '2026-01-01' });
+    const a2 = await repo.createStudent({ name: 'هارون', registeredOn: '2026-01-01' });
+    await repo.markPresent(a1.id, yesterday, 'manual');
+    await tick();
+    await repo.resetAttendance();
+    await tick();
+    await repo.markPresent(a2.id, yesterday, 'manual');
+    await repo.markPresent(a1.id, ymd, 'manual');
+    await s.run('A');
+    // Member: reset later than all of that, before joining.
+    await tick();
+    await s.device('B', 'member', { syncOn: false });
+    const b = await repo.createStudent({ name: 'داود', registeredOn: '2026-01-01' });
+    await repo.resetAttendance();
+    await repo.markPresent(b.id, ymd, 'manual');
+    await s.enable('B');
+    await repo.queueAll();
+    for (let i = 0; i < 2; i++) { assert((await s.run('B')).ok, 'B ok'); assert((await s.run('A')).ok, 'A ok'); }
+    await s.use('A');
+    const main = await snapshot();
+    await s.use('B');
+    const member = await snapshot();
+    assertEqual(live(main).length, 3, 'main: two of its own after the reset, one of B');
+    assertEqual(canonical(member.attendance), canonical(main.attendance), 'same attendance');
+    const settingsA = await (async () => { await s.use('A'); return repo.getSettings(); })();
+    await s.use('B');
+    assertEqual((await repo.getSettings()).resetAt, settingsA.resetAt, 'the member adopted the group reset');
   } finally { await cleanup(); }
 });

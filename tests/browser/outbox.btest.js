@@ -575,7 +575,7 @@ test('outbox: a member merge restore keeps the local resetAt; an unchanged resto
   } finally { await cleanup(); }
 });
 
-test('outbox: a member never queues reset: (queueAll, a pulled older reset), and keeps its later reset (fix r1 #1)', async () => {
+test('outbox: a member never queues reset: (queueAll, a pulled older reset) and adopts the group\'s reset (fix r1 #1)', async () => {
   try {
     await fresh();
     await repo.createStudent({ name: 'أحمد' });
@@ -585,10 +585,11 @@ test('outbox: a member never queues reset: (queueAll, a pulled older reset), and
     await repo.queueAll();
     assert(!(await keysOf()).includes('reset:'), 'queueAll skips reset: on a member');
     await repo.applyRemote([{ kind: 'reset', id: '', payload: { resetAt: local - 1000 } }]);
-    assertEqual((await repo.getSettings()).resetAt, local, 'the later local reset is kept');
+    assertEqual((await repo.getSettings()).resetAt, local - 1000, 'the group\'s reset is adopted, even lower');
     assert(!(await keysOf()).includes('reset:'), 'not queued for push');
     await repo.setSyncState({ role: 'main' });
     await repo.applyRemote([{ kind: 'reset', id: '', payload: { resetAt: local - 2000 } }]);
+    assertEqual((await repo.getSettings()).resetAt, local - 1000, 'a main keeps the later reset');
     assert((await keysOf()).includes('reset:'), 'a main queues its later reset');
   } finally { await cleanup(); }
 });
@@ -611,5 +612,31 @@ test('outbox: a day is pushed compact; a compact or full pulled entry is rebuilt
     } } }]);
     const got = (await repo.listAttendance({ includeDeleted: true })).filter((r) => r.date === day).sort((a, b) => (a.id < b.id ? -1 : 1));
     assertEqual(got.map((r) => [r.id, r.studentId, r.date]), [[`${st.id}_${day}`, st.id, day], [`BBBBBB_${day}`, 'BBBBBB', day]].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+  } finally { await cleanup(); }
+});
+
+test('outbox: on a member only the pulled group reset filters pulled days; none pulled filters nothing (members adopt)', async () => {
+  try {
+    await fresh();
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    await repo.resetAttendance(); // standalone reset, later than everything pulled below
+    const local = (await repo.getSettings()).resetAt;
+    await syncOn({ role: 'member' });
+    const day = addDays(todayYmd(), -1);
+    const entry = (sid, createdAt) => ({ time: '05:00', method: 'scan', deviceId: 'x', createdAt, updatedAt: createdAt, deleted: false });
+    // The group never reset: an entry created before the local reset is kept.
+    await repo.applyRemote([{ kind: 'day', id: day, payload: { date: day, entries: { [st.id]: entry(st.id, local - 5000) } } }]);
+    assertEqual((await repo.listAttendance()).length, 1, 'not filtered by the local reset');
+    // The group's reset (older than the local one) arrives: it is adopted and drops only what is older than it.
+    await repo.applyRemote([{ kind: 'reset', id: '', payload: { resetAt: local - 4000 } }]);
+    assertEqual((await repo.getSettings()).resetAt, local - 4000);
+    assertEqual((await repo.listAttendance()).length, 0, 'the group reset drops older attendance');
+    await repo.applyRemote([{ kind: 'day', id: day, payload: { date: day, entries: {
+      [st.id]: entry(st.id, local - 3000), BBBBBB: entry('BBBBBB', local - 4500) } } }]);
+    assertEqual((await repo.listAttendance()).map((r) => r.studentId), [st.id], 'filtered by the group reset only');
+    await repo.setSyncState(null);
+    await syncOn({ role: 'member' });
+    await repo.applyRemote([{ kind: 'day', id: day, payload: { date: day, entries: { BBBBBB: entry('BBBBBB', local - 4500) } } }]);
+    assert((await repo.listAttendance()).some((r) => r.studentId === 'BBBBBB'), 'a new group starts with no group reset');
   } finally { await cleanup(); }
 });

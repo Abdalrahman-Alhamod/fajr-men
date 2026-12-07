@@ -32,6 +32,10 @@ const STORES = ['students', 'attendance', 'settings', 'meta', 'outbox'];
 const KIND_ORDER = { reset: 0, student: 1, setting: 2, day: 3, photo: 4 };
 const PENDING_PHOTO = 'pending-photo:'; // meta rows: a photo pulled before its student
 const ENDED = 'sync-ended'; // meta row: {reason, at} after the server ended this device's sync
+// meta row: {resetAt} the latest `reset` row pulled from the group. On a member the group's reset is authoritative:
+// it replaces the local resetAt (even when lower) and is the only reset that filters pulled attendance (none
+// pulled yet: nothing is filtered).
+const GROUP_RESET = 'group-reset';
 
 // Shape check and cleaning of a pulled setting value (null: refused).
 const SETTINGS = {
@@ -90,10 +94,14 @@ export async function setSyncState(patch, { ended } = {}) {
       // Settings stamps and waiting photos belong to the group left: kept, they would beat a new group's values.
       await req(meta.delete('stamps'));
       await req(meta.delete(IDBKeyRange.bound(PENDING_PHOTO, PENDING_PHOTO + '\uffff')));
+      await req(meta.delete(GROUP_RESET));
       return false;
     }
     const cur = await req(meta.get('sync'));
-    if (!cur) await req(meta.delete(ENDED)); // creating or joining a group again
+    if (!cur) { // creating or joining a group again
+      await req(meta.delete(ENDED));
+      await req(meta.delete(GROUP_RESET));
+    }
     await req(meta.put({ ...(cur || {}), ...patch, key: 'sync' }));
     return true;
   });
@@ -332,8 +340,26 @@ export async function applyRemote(items) {
       const meta = t.objectStore('meta');
       let settings = await I.readSettingsIn(t);
 
-      // reset: the later one wins; a newer one drops the attendance created before it.
-      for (const it of by('reset')) {
+      // reset on a member: the group's value is adopted as is (main only resets; a member's own later reset from
+      // before it joined must not hide the group's attendance).
+      const member = s.on && s.state?.role === 'member';
+      let groupReset = member ? ((await req(meta.get(GROUP_RESET)))?.resetAt ?? null) : null;
+      for (const it of member ? by('reset') : []) {
+        const g = joinReset(groupReset, it.resetAt);
+        if (g !== groupReset) {
+          groupReset = g;
+          await req(meta.put({ key: GROUP_RESET, resetAt: g }));
+        }
+        if (settings.resetAt !== g) {
+          settings = { ...settings, resetAt: g };
+          settingsChanged = true;
+          changed.add('reset:');
+          await deleteCreatedBefore(att, g);
+          dropped = true;
+        }
+      }
+      // reset on a main: the later one wins; a newer one drops the attendance created before it.
+      for (const it of member ? [] : by('reset')) {
         const r = joinReset(settings.resetAt, it.resetAt);
         if (r !== settings.resetAt) {
           settings = { ...settings, resetAt: r };
@@ -342,7 +368,7 @@ export async function applyRemote(items) {
           await deleteCreatedBefore(att, r);
           dropped = true;
         }
-        if (r !== it.resetAt) s.queue('reset:'); // ours is later (strictly: the join is a max); a no-op on a member
+        if (r !== it.resetAt) s.queue('reset:'); // ours is later (strictly: the join is a max)
       }
 
       // students (photo fields stay local: the photo is its own record).
@@ -396,8 +422,8 @@ export async function applyRemote(items) {
       if (stampsChanged) await req(meta.put(stamps));
       if (settingsChanged) await I.writeSettingsIn(t, settings);
 
-      // days, joined per entry; entries created before the reset are not taken.
-      const resetAt = settings.resetAt;
+      // days, joined per entry; entries created before the reset are not taken (on a member: the group's reset).
+      const resetAt = member ? groupReset : settings.resetAt;
       for (const it of by('day')) {
         const incoming = {};
         for (const [sid, r] of Object.entries(it.day.entries)) {
