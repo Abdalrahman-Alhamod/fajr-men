@@ -66,10 +66,13 @@ export const TEXT = Object.freeze({
   server: 'عنوان خادم المزامنة',
   serverHint: 'أدخل عنوان خادم المزامنة',
   removed: 'أُزيل هذا الجهاز من مزامنة المسجد — بياناته باقية على الجهاز',
+  groupDeleted: 'حُذفت مزامنة هذا المسجد — البيانات باقية على هذا الجهاز',
   notJoinCode: 'هذا ليس رمز انضمام',
   uploading: 'جارٍ رفع البيانات…',
   leaveLocalConfirm: 'تعذّر الوصول إلى خادم المزامنة. الخروج من المزامنة على هذا الجهاز فقط؟ بياناته تبقى عليه.',
   leaveLocal: 'الخروج على هذا الجهاز',
+  leaveLocalSoleMain: 'هذا الجهاز هو الرئيسي الوحيد: ستبقى المزامنة دون جهاز رئيسي، ولا يعود التحكم فيها إلا برمز الاسترداد.',
+  goOnline: 'اتصل بالإنترنت ثم حاول',
 });
 
 export const UPLOAD_INCOMPLETE = 'لم يكتمل الرفع — ستتم المحاولة تلقائياً';
@@ -290,8 +293,10 @@ export function syncPanel({ onRole } = {}) {
   let drawSeq = 0;
   let wasConnected = false;
   let paintStatus = () => {};
+  let devices = null;     // the group's devices as last listed (main), for the local-leave warning
 
-  const key = () => (st ? `on:${st.role}` : `off:${status.error === 'removed' ? 'removed' : ''}`);
+  const ended = () => (status.error === 'removed' || status.error === 'group_deleted' ? status.error : '');
+  const key = () => (st ? `on:${st.role}` : `off:${ended()}`);
 
   async function draw() {
     const seq = ++drawSeq;
@@ -315,7 +320,7 @@ export function syncPanel({ onRole } = {}) {
   async function check() {
     let s = null;
     try { s = await api.getSyncState(); } catch (_) { /* closed */ }
-    const k = s ? `on:${s.role}` : `off:${status.error === 'removed' ? 'removed' : ''}`;
+    const k = s ? `on:${s.role}` : `off:${ended()}`;
     if (k !== shown) await draw();
     else paintStatus();
   }
@@ -368,9 +373,9 @@ export function syncPanel({ onRole } = {}) {
     serverInput.addEventListener('change', saveServer);
     serverInput.addEventListener('input', () => { serverHint.hidden = true; serverError.hidden = true; describe(); });
 
-    const removed = status.error === 'removed'
+    const removed = ended()
       ? h('div', { class: 'notice notice-warn sync-note', role: 'status', 'data-sync-removed': '' },
-        icon('alert', 18), h('span', { class: 'grow' }, TEXT.removed),
+        icon('alert', 18), h('span', { class: 'grow' }, ended() === 'group_deleted' ? TEXT.groupDeleted : TEXT.removed),
         h('button', { type: 'button', class: 'btn btn-sm', onClick: async () => { await api.dismissSyncEnded(); draw(); } }, 'حسناً'))
       : null;
 
@@ -602,11 +607,15 @@ export function syncPanel({ onRole } = {}) {
 
   /**
    * A leave or delete the server could not answer: offer to leave on this device only (a server gone for good must
-   * not keep the phone in its group). Resolves true when the phone left.
+   * not keep the phone in its group). This phone offline: only «اتصل بالإنترنت ثم حاول» (the server may be fine).
+   * A main that knows of no other main is told the group stays without one. Resolves true when answered here.
    */
   async function offerLocalLeave(err) {
     if (!sync.UNREACHABLE_CODES.includes(err?.code)) return false;
-    const ok = await confirmDialog({ title: TEXT.leave, message: TEXT.leaveLocalConfirm, confirmLabel: TEXT.leaveLocal, danger: true });
+    if (err.code === 'offline') { toast(TEXT.goOnline, 'error'); return true; }
+    const soleMain = st?.role === 'main' && !(devices || []).some((d) => !d.me && d.role === 'main');
+    const message = soleMain ? `${TEXT.leaveLocalConfirm} ${TEXT.leaveLocalSoleMain}` : TEXT.leaveLocalConfirm;
+    const ok = await confirmDialog({ title: TEXT.leave, message, confirmLabel: TEXT.leaveLocal, danger: true });
     if (!ok) return true; // answered: no second message
     try {
       await api.leaveLocally();
@@ -649,7 +658,6 @@ export function syncPanel({ onRole } = {}) {
   function devicesCard() {
     const list = h('div', { class: 'sync-devices', 'data-sync-devices': '' }, h('p', { class: 'muted' }, 'جارٍ تحميل الأجهزة…'));
     async function load() {
-      let devices;
       try { devices = await api.listDevices(); } catch (err) {
         if (err?.code === 'forbidden') { failed(err); return; }
         mount(list, h('div', { class: 'notice' }, icon('offline', 18), h('span', { class: 'grow' }, 'تعذّر تحميل قائمة الأجهزة — تحقق من الإنترنت'),
@@ -663,7 +671,7 @@ export function syncPanel({ onRole } = {}) {
           h('span', { class: 'sync-device-icon', 'aria-hidden': 'true' }, icon('device', 20)),
           h('span', { class: 'list-main' },
             h('span', { class: 'list-title' }, h('bdi', null, d.name), d.me ? h('span', { class: 'muted' }, ' (هذا الجهاز)') : null),
-            h('span', { class: 'list-sub' }, d.lastSeen ? `آخر مزامنة: ${timeAgo(d.lastSeen, api.now())}` : 'لم يتزامن بعد')),
+            h('span', { class: 'list-sub' }, d.lastSeen ? `آخر ظهور: ${timeAgo(d.lastSeen, api.now())}` : 'لم يتزامن بعد')),
           h('span', { class: 'list-end' },
             h('span', { class: ['badge', d.role === 'main' ? 'badge-gold' : 'badge-muted'], 'data-role': d.role }, d.role === 'main' ? TEXT.main : TEXT.member))),
         d.me ? null : h('div', { class: 'sync-device-actions' },

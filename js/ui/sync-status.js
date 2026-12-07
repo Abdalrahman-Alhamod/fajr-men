@@ -20,7 +20,8 @@ export const SYNC_TEXT = Object.freeze({
 
 /** @typedef {import('../data/sync.js').SyncStatus} SyncStatus */
 
-const failed = (s) => !!s.error && s.error !== 'offline' && s.error !== 'too_large' && s.error !== 'removed';
+const NOT_FAILED = new Set(['offline', 'too_large', 'removed', 'group_deleted']);
+const failed = (s) => !!s.error && !NOT_FAILED.has(s.error);
 
 /**
  * The main status line: «آخر مزامنة: قبل دقيقتين», offline, failed, running; '' when sync is off.

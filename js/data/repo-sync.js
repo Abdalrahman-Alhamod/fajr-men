@@ -82,7 +82,7 @@ export async function getSyncState() {
  * until dismissed or until a new state is stored. A patch that turns a main into a member seeds the group's reset
  * (meta `group-reset`) from the local resetAt.
  * @param {Partial<import('../types.js').SyncState>|null} patch
- * @param {{ended?: 'removed'}} [opts]
+ * @param {{ended?: 'removed'|'group_deleted'}} [opts]
  * @returns {Promise<void>}
  */
 export async function setSyncState(patch, { ended } = {}) {
@@ -118,7 +118,7 @@ export async function setSyncState(patch, { ended } = {}) {
 
 /**
  * Why sync ended without the user leaving (the server removed this device or its group), or null.
- * @returns {Promise<{reason: 'removed', at: number}|null>}
+ * @returns {Promise<{reason: 'removed'|'group_deleted', at: number}|null>}
  */
 export async function getSyncEnded() {
   const row = await I.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').get(ENDED)));

@@ -167,6 +167,17 @@ test('sync tab (off): the removal note is shown until «حسناً»', async () 
   });
 });
 
+test('sync tab (off): a deleted group has its own note (final #11)', async () => {
+  const api = stubApi({ status: { state: 'off', lastSyncAt: null, pending: 0, error: 'group_deleted' } });
+  await withPanel(api, async (panel) => {
+    const note = panel.querySelector('[data-sync-removed]');
+    assert(note, 'note');
+    assertEqual(note.querySelector('.grow').textContent, 'حُذفت مزامنة هذا المسجد — البيانات باقية على هذا الجهاز');
+    note.querySelector('button').click();
+    await waitFor(() => api.calls.some((c) => c[0] === 'dismiss'), 'dismissSyncEnded');
+  });
+});
+
 // ---------- creating ----------
 
 test('sync tab (creating): name required; the recovery sheet comes as soon as the group exists, the upload goes on', async () => {
@@ -285,7 +296,7 @@ test('sync tab (on, main): devices with roles and last sync, remove and promote 
     assert(panel.textContent.includes('الأجهزة'), 'devices title');
     const rows = [...list.querySelectorAll('[data-device]')];
     assertEqual(rows.map((r) => r.querySelector('[data-role]').textContent), ['رئيسي', 'مشرف']);
-    assert(rows[1].textContent.includes('آخر مزامنة: قبل ٥ دقائق'), 'last sync of a device');
+    assert(rows[1].textContent.includes('آخر ظهور: قبل ٥ دقائق'), 'last seen of a device (the server notes it hourly)');
     assert(!rows[0].querySelector('[data-act]'), 'no actions on this device');
     assertEqual(texts(rows[1]), ['جعله رئيسياً', 'إزالة']);
     rows[1].querySelector('[data-act="remove"]').click();
@@ -376,6 +387,46 @@ test('sync tab: a leave or delete the server cannot answer offers «الخروج
     dlg.querySelector('[data-action="confirm"]').click();
     await waitFor(() => !openModal() && document.querySelector('#toasts')?.textContent.includes(LIFECYCLE_TEXT.rate_limited), 'toast only');
     assert(!api.calls.some((c) => c[0] === 'local'));
+  });
+});
+
+test('sync tab (final #12): offline, the leave says «اتصل بالإنترنت ثم حاول» and offers nothing; a sole main is warned', async () => {
+  const err = (code, message) => Object.assign(new Error(message), { code });
+  // This phone offline: no local-leave offer.
+  const off = stubApi({ state: MAIN, leaveGroup: async () => { throw err('offline', LIFECYCLE_TEXT.unreachable); }, leaveLocally: async () => { off.calls.push(['local']); } });
+  await withPanel(off, async (panel) => {
+    panel.querySelector('[data-act="sync-leave"]').click();
+    (await waitFor(openModal, 'confirm')).querySelector('[data-action="confirm"]').click();
+    await waitFor(() => !openModal() && document.querySelector('#toasts')?.textContent.includes('اتصل بالإنترنت ثم حاول'), 'go-online toast');
+    assert(!off.calls.some((c) => c[0] === 'local'), 'no local leave');
+  });
+  // The server is gone and this is the only main: the offer says the group stays without one.
+  const sole = stubApi({ state: MAIN, deleteGroup: async () => { throw err('unreachable', LIFECYCLE_TEXT.unreachable); } });
+  await withPanel(sole, async (panel) => {
+    await waitFor(() => panel.querySelector('.sync-device-list'), 'devices listed');
+    panel.querySelector('[data-act="sync-delete"]').click();
+    (await waitFor(openModal, 'confirm')).querySelector('[data-action="confirm"]').click();
+    const dlg = await waitFor(() => openModal()?.textContent.includes('الخروج من المزامنة على هذا الجهاز فقط') && openModal(), 'local offer');
+    assert(dlg.textContent.includes('هذا الجهاز هو الرئيسي الوحيد'), 'sole-main warning');
+    assert(dlg.textContent.includes('رمز الاسترداد'), 'the recovery code is the way back');
+    dlg.querySelector('[data-action="cancel"]').click();
+  });
+  // Another main is known: no warning.
+  const two = stubApi({
+    state: MAIN,
+    deleteGroup: async () => { throw err('unreachable', LIFECYCLE_TEXT.unreachable); },
+    listDevices: async () => [
+      { id: 'd1', name: 'جوال الإمام', role: 'main', joinedAt: NOW - 1e7, lastSeen: NOW, me: true },
+      { id: 'd3', name: 'جوال المؤذن', role: 'main', joinedAt: NOW - 1e6, lastSeen: NOW, me: false },
+    ],
+  });
+  await withPanel(two, async (panel) => {
+    await waitFor(() => panel.querySelector('.sync-device-list'), 'devices listed');
+    panel.querySelector('[data-act="sync-delete"]').click();
+    (await waitFor(openModal, 'confirm')).querySelector('[data-action="confirm"]').click();
+    const dlg = await waitFor(() => openModal()?.textContent.includes('الخروج من المزامنة على هذا الجهاز فقط') && openModal(), 'local offer');
+    assert(!dlg.textContent.includes('الرئيسي الوحيد'), 'no warning');
+    dlg.querySelector('[data-action="cancel"]').click();
   });
 });
 

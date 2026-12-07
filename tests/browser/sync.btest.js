@@ -296,7 +296,7 @@ test('sync (review focus 5): 403 removed turns sync off, keeps the data and repo
   } finally { await cleanup(); }
 });
 
-test('sync: a deleted group (404 no_group) turns sync off like a removal', async () => {
+test('sync: a deleted group (404 no_group) turns sync off like a removal, with its own notice (final #11)', async () => {
   try {
     const s = await setup();
     await s.device('B');
@@ -304,7 +304,10 @@ test('sync: a deleted group (404 no_group) turns sync off like a removal', async
     const res = await sync.syncNow({ reason: 'manual' });
     assertEqual(res.error, 'no_group');
     assertEqual(await repo.getSyncState(), null);
-    assertEqual([sync.syncStatus().state, sync.syncStatus().error], ['off', 'removed']);
+    assertEqual([sync.syncStatus().state, sync.syncStatus().error], ['off', 'group_deleted']);
+    assertEqual((await repo.getSyncEnded()).reason, 'group_deleted');
+    await sync.dismissSyncEnded();
+    assertEqual(sync.syncStatus().error, null);
   } finally { await cleanup(); }
 });
 
@@ -712,7 +715,7 @@ test('sync (r1 #4): the removal survives a reload until dismissed; a new group c
     await s.enable('B');
     s.fake.deleteGroup(s.group);
     assertEqual((await sync.syncNow({ reason: 'manual' })).error, 'no_group');
-    assertEqual((await repo.getSyncEnded()).reason, 'removed');
+    assertEqual((await repo.getSyncEnded()).reason, 'group_deleted');
     await s.enable('B');
     assertEqual(await repo.getSyncEnded(), null);
   } finally { await cleanup(); }
@@ -899,29 +902,28 @@ test('lifecycle: joining a phone with its own students merges both sets; two equ
   } finally { await cleanup(); }
 });
 
-test('lifecycle: an expired invite is refused (on this phone, and by the server)', async () => {
+test('lifecycle: an expired invite is refused by the server; the joining phone\'s clock does not decide (final #8)', async () => {
   try {
     let serverNow = Date.now();
     const l = await lifecycle({ fake: { now: () => serverNow } });
     await l.use('A');
     await sync.createGroup({ server: SERVER, deviceName: 'أ' });
     const inv = await sync.createInvite();
-    const st = await repo.getSyncState();
-    // Client side: the code's expiry has passed; the server is not asked.
-    sync.startSync({ fetch: l.fake.fetch, now: () => Date.now() + 11 * 60_000, triggers: false });
+    // The server's clock is past the expiry: refused, nothing stored.
     await l.use('B');
-    l.fake.resetCounts();
-    await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), MSG.expired, 'invite_expired');
-    assertEqual(l.fake.calls.length, 0, 'no request');
-    assertEqual(await repo.getSyncState(), null);
-    // Server side: this phone's clock is behind; the server's is past the expiry.
     sync.startSync({ fetch: l.fake.fetch, triggers: false });
     serverNow += 11 * 60_000;
     await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), MSG.expired, 'invite_expired');
     assertEqual(await repo.getSyncState(), null);
-    // A code whose expiry is already past on this phone even though the server would accept it.
-    const forged = encodeInvite({ server: SERVER, group: st.group, secret: 'x', key: st.dataKey, expiresAt: Date.now() - 1 });
-    await rejects(sync.joinWithCode(forged, { deviceName: 'ب' }), MSG.expired, 'invite_expired');
+    // A fresh code on a phone whose clock is 11 minutes ahead: the server still accepts it, so does the phone.
+    await l.use('A');
+    const inv2 = await sync.createInvite();
+    await l.use('B');
+    sync.startSync({ fetch: l.fake.fetch, now: () => Date.now() + 22 * 60_000, triggers: false });
+    l.fake.resetCounts();
+    const res = await sync.joinWithCode(inv2.code, { deviceName: 'ب' });
+    assertEqual(res.role, 'member');
+    assert(l.fake.calls.some((c) => c.path === '/v1/join'), 'the server was asked');
   } finally { await cleanup(); }
 });
 
@@ -1216,5 +1218,26 @@ test('sync (final #3): a mosque logo of a few hundred KB fits the setting cap an
     assert((await sync.syncNow({ reason: 'manual' })).ok);
     const logo = (await repo.getSettings()).mosqueLogo;
     assert(logo instanceof Blob && logo.size === bytes.length, 'the logo arrived');
+  } finally { await cleanup(); }
+});
+
+test('sync (final #9): the device list is asked for on the first run, on manual runs, every 6th run and after a forbidden push', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    const asks = () => s.fake.calls.filter((c) => c.path === '/v1/devices').length;
+    for (let i = 0; i < 7; i++) assert((await sync.syncNow({ reason: 'periodic' })).ok, `run ${i + 1}`);
+    assertEqual(asks(), 2, 'the first and the 7th of seven automatic runs');
+    await sync.syncNow({ reason: 'manual' });
+    assertEqual(asks(), 3, 'a manual run asks');
+    // Demoted behind its back, the main pushes a reset: the server refuses it, the role is learned right away.
+    s.fake.setRole(s.devs.A.token, 'member');
+    await sync.syncNow({ reason: 'periodic' });
+    await repo.resetAttendance();
+    const before = asks();
+    const res = await sync.syncNow({ reason: 'periodic' });
+    assertEqual(res.ok, false);
+    assertEqual(asks(), before + 1, 'asked after the refusal');
+    assertEqual((await repo.getSyncState()).role, 'member');
   } finally { await cleanup(); }
 });

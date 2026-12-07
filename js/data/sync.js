@@ -13,7 +13,7 @@
 //   5. push once more when the outbox is not empty (keys the apply queued, scans made meanwhile), so a run ends
 //      converged.
 // Failures: offline waits for `online` (no backoff); 401 / 403 removed / 404 no_group turn sync off, keep the
-// data and leave a "removed" marker (it survives a reload until dismissSyncEnded or a new group); a push the server
+// data and leave a "removed" (or "group_deleted") marker (it survives a reload until dismissSyncEnded or a new group); a push the server
 // refuses for its content (403 forbidden, 413, 422, 507) keeps its rows queued but never stops the pull, and the run
 // reports `unknown`; a row over the server's cap is dropped from the outbox and noted (status `too_large`, kept
 // until dismissed); a member never pushes `reset:` (main only). Anything else backs off 30 s, 2 min, then 10 min
@@ -22,7 +22,8 @@
 // Triggers (startSync): app start, `online`, back to visible, 20 s after the last local write (the `fajr:outbox`
 // event repo.js dispatches whenever a transaction queues keys; the ones applyRemote causes are ignored) and every
 // 5 min while visible. While a retry is pending, only `online` and manual runs bypass it.
-// Each run also asks for the device list once, to learn this device's role when another main changed it.
+// A run also asks for the device list, to learn this device's role when another main changed it: the first run after
+// start, every manual run, every 6th run otherwise, and right after the server refused a push as forbidden.
 // The group lifecycle (create, join, invite, devices, recovery, leave) is at the end of this file.
 // Nothing here logs: tokens, keys and payloads never reach the console.
 
@@ -39,6 +40,7 @@ const STALE = 2 * 60_000;
 const BACKOFF = [30_000, 2 * 60_000, 10 * 60_000];
 const LOCK = 'fajr-sync';
 const ENVELOPE = '{"rows":[]}'.length;
+const ROLE_EVERY = 6;
 
 /**
  * @typedef {object} SyncResult
@@ -54,8 +56,9 @@ const ENVELOPE = '{"rows":[]}'.length;
  * @property {'off'|'idle'|'running'|'error'} state
  * @property {number|null} lastSyncAt  end of the last successful run (epoch ms)
  * @property {number} pending          outbox entries
- * @property {string|null} error       the last run's SyncResult error; with sync off 'removed' until dismissed
- *   (dismissSyncEnded); with no run error, 'too_large' while dropped records are not dismissed
+ * @property {string|null} error       the last run's SyncResult error; with sync off 'removed' (this device) or
+ *   'group_deleted' (the whole group) until dismissed (dismissSyncEnded); with no run error, 'too_large' while
+ *   dropped records are not dismissed
  */
 
 const defaults = () => ({
@@ -84,6 +87,7 @@ const listeners = new Set();
 let channel = null;
 let otherBusyUntil = 0;
 let uploadProgress = null; // (acked: number) => void while a create/join uploads this phone's data
+let roleRuns = 0; // runs since the role was last asked for (0: the next run asks)
 
 // ---------- status ----------
 
@@ -110,9 +114,11 @@ async function refresh() {
     state: st ? phase : 'off',
     lastSyncAt: st?.lastPullAt ?? null,
     pending,
-    // Off: 'removed' while the server's removal is not dismissed (it survives a reload). On: the last run's error,
-    // else a pending notice that records were too large to send.
-    error: !st ? (ended ? 'removed' : null) : lastErr ?? (st.tooLarge ? 'too_large' : null),
+    // Off: 'removed' / 'group_deleted' while the server's ending is not dismissed (it survives a reload). On: the
+    // last run's error, else a pending notice that records were too large to send.
+    error: !st
+      ? (ended ? (ended.reason === 'group_deleted' ? 'group_deleted' : 'removed') : null)
+      : lastErr ?? (st.tooLarge ? 'too_large' : null),
   });
 }
 
@@ -128,7 +134,7 @@ function setPhase(p, err) {
  * @returns {Promise<void>}
  */
 export async function dismissSyncEnded() {
-  if (lastErr === 'removed') lastErr = null;
+  if (lastErr === 'removed' || lastErr === 'group_deleted') lastErr = null;
   try {
     await repo.clearSyncEnded();
     const st = await repo.getSyncState();
@@ -168,6 +174,7 @@ export function startSync(opts = {}) {
   deps = { ...defaults(), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) };
   started = true;
   failures = 0;
+  roleRuns = 0;
   phase = 'idle';
   lastErr = null;
   if (!(typeof navigator !== 'undefined' && navigator.locks?.request) && typeof BroadcastChannel === 'function') {
@@ -299,7 +306,11 @@ async function run(reason) {
     await noteTooLarge(state, push);
     // A refused push (403 forbidden, 413, 422, 507) never stops the pull: this device keeps receiving the group.
     await pullAll(o, keys, state, counts);
-    await learnRole(o, state);
+    if (roleRuns === 0 || reason === 'manual' || push.refused?.code === 'forbidden') {
+      await learnRole(o, state);
+      roleRuns = 0;
+    }
+    roleRuns = (roleRuns + 1) % ROLE_EVERY;
     if (!push.refused && (await repo.listOutbox()).length) {
       await pushAll(o, keys, state, counts, push);
       await noteTooLarge(state, push);
@@ -328,13 +339,14 @@ async function fail(e, state, counts) {
   if (e instanceof Stopped) { setPhase('idle', null); await refresh(); return { ok: false, ...counts }; }
   const code = e instanceof api.SyncError ? e.code : 'unknown';
   if (code === 'removed' || code === 'unauthorized' || code === 'no_group') {
+    const ended = code === 'no_group' ? 'group_deleted' : 'removed';
     clearRetry();
     failures = 0;
     try {
       const cur = await repo.getSyncState();
-      if (cur && cur.group === state.group && cur.token === state.token) await repo.setSyncState(null, { ended: 'removed' });
+      if (cur && cur.group === state.group && cur.token === state.token) await repo.setSyncState(null, { ended });
     } catch (_) { /* closed */ }
-    setPhase('idle', 'removed');
+    setPhase('idle', ended);
     await refresh();
     return { ok: false, ...counts, error: code === 'no_group' ? 'no_group' : 'removed' };
   }
@@ -634,7 +646,7 @@ export function joinWithCode(text, { deviceName, onProgress } = /** @type {any} 
   return exclusive(async () => {
     const code = parseSyncCode(text);
     if (!code) throw lifecycleError('invalid_code');
-    if (code.type === 'invite' && Number(code.expiresAt) < deps.now()) throw lifecycleError('invite_expired');
+    // An invite's expiry is checked by the server, whose clock decides (this phone's may be wrong).
     const name = cleanDeviceName(deviceName);
     await refuseSynced();
     await refuseDuplicates();
