@@ -31,11 +31,16 @@ function mergeList(local, incoming, onBoth) {
  * (run it as a preview first: the restore flow warns and makes a safeguard backup when they are not zero).
  * @param {{students?: object[], attendance?: import('../types.js').Attendance[], resetAt?: number|null}} local
  * @param {{students?: object[], attendance?: import('../types.js').Attendance[], resetAt?: number|null}} incoming
+ * @param {{resetRule?: (resetAt: number|null) => (rec: import('../types.js').Attendance) => boolean}} [opts]
+ *   `resetRule`: which records the reset drops (default: created before it). While synced the repository passes
+ *   core/sync-join resetDrops, the rule every phone of the group applies.
  * @returns {{students: object[], attendance: import('../types.js').Attendance[], resetAt: number|null,
  *   stats: {studentsAdded: number, studentsUpdated: number, attendanceAdded: number, attendanceUpdated: number,
  *     studentsRemoved: number, attendanceRemoved: number}}}
  */
-export function mergeData(local, incoming) {
+const createdBefore = (resetAt) => (rec) => resetAt != null && rec.createdAt < resetAt;
+
+export function mergeData(local, incoming, { resetRule = createdBefore } = {}) {
   const resets = [local.resetAt, incoming.resetAt].filter((v) => v != null);
   const resetAt = resets.length ? Math.max(...resets) : null;
 
@@ -50,8 +55,9 @@ export function mergeData(local, incoming) {
   const attendance = [];
   let attendanceAdded = 0;
   let attendanceUpdated = 0;
+  const dropped = resetRule(resetAt);
   for (const [id, rec] of a.byId) {
-    if (resetAt != null && rec.createdAt < resetAt) continue;
+    if (dropped(rec)) continue;
     attendance.push(rec);
     if (a.incomingOnly.has(id)) attendanceAdded++;
     else if (a.incomingWon.has(id)) attendanceUpdated++;

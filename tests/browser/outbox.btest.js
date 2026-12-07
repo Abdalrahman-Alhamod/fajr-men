@@ -643,7 +643,7 @@ test('outbox: on a member only the pulled group reset filters pulled days; none 
 
 // ---------- final review fixes ----------
 
-test('outbox: a card stub never wipes the real student; the kept record is pushed newer than the stub (final #2)', async () => {
+test('outbox: a card stub never wipes the real student; it is stamped below any real version (final #2, NB1)', async () => {
   try {
     await fresh();
     await syncOn();
@@ -656,15 +656,17 @@ test('outbox: a card stub never wipes the real student; the kept record is pushe
     assertEqual((await repo.getStudent('QQQQQQ')).fromCard, true, 'the stub is marked');
     const stub = await repo.readForPush('student:QQQQQQ');
     assertEqual(stub.payload.fromCard, true, 'the mark travels');
+    assertEqual(stub.updatedAt, 1, 'STUB_STAMP: the server keeps any real row over it');
     await repo.ackOutbox(await repo.listOutbox());
     await repo.applyRemote([{ kind: 'student', id: 'QQQQQQ', payload: real }]);
     const got = await repo.getStudent('QQQQQQ');
     assertEqual([got.name, got.parentPhone, got.halaqa, got.birthDate, got.registeredOn, got.fromCard], ['أحمد علي', '0991', 'أ', '2015-01-01', '2026-01-10', undefined]);
-    assertEqual(await keysOf(), ['student:QQQQQQ'], 'written back');
-    assert((await repo.readForPush('student:QQQQQQ')).updatedAt > stub.updatedAt, 'newer than the stub the server holds');
+    assertEqual(got.updatedAt, real.updatedAt, 'taken as pulled');
+    assertEqual(await keysOf(), [], 'nothing to write back: the real version is already newer than the stub');
     assertEqual((await repo.listAttendance()).map((r) => r.studentId), ['QQQQQQ'], 'the scan stays');
 
-    // the other way round: a phone with the real record pulls a newer stub
+    // the other way round: a phone with the real record pulls a stub stamped above it (a stub made before stubs were
+    // stamped STUB_STAMP): still kept, and written back newer than it
     await repo.ackOutbox(await repo.listOutbox());
     const mine = await repo.getStudent('QQQQQQ');
     const { photo: _p, ...plain } = mine;
@@ -756,5 +758,26 @@ test('outbox: a card stub replaced by a merged tombstone moves its scan to the s
     const m = await repo.getStudent('MMMMMM', { includeDeleted: true });
     assertEqual([m.deleted, m.mergedInto], [true, keep.id], 'stays merged');
     assertEqual((await repo.listAttendance()).map((r) => r.studentId), [keep.id], 'the scan is the survivor\'s');
+  } finally { await cleanup(); }
+});
+
+test('outbox: while synced a merge restore applies the group\'s reset rule (a later day survives a slow clock) (NB3)', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    const today = todayYmd();
+    const yesterday = addDays(today, -1);
+    const resetAt = at(yesterday, 22, 0).getTime();
+    const slow = resetAt - 30 * 60_000;
+    const entry = { time: '05:00', method: 'scan', deviceId: 'x', createdAt: slow, updatedAt: slow, deleted: false };
+    await repo.applyRemote([{ kind: 'day', id: today, payload: { date: today, entries: { [st.id]: entry } } },
+      { kind: 'day', id: yesterday, payload: { date: yesterday, entries: { [st.id]: entry } } }]);
+    const file = await repo.exportBackup();
+    file.settings.resetAt = resetAt;
+    const preview = await repo.previewMerge(file);
+    assertEqual(preview.attendanceRemoved, 1, 'the preview counts only yesterday');
+    await repo.importBackup(file, 'merge');
+    assertEqual((await repo.listAttendance()).map((r) => r.date), [today]);
   } finally { await cleanup(); }
 });

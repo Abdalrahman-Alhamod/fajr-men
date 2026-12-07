@@ -1241,3 +1241,61 @@ test('sync (final #9): the device list is asked for on the first run, on manual 
     assertEqual((await repo.getSyncState()).role, 'member');
   } finally { await cleanup(); }
 });
+
+test('sync (re-review NB1): a card stub never replaces the server\'s row; a lagging phone keeps the newer edit', async () => {
+  try {
+    const s = await setup();
+    const keyOf = async (id) => recordKey(await importKeys(s.dataKey), 'student', id);
+    // R2 adds the student; R1 pulls it (then lags).
+    await s.device('R2', 'main');
+    const st = await repo.createStudent({ name: 'أحمد علي', halaqa: 'أ', parentPhone: '0991', registeredOn: '2026-01-10' });
+    assert((await s.run('R2')).ok);
+    await s.device('R1');
+    assert((await s.run('R1')).ok);
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'أ');
+    // R2 edits the halaqa.
+    await s.use('R2');
+    await repo.updateStudent(st.id, { halaqa: 'ب' });
+    assert((await s.run('R2')).ok);
+    // A third phone scans the card before it has pulled the student: a stub stamped below any real version.
+    await s.device('S');
+    const clockBefore = Date.now();
+    const res = await repo.recordScan(`FAJR1|${st.id}|أحمد`);
+    assertEqual(res.status, 'created');
+    const stub = await repo.getStudent(st.id);
+    assertEqual([stub.fromCard, stub.updatedAt], [true, 1]);
+    assert(stub.createdAt >= clockBefore, 'createdAt is the real time');
+    assert((await s.run('S')).ok);
+    const key = await keyOf(st.id);
+    const row = s.fake.rows(s.group).find((r) => r.key === key);
+    assert(row.updatedAt > 1, 'the server kept the real row');
+    assertEqual((await repo.listOutbox()).length, 0, 'the refused stub is acked, not retried');
+    const repaired = await repo.getStudent(st.id);
+    assertEqual([repaired.halaqa, repaired.parentPhone, repaired.name, repaired.fromCard], ['ب', '0991', 'أحمد علي', undefined]);
+    assertEqual((await repo.listAttendance()).map((r) => r.studentId), [st.id], 'the scan stays');
+    // The lagging phone pulls: it ends with the newer edit, and nothing older is written back.
+    assert((await s.run('R1')).ok);
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'ب');
+    assertEqual(s.fake.rows(s.group).find((r) => r.key === key).updatedAt, row.updatedAt, 'no write-back over the edit');
+    await s.use('R2');
+    assert((await s.run('R2')).ok);
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'ب');
+  } finally { await cleanup(); }
+});
+
+test('sync (re-review NB1): an edit of a stub gets a normal stamp and clears the mark; the clock is not pulled back', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    await repo.recordScan('FAJR1|NNNNNN|نوح');
+    const stub = await repo.getStudent('NNNNNN');
+    assertEqual(stub.updatedAt, 1);
+    const t = Date.now();
+    const ed = await repo.updateStudent('NNNNNN', { halaqa: 'ج' });
+    assert(ed.updatedAt >= t && ed.fromCard === undefined, 'normal stamp, mark cleared');
+    const att = (await repo.listAttendance())[0];
+    assert(att.updatedAt >= stub.createdAt, 'the scan itself has a normal stamp');
+    assert((await s.run('A')).ok);
+    assertEqual((await repo.listOutbox()).length, 0);
+  } finally { await cleanup(); }
+});

@@ -496,11 +496,15 @@ Local-only settings (theme, sound, card layout, share options, `syncServer`, …
 - **Card stubs**: a card scanned on a phone that does not have the student yet creates one from the card's id and
   name, marked `fromCard: true` (cleared by any edit but a photo, by delete and by «دمج»). In the student join a
   stub never wins over a real version, whatever the stamps: a live one is kept as is, a deleted one comes back (as a
-  card scan revives it, registered on the stub's day), a merged one stays merged (the scan moves to the survivor);
-  the result gets `max + 1` so the server takes it over the stub.
+  card scan revives it, registered on the stub's day), a merged one stays merged (the scan moves to the survivor).
+  A stub is stamped `STUB_STAMP` (1), below every real version, so its push never replaces a row the server holds
+  (it is refused, acked, and the pulled real record repairs the stub); the hybrid clock is not involved and any
+  edit stamps normally. A stub stamped higher (made before this rule) still loses, and the kept version is
+  written back at `max + 1`.
 - **Reset rule** (`resetDrops`): a reset drops the attendance created before `resetAt` **and dated on or before the
-  reset's local day**, on the main and on every phone that pulls it; a scan from a later day survives a phone whose
-  clock is behind. (A backup merge keeps the plain `createdAt < resetAt` rule of invariant 5.)
+  reset's local day**, on the main and on every phone that pulls it, and in a merge restore (and its preview) while
+  synced; a scan from a later day survives a phone whose clock is behind. With sync off a merge restore keeps the
+  plain `createdAt < resetAt` rule of invariant 5.
 - **Same-name pairs** are derived (`duplicateGroups`), never stored. «دمج» (`repo.mergeStudents`): the earlier
   `createdAt` survives, the other becomes a tombstone with `mergedInto`, its attendance moves over (earliest time
   per day), its id joins `aliases`, empty fields are filled. A card of either id then records the survivor.
@@ -530,10 +534,10 @@ and a member cannot reset attendance.
 - Good rows that shared a batch with a refused row stay queued and are re-sent with it on the next run.
 - Members follow the group's reset; only a main pushes `reset:`.
 - Same-name pairs wait for a main device's decision; until then both students count separately.
-- A leave or delete the server cannot answer (`UNREACHABLE_CODES`: unreachable, 5xx) offers «الخروج على هذا
-  الجهاز» (`sync.leaveLocally`: sync off on this device, data kept, no «removed» marker), with a warning when this
-  is a main that knows of no other main (the group then needs the recovery code); this phone offline only says
-  «اتصل بالإنترنت ثم حاول». The server keeps listing that device until a main removes it or the group is cleaned up.
+- A leave or delete the server cannot answer (`UNREACHABLE_CODES`: `unreachable`, `offline`, `server`/5xx) offers
+  «الخروج على هذا الجهاز» (`sync.leaveLocally`: sync off on this device, data kept, no «removed» marker) for the
+  server-gone codes, with a warning when this is a main that knows of no other main (the group then needs the
+  recovery code); for `offline` (this phone has no network) the tab only says «اتصل بالإنترنت ثم حاول». The server keeps listing that device until a main removes it or the group is cleaned up.
 - A reset made during a session can drop that day's scans from a phone whose clock is behind and that had not
   pulled the reset yet; the guide says to reset outside a session.
 - A member could push a `reset:` key disguised as kind `setting` before any reset exists, blocking later resets of

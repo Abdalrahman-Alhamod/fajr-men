@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canonical, pickNewer, joinAttendance, joinStudent, joinSetting, joinPhoto, joinReset, joinDay,
-  nextStamp, observeStamp, resetDrops,
+  nextStamp, observeStamp, resetDrops, STUB_STAMP,
 } from '../js/core/sync-join.js';
 import { todayYmd, addDays } from '../js/core/dates.js';
 
@@ -161,8 +161,9 @@ test('joinAttendance / joinStudent / joinDay: with spaced stamps every order rea
   const cases = [
     { join: joinAttendance, gen: spaced(genAttendance), ok: (vs) => !sandwich(vs) },
     // A card stub that loses to an older real version gives it a write-back stamp above the stub's, which can also
-    // put it above a newer real version: the content then depends on the order (in practice the stub's phone pulls
-    // only the server's latest version, so this does not happen). Checked without stubs.
+    // put it above a newer real version: the content then depends on the order. The app avoids it by stamping every
+    // stub STUB_STAMP (1), below any real version, so a stub never beats one (see the regression test below).
+    // Checked without stubs.
     { join: joinStudent, gen: spaced(genStudent), ok: (vs) => !vs.some((v) => v.fromCard) },
     { join: joinDay,
       gen: () => {
@@ -311,4 +312,16 @@ test('resetDrops: created before the reset AND dated on or before its day (a slo
   assert.equal(drop({ date: day, createdAt: resetAt }), false, 'not before');
   assert.equal(drop({ date: addDays(day, 1), createdAt: resetAt - 3_600_000 }), false, 'a later day from a phone whose clock is behind');
   assert.equal(resetDrops(null)({ date: day, createdAt: 0 }), false, 'no reset');
+});
+
+test('joinStudent (re-review NB1): a stub stamped STUB_STAMP never makes a lagging phone overwrite a newer edit', () => {
+  assert.equal(STUB_STAMP, 1);
+  const base = { id: 'S1', name: 'أحمد علي', parentPhone: '0991', birthDate: '', registeredOn: '2026-01-10', createdAt: 1, deleted: false };
+  const r1 = { ...base, halaqa: 'أ', updatedAt: 100 }; // a lagging phone
+  const r2 = { ...base, halaqa: 'ب', updatedAt: 300 }; // the newer edit, the server's row
+  const stub = { id: 'S1', name: 'أحمد', parentPhone: '', birthDate: '', halaqa: '', registeredOn: '2026-02-01', createdAt: 500, updatedAt: STUB_STAMP, deleted: false, fromCard: true };
+  const atR1 = joinStudent(r1, stub);
+  assert.deepEqual(atR1, r1, 'the lagging phone keeps its version as is: no write-back above the newer edit');
+  assert.deepEqual(joinStudent(r2, atR1), r2, 'the newer edit survives');
+  assert.deepEqual(joinStudent(stub, r2), r2, 'the stub\'s phone takes the real record as pulled');
 });

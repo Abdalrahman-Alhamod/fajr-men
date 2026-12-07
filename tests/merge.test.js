@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeData } from '../js/core/merge.js';
+import { resetDrops } from '../js/core/sync-join.js';
+import { todayYmd, addDays } from '../js/core/dates.js';
 
 const st = (o) => ({ id: 's1', name: 'A', photo: null, parentPhone: '', birthDate: '', halaqa: 'h', registeredOn: '2026-01-10', createdAt: 1, updatedAt: 100, deleted: false, deviceId: 'd', ...o });
 const at = (o) => ({ id: 's1_2026-02-01', studentId: 's1', date: '2026-02-01', time: '05:00', method: 'scan', deviceId: 'd', createdAt: 500, updatedAt: 500, deleted: false, ...o });
@@ -100,4 +102,12 @@ test('preview: counts live local records a merge would remove or hide', () => {
   assert.deepEqual([r.stats.studentsRemoved, r.stats.attendanceRemoved], [0, 0]);
   r = mergeData(data({ students: [st()], attendance: [at()] }), data({ students: [st({ id: 's9' })] }));
   assert.deepEqual([r.stats.studentsRemoved, r.stats.attendanceRemoved], [0, 0]);
+});
+
+test('resetRule: while synced the reset keeps a later day created before it (slow clock), as sync does', () => {
+  const resetAt = new Date(2026, 1, 10, 22, 0).getTime();
+  const day = todayYmd(new Date(resetAt));
+  const recs = [at({ id: 's1_a', date: day, createdAt: resetAt - 60_000 }), at({ id: 's1_b', date: addDays(day, 1), createdAt: resetAt - 60_000 })];
+  assert.deepEqual(mergeData(data({ attendance: recs }), data({ resetAt })).attendance.map((r) => r.id), [], 'default: createdAt alone');
+  assert.deepEqual(mergeData(data({ attendance: recs }), data({ resetAt }), { resetRule: resetDrops }).attendance.map((r) => r.id), ['s1_b']);
 });

@@ -188,10 +188,15 @@ path.
   stamps: a live real version is kept as is (the stub's empty phone, halaqa and birth date never reach the other
   phones), a deleted one comes back to life registered on the stub's day (as a card scan revives it locally), a
   merged one stays merged and the scan moves to its survivor. The result is stamped `max + 1`. The join stays
-  commutative and idempotent; with a stub among three versions the content can depend on the order (the stub's
-  phone pulls only the server's latest version, so this does not arise in practice).
+  commutative and idempotent. A stub that beat a real version on stamps would be harmful: pushed with a fresh stamp
+  it would replace the server's newest real row, and a lagging phone still holding an older real version would
+  write that one back above another phone's newer edit. So a stub is stamped **`STUB_STAMP` (1)**, below every real
+  version: the server (newer strictly wins) refuses it whenever the group has the student, and the stub's phone
+  then pulls the real record and the join repairs it. Its `createdAt` stays the real time; any edit stamps normally
+  and clears the mark.
 - **Reset rule while synced:** a reset drops attendance created before `resetAt` **and dated on or before the
-  reset's local day**, so a later day's scan from a phone whose clock is behind survives. On the reset day itself
+  reset's local day**, so a later day's scan from a phone whose clock is behind survives. A merge restore on a synced
+  phone uses the same rule (`mergeData` with `resetRule: resetDrops`). On the reset day itself
   only `createdAt` decides: the guide says to reset outside a session.
 - **Pulled rows are validated** with the backup record rules (`isStudentRecord`, `isAttendanceRecord`); malformed
   students or day entries are skipped.

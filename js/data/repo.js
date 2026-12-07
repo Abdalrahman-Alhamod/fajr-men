@@ -12,7 +12,7 @@ import { newStudentId, isStudentId } from '../core/ids.js';
 import { parseStudentQr } from '../core/qr-payload.js';
 import { buildBackup, validateBackup, isLogoDataUrl, isPhotoDataUrl, MAX_LOGO_CHARS, cleanPhotoDisplay } from '../core/backup.js';
 import { mergeData } from '../core/merge.js';
-import { canonical, joinAttendance, nextStamp } from '../core/sync-join.js';
+import { canonical, joinAttendance, nextStamp, STUB_STAMP, resetDrops } from '../core/sync-join.js';
 import { planDayAttendance } from '../core/attendance.js';
 import { isValidCountryCode, cleanTemplates } from '../core/whatsapp.js';
 import { PER_IMAGE, cleanPerImage } from '../core/pages.js';
@@ -381,7 +381,12 @@ async function createIn(t, s, { name, photo, parentPhone, birthDate, halaqa, id,
     deleted: false,
     deviceId,
   };
-  if (fromCard) student.fromCard = true; // made from a card's id and name only (scan of an unknown card)
+  if (fromCard) {
+    // Made from a card's id and name only (scan of an unknown card): stamped below any real version (STUB_STAMP),
+    // so it never replaces another phone's record of the student. createdAt stays the real time.
+    student.fromCard = true;
+    student.updatedAt = STUB_STAMP;
+  }
   if (student.photo) student.photoAt = now; // the photo's own version (it syncs as a separate record)
   checkYmd(student.registeredOn);
   await req(store.put(student));
@@ -955,7 +960,8 @@ export async function previewMerge(obj) {
     resetAt: (await readSettingsIn(t)).resetAt,
   }));
   const incoming = { students: obj.students, attendance: obj.attendance, resetAt: obj.settings?.resetAt ?? null };
-  return mergeData(local, incoming).stats;
+  // While synced the reset rule is the group's (resetDrops), as in importBackup.
+  return mergeData(local, incoming, syncOn ? { resetRule: resetDrops } : undefined).stats;
 }
 
 function importTx(mode, incomingStudents, incomingAttendance, fileSettings, fileLogo) {
@@ -985,6 +991,8 @@ function importTx(mode, incomingStudents, incomingAttendance, fileSettings, file
       const merged = mergeData(
         { ...before, resetAt: local.resetAt },
         { students: incomingStudents, attendance: incomingAttendance, resetAt: member ? local.resetAt : fileSettings.resetAt ?? null },
+        // While synced, the reset rule every phone of the group applies (a later day's slow-clock scan stays).
+        sync.on ? { resetRule: resetDrops } : undefined,
       );
       ({ students, attendance, stats } = merged);
       if (sync.on) restampMerged(sync, before, students, attendance);

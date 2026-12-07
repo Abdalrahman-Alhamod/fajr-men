@@ -87,6 +87,13 @@ export function joinAttendance(a, b) {
 const isStub = (s) => s.fromCard === true;
 
 /**
+ * The `updatedAt` of a card stub: below every real version, so the server (newer strictly wins) never lets a stub
+ * replace a student another phone already pushed; the stub's phone then pulls the real record and the join repairs
+ * it. The stub's own push only lands when the group has no version of that student at all.
+ */
+export const STUB_STAMP = 1;
+
+/**
  * Two versions of one student (synced without `photo`): the newer wins, with its `registeredOn` and `mergedInto`;
  * the sorted union of `aliases` is kept, whichever side is a tombstone. A card stub (`fromCard`) never wins over a
  * real version, whatever the stamps: a live real version is kept as it is; a deleted one (not merged) comes back
