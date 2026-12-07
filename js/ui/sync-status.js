@@ -15,7 +15,7 @@ export const SYNC_TEXT = Object.freeze({
   offline: 'لا يوجد إنترنت — ستتم المزامنة تلقائياً لاحقاً',
   failed: 'تعذّرت المزامنة — ستُعاد المحاولة تلقائياً',
   never: 'لم تتم المزامنة بعد',
-  tooLarge: 'بعض بيانات يوم كبير لم تُرفع',
+  tooLarge: 'بعض البيانات كبيرة جداً ولم تُرفع',
 });
 
 /** @typedef {import('../data/sync.js').SyncStatus} SyncStatus */

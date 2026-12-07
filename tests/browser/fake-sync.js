@@ -31,7 +31,7 @@
 // are kept in clear, the device name is only trimmed. `pageSize` lowers MAX_PULL_ROWS so tests exercise the paging
 // loop.
 
-export const MAX_DATA = { photo: 64 * 1024, setting: 8 * 1024, student: 4 * 1024, day: 512 * 1024, reset: 1024 };
+export const MAX_DATA = { photo: 64 * 1024, setting: 512 * 1024, student: 4 * 1024, day: 512 * 1024, reset: 1024 };
 export const MAX_PUSH_ROWS = 200;
 export const MAX_BODY = 3 * 1024 * 1024;
 export const MAX_PULL_BYTES = 2 * 1024 * 1024;

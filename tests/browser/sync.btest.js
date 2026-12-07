@@ -677,7 +677,7 @@ test('sync (r1 #3): a row over the server cap is dropped from the outbox and not
   try {
     const s = await setup();
     await s.device('A', 'main');
-    await repo.saveSettings({ mosqueName: 'م'.repeat(6000) });
+    await repo.saveSettings({ mosqueName: 'م'.repeat(300_000) }); // sealed far over the 512 KB setting cap
     await repo.createStudent({ name: 'صالح' });
     const res = await sync.syncNow({ reason: 'manual' });
     assert(res.ok, 'the rest goes through');
@@ -1198,5 +1198,23 @@ test('lifecycle (T8 carries): the sole main leaving is refused with guidance; an
     await rejects(sync.leaveGroup(), sync.LIFECYCLE_TEXT.sole_main, 'last_main');
     assertEqual(sync.LIFECYCLE_TEXT.sole_main, 'أنت الجهاز الرئيسي الوحيد — اجعل جهازاً آخر رئيسياً أولاً، أو احذف مزامنة المسجد');
     assert(await repo.getSyncState(), 'still synced');
+  } finally { await cleanup(); }
+});
+
+test('sync (final #3): a mosque logo of a few hundred KB fits the setting cap and reaches the other phone', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    const bytes = new Uint8Array(200 * 1024);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7919) & 255;
+    await repo.saveSettings({ mosqueLogo: new Blob([bytes], { type: 'image/png' }) });
+    const res = await sync.syncNow({ reason: 'manual' });
+    assert(res.ok, 'synced');
+    assertEqual((await repo.getSyncState()).tooLarge || 0, 0, 'not dropped as too large');
+    assertEqual(sync.syncStatus().error, null);
+    await s.device('B');
+    assert((await sync.syncNow({ reason: 'manual' })).ok);
+    const logo = (await repo.getSettings()).mosqueLogo;
+    assert(logo instanceof Blob && logo.size === bytes.length, 'the logo arrived');
   } finally { await cleanup(); }
 });

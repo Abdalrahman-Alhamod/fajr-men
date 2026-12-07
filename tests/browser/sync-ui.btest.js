@@ -248,7 +248,7 @@ test('sync tab (on, member): status lines, «مزامنة الآن», no device 
     assert(panel.querySelector('[data-sync-pending]').hidden, 'nothing pending');
     api.emit({ state: 'idle', error: 'too_large' });
     await waitFor(() => !panel.querySelector('[data-sync-too-large]').hidden, 'too_large note');
-    assert(panel.querySelector('[data-sync-too-large]').textContent.includes('بعض بيانات يوم كبير لم تُرفع'));
+    assert(panel.querySelector('[data-sync-too-large]').textContent.includes('بعض البيانات كبيرة جداً ولم تُرفع'));
   });
   // The data tab of a member has no «تصفير الحضور».
   const name = 'sync-ui-' + crypto.randomUUID();

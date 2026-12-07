@@ -6,7 +6,9 @@ import { checkPow } from '../../js/core/pow.js';
 import { sha256Hex, randomSecret, b64urlEncode, b64urlDecode } from '../../js/core/sync-crypto.js';
 
 // ---- Limits ----
-export const MAX_DATA = { photo: 64 * 1024, setting: 8 * 1024, student: 4 * 1024, day: 512 * 1024, reset: 1024 };
+// A setting holds the mosque logo (a ≤ 512 px PNG as a data URL, sealed: about 1.8 × the PNG): 512 KB carries a PNG up
+// to about 290 KB. The other settings are a few hundred bytes.
+export const MAX_DATA = { photo: 64 * 1024, setting: 512 * 1024, student: 4 * 1024, day: 512 * 1024, reset: 1024 };
 export const MAX_PUSH_ROWS = 200;
 export const MAX_PULL_ROWS = 500;
 export const MAX_DEVICES = 20;

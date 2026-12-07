@@ -9,7 +9,7 @@
 export const MAX_PUSH_ROWS = 200;
 export const MAX_BODY = 3 * 1024 * 1024;
 /** Largest `data` per kind; a bigger row would make the server refuse its whole batch. */
-export const MAX_DATA = Object.freeze({ photo: 64 * 1024, setting: 8 * 1024, student: 4 * 1024, day: 512 * 1024, reset: 1024 });
+export const MAX_DATA = Object.freeze({ photo: 64 * 1024, setting: 512 * 1024, student: 4 * 1024, day: 512 * 1024, reset: 1024 });
 
 export const TIMEOUT = 60_000;
 

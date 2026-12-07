@@ -5,7 +5,9 @@ import { createD1, hasSqlite } from './d1-shim.js';
 import { solvePow } from '../../js/core/pow.js';
 import { sha256Hex } from '../../js/core/sync-crypto.js';
 
-const skip = hasSqlite ? false : 'node:sqlite is not available in this Node version; server tests skipped';
+const skip = hasSqlite ? false : 'node:sqlite is not available in this Node version (it needs Node 22.13 or later); server tests skipped';
+// node --test prints a skip reason only in its detailed report: say it where it is seen.
+if (skip) console.warn(`\n*** ${skip} ***\n`);
 const { handle, cleanup, ipKey } = hasSqlite ? await import('../../server/src/handler.js') : /** @type {any} */ ({});
 const SCHEMA = readFileSync(new URL('../../server/schema.sql', import.meta.url), 'utf8');
 
@@ -213,6 +215,9 @@ test('push validation: member reset forbidden, sizes, kinds, batch size', { skip
   assert.deepEqual(big.json, { error: 'too_large' });
   assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('p', 1, 'A'.repeat(64 * 1024), 'photo')] })).status, 200);
   assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('p', 2, 'A'.repeat(64 * 1024 + 1), 'photo')] })).status, 413);
+  // a setting carries the mosque logo: up to 512 KB sealed
+  assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('logo', 1, 'A'.repeat(300 * 1024), 'setting')] })).status, 200);
+  assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('logo', 2, 'A'.repeat(512 * 1024 + 1), 'setting')] })).status, 413);
   const many = Array.from({ length: 201 }, (_, i) => row(`k${i}`, 1));
   assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: many })).status, 413);
   assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: [row('x', 1, 'A', 'nope')] })).status, 422);
@@ -525,4 +530,12 @@ test('11. control and bidi override characters are stripped from device names', 
   assert.equal(list.json.devices.find((d) => d.me).name, 'جوال أبيمحمد');
   const empty = await call(env, 'POST', '/v1/join', { body: { group: g.group, secret: inv.secret, deviceName: '‮\u0000' }, ip: '10.30.0.2' });
   assert.equal(empty.status, 422);
+});
+
+test('the client batches by the same per-kind caps as the server', async () => {
+  const client = await import('../../js/data/sync-api.js');
+  const server = await import('../../server/src/handler.js');
+  assert.deepEqual({ ...client.MAX_DATA }, server.MAX_DATA);
+  assert.equal(client.MAX_BODY, server.MAX_BODY);
+  assert.equal(client.MAX_PUSH_ROWS, server.MAX_PUSH_ROWS);
 });
