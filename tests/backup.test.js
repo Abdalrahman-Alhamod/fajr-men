@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBackup, validateBackup, backupFileName, shouldRemindBackup, MAX_LOGO_CHARS, isLogoDataUrl } from '../js/core/backup.js';
+import { buildBackup, validateBackup, backupFileName, shouldRemindBackup, MAX_LOGO_CHARS, isLogoDataUrl, isStudentRecord, isAttendanceRecord } from '../js/core/backup.js';
 
 const valid = () => buildBackup({
   settings: { mosqueName: 'M', primaryCalendar: 'hijri', hijriOffset: 0, resetAt: null, deviceId: 'dev', lastBackupAt: 5 },
@@ -259,4 +259,27 @@ test('validateBackup: optional aliases (student ids) and mergedInto (student id 
   assert.equal(validateBackup(withStudent({ aliases: [42] })).error, corrupt);
   assert.equal(validateBackup(withStudent({ mergedInto: '' })).error, corrupt);
   assert.equal(validateBackup(withStudent({ mergedInto: 7 })).error, corrupt);
+});
+
+test('validateBackup: a card stub mark is optional and boolean (files of 1.1.x carry none and ignore it)', () => {
+  const v = valid();
+  const S = v.students[0];
+  assert.deepEqual(validateBackup({ ...v, students: [{ ...S, fromCard: true }] }), { ok: true });
+  assert.deepEqual(validateBackup({ ...v, students: [{ ...S, fromCard: false }] }), { ok: true });
+  assert.equal(validateBackup({ ...v, students: [{ ...S, fromCard: 'yes' }] }).error, 'الملف تالف');
+});
+test('isStudentRecord / isAttendanceRecord: the per-record rules of validateBackup (sync applies them to pulled rows)', () => {
+  const v = valid();
+  const S = v.students[0], A = v.attendance[0];
+  assert.equal(isStudentRecord(S), true);
+  assert.equal(isStudentRecord({ ...S, halaqa: 5 }), false);
+  assert.equal(isStudentRecord({ ...S, createdAt: 'x' }), false);
+  assert.equal(isStudentRecord({ ...S, deleted: 'no' }), false);
+  assert.equal(isStudentRecord({ ...S, aliases: ['!'] }), false);
+  assert.equal(isStudentRecord({ ...S, photo: 'data:image/svg+xml;base64,AAAA' }), false);
+  assert.equal(isStudentRecord(null), false);
+  assert.equal(isAttendanceRecord(A), true);
+  assert.equal(isAttendanceRecord({ ...A, id: 'other' }), false);
+  assert.equal(isAttendanceRecord({ ...A, createdAt: null }), false);
+  assert.equal(isAttendanceRecord({ ...A, deleted: 0 }), false);
 });

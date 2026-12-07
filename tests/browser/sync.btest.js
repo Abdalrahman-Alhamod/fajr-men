@@ -513,14 +513,14 @@ test('sync: triggers (start, online, visible, 20 s after a local write, every 5 
     assertEqual(pulls(), 5, 'visible');
     assertEqual(timers.delays(), [300_000]);
 
-    // Another device pushes a newer version of a local student with a later registration day: the join keeps our
-    // earlier day, so the apply writes back and queues it (its transaction dispatches fajr:outbox), which must not
-    // schedule a debounced run; the run pushes it itself.
+    // Another device pushes a newer card stub of a local student (it scanned the card before pulling him): the join
+    // keeps our real record, so the apply writes back and queues it (its transaction dispatches fajr:outbox), which
+    // must not schedule a debounced run; the run pushes it itself.
     const other = fake.addDevice(group, 'member');
     const { seal, importKeys, recordKey } = await import('../../js/core/sync-crypto.js');
     const keys = await importKeys(dataKey);
     const newer = Date.now() + 1000;
-    const old = { ...salem, name: 'سالم الجديد', registeredOn: '2099-01-01', updatedAt: newer };
+    const old = { ...salem, name: 'سالم الجديد', registeredOn: '2099-01-01', updatedAt: newer, fromCard: true };
     delete old.photo;
     const key = await recordKey(keys, 'student', salem.id);
     await fake.fetch(SERVER + 'v1/push', { method: 'POST', headers: { Authorization: 'Bearer ' + other.token },
@@ -537,7 +537,8 @@ test('sync: triggers (start, online, visible, 20 s after a local write, every 5 
     assertEqual(timers.delays(), [300_000], 'no debounce from the apply');
     assertEqual((await repo.listOutbox()).length, 0, 'pushed in the same run');
     assertEqual(fake.rows(group).find((r) => r.key === key).updatedAt > newer, true, 'the server holds the joined version');
-    assertEqual((await repo.getStudent(salem.id)).registeredOn, salem.registeredOn);
+    const kept = await repo.getStudent(salem.id);
+    assertEqual([kept.name, kept.registeredOn], [salem.name, salem.registeredOn]);
 
     sync.stopSync();
     assertEqual(timers.delays(), [], 'stop clears the timers');

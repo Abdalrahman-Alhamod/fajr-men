@@ -19,10 +19,10 @@
 
 import { _internal as I } from './repo.js';
 import { req } from './db.js';
-import { canonical, joinStudent, joinSetting, joinPhoto, joinReset, joinDay } from '../core/sync-join.js';
+import { canonical, joinStudent, joinSetting, joinPhoto, joinReset, joinDay, resetDrops } from '../core/sync-join.js';
 import { isValidYmd } from '../core/dates.js';
 import { isStudentId } from '../core/ids.js';
-import { isLogoDataUrl, isPhotoDataUrl, isPhotoDisplay, cleanPhotoDisplay } from '../core/backup.js';
+import { isLogoDataUrl, isPhotoDataUrl, isPhotoDisplay, cleanPhotoDisplay, isStudentRecord, isAttendanceRecord } from '../core/backup.js';
 import { isValidCountryCode, cleanTemplates } from '../core/whatsapp.js';
 import { isPerImage, cleanPerImage } from '../core/pages.js';
 import { isSocialLinks, cleanSocialLinks } from '../core/social.js';
@@ -236,8 +236,9 @@ export async function readForPush(key) {
 
 // ---------- pull ----------
 
-// A pulled item in the shape the joins use, checked (null: refused and skipped). Data URLs are decoded here,
-// before the write transaction.
+// A pulled item in the shape the joins use, checked (null: refused and skipped). Students and day entries follow
+// the rules of a backup file (core/backup isStudentRecord / isAttendanceRecord): a malformed one is never stored,
+// so a later backup always validates. Data URLs are decoded here, before the write transaction.
 function prepare(item) {
   if (!isObj(item) || !isObj(item.payload)) return null;
   const { kind, payload: p } = item;
@@ -247,18 +248,19 @@ function prepare(item) {
   }
   if (kind === 'student') {
     if (!isStudentId(id) || p.id !== id || typeof p.name !== 'string' || !p.name.trim()) return null;
-    if (!Number.isFinite(p.updatedAt) || !isValidYmd(p.registeredOn)) return null;
-    return { kind, key: `student:${id}`, id, rec: stripPhoto(p) };
+    const rec = stripPhoto(p);
+    return isStudentRecord(rec) ? { kind, key: `student:${id}`, id, rec } : null;
   }
   if (kind === 'day') {
     if (!isValidYmd(id) || p.date !== id || !isObj(p.entries)) return null;
     const entries = {};
     for (const [sid, raw] of Object.entries(p.entries)) {
-      if (!isObj(raw) || !isStudentId(sid) || !Number.isFinite(raw.updatedAt)) continue;
+      if (!isObj(raw) || !isStudentId(sid)) continue;
       // Pushed compact (no id/date/studentId); a full entry must agree with its place.
       if ((raw.studentId !== undefined && raw.studentId !== sid) || (raw.date !== undefined && raw.date !== id)
         || (raw.id !== undefined && raw.id !== `${sid}_${id}`)) continue;
-      entries[sid] = { ...raw, id: `${sid}_${id}`, studentId: sid, date: id };
+      const rec = { ...raw, id: `${sid}_${id}`, studentId: sid, date: id };
+      if (isAttendanceRecord(rec)) entries[sid] = rec;
     }
     // The pushed day's updatedAt (the server row's) when the caller passes it: the write-back must beat it.
     const at = Number.isFinite(item.updatedAt) ? item.updatedAt : 0;
@@ -402,6 +404,7 @@ export async function applyRemote(items) {
         await req(students.put(next));
         changed.add(it.key);
         if (!next.deleted) arrived.push(next.id);
+        else if (next.mergedInto) arrived.push(next.mergedInto); // a card stub replaced by a merged tombstone
       }
       if (arrived.length) await rekeyMergedIn(t, s, arrived, bump, written, changed);
 
@@ -429,12 +432,12 @@ export async function applyRemote(items) {
       if (stampsChanged) await req(meta.put(stamps));
       if (settingsChanged) await I.writeSettingsIn(t, settings);
 
-      // days, joined per entry; entries created before the reset are not taken (on a member: the group's reset).
-      const resetAt = member ? groupReset : settings.resetAt;
+      // days, joined per entry; entries the reset drops are not taken (on a member: the group's reset).
+      const resetDropped = resetDrops(member ? groupReset : settings.resetAt);
       for (const it of by('day')) {
         const incoming = {};
         for (const [sid, r] of Object.entries(it.day.entries)) {
-          if (resetAt == null || !(num(r.createdAt) < resetAt)) incoming[sid] = r;
+          if (!resetDropped(r)) incoming[sid] = r;
         }
         const incMax = Math.max(it.at, ...Object.values(it.day.entries).map((r) => r.updatedAt));
         const localRecs = await req(att.index('date').getAll(it.id));
@@ -498,14 +501,16 @@ export async function applyRemote(items) {
   return { changedKeys: [...changed].sort(), queuedKeys: queued.sort() };
 }
 
-// Hard-delete the attendance created before `resetAt` (the reset rule of core/merge).
+// Hard-delete the attendance the reset drops (core/sync-join resetDrops: created before it, dated on or before its
+// day).
 function deleteCreatedBefore(att, resetAt) {
+  const drops = resetDrops(resetAt);
   return new Promise((resolve, reject) => {
     const c = att.openCursor();
     c.onsuccess = () => {
       const cur = c.result;
       if (!cur) { resolve(); return; }
-      if (num(cur.value.createdAt) < resetAt) cur.delete();
+      if (drops(cur.value)) cur.delete();
       cur.continue();
     };
     c.onerror = () => reject(c.error);
@@ -513,11 +518,14 @@ function deleteCreatedBefore(att, resetAt) {
 }
 
 // Students that just arrived may be the survivors of merged tombstones whose cards were scanned before them (sync
-// on: recordScan records such a scan under the merged id instead of undoing the merge). Move that attendance now.
+// on: recordScan records such a scan under the merged id instead of undoing the merge), and a card stub may just
+// have been replaced by a merged tombstone (sync-join). Move that attendance to the (live) survivor now.
 async function rekeyMergedIn(t, s, arrived, bump, written, changed) {
-  const live = new Set(arrived);
+  const all = await req(t.objectStore('students').getAll());
+  const liveIds = new Set(all.filter((st) => !st.deleted).map((st) => st.id));
+  const live = new Set(arrived.filter((id) => liveIds.has(id)));
   const att = t.objectStore('attendance');
-  for (const st of await req(t.objectStore('students').getAll())) {
+  for (const st of all) {
     if (!st.deleted || !live.has(st.mergedInto)) continue;
     if (!(await req(att.index('studentId').getAll(st.id))).some((r) => !r.deleted)) continue;
     const before = written.length;

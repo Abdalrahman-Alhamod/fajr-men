@@ -25,6 +25,8 @@
  * @property {string|null} deviceId the device that made the last change
  * @property {string[]} [aliases]   ids of students merged into this one (their printed cards record this student)
  * @property {string|null} [mergedInto] on a tombstone: the student this one was merged into (spec §5.5)
+ * @property {boolean} [fromCard]   true on a student made by scanning a card this device did not know (id and name
+ *   only); cleared by any edit. While synced such a stub never replaces another device's real record (sync-join)
  * @property {number} [photoAt]     epoch ms (hybrid clock while synced) of the last photo change: the version of the
  *   photo, which syncs as its own record (`photo:<id>`); absent on students whose photo never changed since v2
  */

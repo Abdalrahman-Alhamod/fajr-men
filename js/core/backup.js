@@ -88,8 +88,7 @@ export function buildBackup({ settings = {}, students, attendance }, now = Date.
 
 /**
  * Validate a parsed backup file before anything is written: app id, version 1, settings types, every
- * student (id, name, registeredOn, timestamps, unique ids; optional halaqa/parentPhone/birthDate strings, photo a
- * base64 JPEG/PNG/WebP data URL; aliases an array of student ids, mergedInto a student id or null) and attendance record (id = studentId_date, unique).
+ * student (isStudentRecord, unique ids) and attendance record (isAttendanceRecord, unique ids).
  * @param {unknown} obj
  * @returns {{ok: true} | {ok: false, error: string}} error: an Arabic message for the user
  */
@@ -113,29 +112,53 @@ export function validateBackup(obj) {
     if (!isPerImage(st.studentsPerImage)) return bad;
     if (!isSocialLinks(st.socialLinks)) return bad;
   }
-  const str = (v) => typeof v === 'string' && v.length > 0;
-  const ymd = isValidYmd;
-  const common = (r) => Number.isFinite(r.updatedAt) && Number.isFinite(r.createdAt) && typeof r.deleted === 'boolean';
-  // Optional student fields: halaqa/parentPhone/birthDate are strings (or absent/null); a photo is absent/null or a
-  // base64 JPEG/PNG/WebP data URL (never SVG or anything else that could reach an <img> or a Blob type).
-  const optStr = (v) => v == null || typeof v === 'string';
-  const photoOk = (v) => v == null || isPhotoDataUrl(v);
   const ids = new Set();
   for (const s of obj.students) {
-    if (!s || typeof s !== 'object' || !str(s.id) || !str(s.name) || !ymd(s.registeredOn) || !common(s) || ids.has(s.id)) return bad;
-    if (!optStr(s.halaqa) || !optStr(s.parentPhone) || !optStr(s.birthDate) || !photoOk(s.photo)) return bad;
-    // A merge (spec §5.5): the survivor's old card ids, and the merged student's survivor.
-    if (s.aliases != null && !(Array.isArray(s.aliases) && s.aliases.every(isStudentId))) return bad;
-    if (s.mergedInto != null && !isStudentId(s.mergedInto)) return bad;
+    if (!isStudentRecord(s) || ids.has(s.id)) return bad;
     ids.add(s.id);
   }
   ids.clear();
   for (const r of obj.attendance) {
-    if (!r || typeof r !== 'object' || !str(r.studentId) || !ymd(r.date) || !common(r)) return bad;
-    if (r.id !== `${r.studentId}_${r.date}` || ids.has(r.id)) return bad;
+    if (!isAttendanceRecord(r) || ids.has(r.id)) return bad;
     ids.add(r.id);
   }
   return { ok: true };
+}
+
+const nonEmpty = (v) => typeof v === 'string' && v.length > 0;
+const stamps = (r) => Number.isFinite(r.updatedAt) && Number.isFinite(r.createdAt) && typeof r.deleted === 'boolean';
+// Optional student fields: halaqa/parentPhone/birthDate are strings (or absent/null); a photo is absent/null or a
+// base64 JPEG/PNG/WebP data URL (never SVG or anything else that could reach an <img> or a Blob type).
+const optStr = (v) => v == null || typeof v === 'string';
+
+/**
+ * One student as a backup file (and a pulled sync record) must hold it: id, name, registeredOn, timestamps and the
+ * deleted flag; optional halaqa/parentPhone/birthDate strings, photo a base64 JPEG/PNG/WebP data URL, aliases an
+ * array of student ids, mergedInto a student id or null, fromCard a boolean.
+ * @param {unknown} s
+ * @returns {boolean}
+ */
+export function isStudentRecord(s) {
+  if (!s || typeof s !== 'object' || !nonEmpty(s.id) || !nonEmpty(s.name) || !isValidYmd(s.registeredOn) || !stamps(s)) return false;
+  if (!optStr(s.halaqa) || !optStr(s.parentPhone) || !optStr(s.birthDate)) return false;
+  if (s.photo != null && !isPhotoDataUrl(s.photo)) return false;
+  // A merge (spec §5.5): the survivor's old card ids, and the merged student's survivor.
+  if (s.aliases != null && !(Array.isArray(s.aliases) && s.aliases.every(isStudentId))) return false;
+  if (s.mergedInto != null && !isStudentId(s.mergedInto)) return false;
+  // A card stub (made by a scan, sync-join). Older versions ignore the field.
+  if (s.fromCard != null && typeof s.fromCard !== 'boolean') return false;
+  return true;
+}
+
+/**
+ * One attendance record as a backup file (and a pulled sync record) must hold it: id = studentId_date, a valid
+ * date, timestamps and the deleted flag.
+ * @param {unknown} r
+ * @returns {boolean}
+ */
+export function isAttendanceRecord(r) {
+  return !!r && typeof r === 'object' && nonEmpty(r.studentId) && isValidYmd(r.date) && stamps(r)
+    && r.id === `${r.studentId}_${r.date}`;
 }
 
 /** settings.messageTemplates in a file: absent/null, or an object whose known keys hold strings ≤ 1000 chars. */

@@ -640,3 +640,121 @@ test('outbox: on a member only the pulled group reset filters pulled days; none 
     assert((await repo.listAttendance()).some((r) => r.studentId === 'BBBBBB'), 'a new group starts with no group reset');
   } finally { await cleanup(); }
 });
+
+// ---------- final review fixes ----------
+
+test('outbox: a card stub never wipes the real student; the kept record is pushed newer than the stub (final #2)', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const t0 = Date.now();
+    // the real record, made earlier on another phone
+    const real = { id: 'QQQQQQ', name: 'أحمد علي', parentPhone: '0991', birthDate: '2015-01-01', halaqa: 'أ', registeredOn: '2026-01-10', createdAt: t0 - 9e6, updatedAt: t0 - 9e6, deleted: false, deviceId: 'other' };
+    // this phone scans the card before pulling the student: a stub
+    const res = await repo.recordScan('FAJR1|QQQQQQ|أحمد');
+    assertEqual(res.status, 'created');
+    assertEqual((await repo.getStudent('QQQQQQ')).fromCard, true, 'the stub is marked');
+    const stub = await repo.readForPush('student:QQQQQQ');
+    assertEqual(stub.payload.fromCard, true, 'the mark travels');
+    await repo.ackOutbox(await repo.listOutbox());
+    await repo.applyRemote([{ kind: 'student', id: 'QQQQQQ', payload: real }]);
+    const got = await repo.getStudent('QQQQQQ');
+    assertEqual([got.name, got.parentPhone, got.halaqa, got.birthDate, got.registeredOn, got.fromCard], ['أحمد علي', '0991', 'أ', '2015-01-01', '2026-01-10', undefined]);
+    assertEqual(await keysOf(), ['student:QQQQQQ'], 'written back');
+    assert((await repo.readForPush('student:QQQQQQ')).updatedAt > stub.updatedAt, 'newer than the stub the server holds');
+    assertEqual((await repo.listAttendance()).map((r) => r.studentId), ['QQQQQQ'], 'the scan stays');
+
+    // the other way round: a phone with the real record pulls a newer stub
+    await repo.ackOutbox(await repo.listOutbox());
+    const mine = await repo.getStudent('QQQQQQ');
+    const { photo: _p, ...plain } = mine;
+    await repo.applyRemote([{ kind: 'student', id: 'QQQQQQ', payload: { ...plain, name: 'أحمد', parentPhone: '', halaqa: '', birthDate: '', fromCard: true, updatedAt: Date.now() + 5000 } }]);
+    const kept = await repo.getStudent('QQQQQQ');
+    assertEqual([kept.name, kept.parentPhone, kept.fromCard], ['أحمد علي', '0991', undefined]);
+    assertEqual(await keysOf(), ['student:QQQQQQ'], 'the real one goes back to the group');
+  } finally { await cleanup(); }
+});
+
+test('outbox: any edit but the photo clears the stub mark; delete and merge clear it too (final #2)', async () => {
+  try {
+    await fresh();
+    await repo.recordScan('FAJR1|RRRRRR|سعد');
+    await repo.recordScan('FAJR1|SSSSSS|خالد');
+    await repo.recordScan('FAJR1|TTTTTT|عمر');
+    await repo.updateStudent('RRRRRR', { photo: photoBlob() });
+    assertEqual((await repo.getStudent('RRRRRR')).fromCard, true, 'a photo alone keeps the mark');
+    await repo.updateStudent('RRRRRR', { halaqa: 'ب' });
+    assertEqual((await repo.getStudent('RRRRRR')).fromCard, undefined, 'an edit clears it');
+    await repo.deleteStudent('SSSSSS');
+    assertEqual((await repo.getStudent('SSSSSS', { includeDeleted: true })).fromCard, undefined, 'a delete is the user\'s');
+    await repo.renameHalaqa('ب', 'ج');
+    const { survivor, merged } = await repo.mergeStudents('RRRRRR', 'TTTTTT');
+    assertEqual([survivor.fromCard, merged.fromCard], [undefined, undefined]);
+    const backup = await repo.exportBackup();
+    const { validateBackup } = await import('../../js/core/backup.js');
+    assertEqual(validateBackup(backup), { ok: true });
+  } finally { await cleanup(); }
+});
+
+test('outbox: malformed pulled students and day entries are not stored, so a backup still validates (final #5)', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const now = Date.now();
+    const st = { id: 'UUUUUU', name: 'زيد', parentPhone: '', birthDate: '', halaqa: '', registeredOn: '2026-01-01', createdAt: now, updatedAt: now, deleted: false };
+    const day = addDays(todayYmd(), -1);
+    const e = { time: '05:00', method: 'scan', deviceId: 'x', createdAt: now, updatedAt: now, deleted: false };
+    await repo.applyRemote([
+      { kind: 'student', id: 'UUUUUU', payload: st },
+      { kind: 'student', id: 'VVVVVV', payload: { ...st, id: 'VVVVVV', name: 'بلا تاريخ', createdAt: undefined } },
+      { kind: 'student', id: 'WWWWWW', payload: { ...st, id: 'WWWWWW', name: 'حلقة رقم', halaqa: 7 } },
+      { kind: 'student', id: 'XXXXXX', payload: { ...st, id: 'XXXXXX', name: 'مدمج', aliases: ['!!'] } },
+      { kind: 'day', id: day, payload: { date: day, entries: {
+        UUUUUU: e, VVVVVV: { ...e, deleted: 'no' }, WWWWWW: { ...e, createdAt: 'x' },
+      } } },
+    ]);
+    assertEqual((await repo.listStudents({ includeDeleted: true })).map((s) => s.id), ['UUUUUU']);
+    assertEqual((await repo.listAttendance({ includeDeleted: true })).map((r) => r.studentId), ['UUUUUU']);
+    const { validateBackup } = await import('../../js/core/backup.js');
+    assertEqual(validateBackup(await repo.exportBackup()), { ok: true });
+  } finally { await cleanup(); }
+});
+
+test('outbox: a reset keeps a later day\'s scan from a phone whose clock is behind (final #6)', async () => {
+  try {
+    await fresh();
+    await syncOn({ role: 'member' });
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    const today = todayYmd();
+    const yesterday = addDays(today, -1);
+    // the main reset yesterday at 22:00
+    const resetAt = at(yesterday, 22, 0).getTime();
+    const slow = resetAt - 30 * 60_000; // this morning's scan, stamped by a phone whose clock is far behind
+    const entry = (createdAt) => ({ time: '05:00', method: 'scan', deviceId: 'x', createdAt, updatedAt: createdAt, deleted: false });
+    await repo.applyRemote([{ kind: 'day', id: today, payload: { date: today, entries: { [st.id]: entry(slow) } } }]);
+    await repo.applyRemote([{ kind: 'day', id: yesterday, payload: { date: yesterday, entries: { [st.id]: entry(slow) } } }]);
+    assertEqual((await repo.listAttendance()).length, 2);
+    await repo.applyRemote([{ kind: 'reset', id: '', payload: { resetAt } }]);
+    assertEqual((await repo.listAttendance()).map((r) => r.date), [today], 'yesterday\'s goes, today\'s stays');
+    // pulled after the reset: the same rule
+    const BB = 'BBBBBB';
+    await repo.applyRemote([{ kind: 'day', id: today, payload: { date: today, entries: { [BB]: entry(slow) } } },
+      { kind: 'day', id: yesterday, payload: { date: yesterday, entries: { [BB]: entry(slow) } } }]);
+    assertEqual((await repo.listAttendance()).filter((r) => r.studentId === BB).map((r) => r.date), [today]);
+  } finally { await cleanup(); }
+});
+
+test('outbox: a card stub replaced by a merged tombstone moves its scan to the survivor (final #2)', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const keep = await repo.createStudent({ name: 'أحمد علي', registeredOn: '2026-01-01' });
+    await repo.recordScan('FAJR1|MMMMMM|أحمد');
+    const t0 = Date.now() - 9e6;
+    const merged = { id: 'MMMMMM', name: 'أحمد', parentPhone: '', birthDate: '', halaqa: '', registeredOn: '2026-01-01', createdAt: t0, updatedAt: t0, deleted: true, mergedInto: keep.id };
+    await repo.applyRemote([{ kind: 'student', id: 'MMMMMM', payload: merged }]);
+    const m = await repo.getStudent('MMMMMM', { includeDeleted: true });
+    assertEqual([m.deleted, m.mergedInto], [true, keep.id], 'stays merged');
+    assertEqual((await repo.listAttendance()).map((r) => r.studentId), [keep.id], 'the scan is the survivor\'s');
+  } finally { await cleanup(); }
+});

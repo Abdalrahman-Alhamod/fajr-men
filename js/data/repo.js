@@ -354,7 +354,11 @@ async function checkUniqueName(store, name, exceptId) {
   if (all.some((s) => !s.deleted && s.id !== exceptId && nameKey(s.name) === key)) throw new Error(DUPLICATE_NAME);
 }
 
-async function createIn(t, s, { name, photo, parentPhone, birthDate, halaqa, id, registeredOn } = {}, now, { allowDuplicate = false } = {}) {
+// A student without the card-stub mark (sync-join: a stub made by a scan never wins over a real version). Every
+// edit by the user goes through it.
+const notStub = ({ fromCard: _f, ...rest }) => rest;
+
+async function createIn(t, s, { name, photo, parentPhone, birthDate, halaqa, id, registeredOn } = {}, now, { allowDuplicate = false, fromCard = false } = {}) {
   const store = t.objectStore('students');
   if (id != null) {
     if (!isStudentId(id)) throw new Error('رقم الطالب غير صالح');
@@ -377,6 +381,7 @@ async function createIn(t, s, { name, photo, parentPhone, birthDate, halaqa, id,
     deleted: false,
     deviceId,
   };
+  if (fromCard) student.fromCard = true; // made from a card's id and name only (scan of an unknown card)
   if (student.photo) student.photoAt = now; // the photo's own version (it syncs as a separate record)
   checkYmd(student.registeredOn);
   await req(store.put(student));
@@ -414,7 +419,8 @@ export function updateStudent(id, patch = {}) {
     const store = t.objectStore('students');
     const cur = await req(store.get(String(id)));
     if (!cur || cur.deleted) throw new Error(NOT_FOUND);
-    const next = { ...cur };
+    // Any change but the photo (its own record) makes the student real: a card stub no longer.
+    const next = Object.keys(patch).some((k) => k !== 'photo') ? notStub(cur) : { ...cur };
     if ('name' in patch) {
       next.name = checkName(patch.name);
       await checkUniqueName(store, next.name, cur.id);
@@ -451,7 +457,7 @@ function deleteStudentTx(id) {
     const cur = await req(students.get(String(id)));
     if (!cur) throw new Error(NOT_FOUND);
     const now = s.stamp(Date.now());
-    await req(students.put({ ...cur, deleted: true, updatedAt: now, deviceId }));
+    await req(students.put({ ...notStub(cur), deleted: true, updatedAt: now, deviceId }));
     s.queue(`student:${cur.id}`);
     const att = t.objectStore('attendance');
     const recs = await req(att.index('studentId').getAll(cur.id));
@@ -482,7 +488,7 @@ export function renameHalaqa(oldName, newName) {
     for (const s of await req(store.getAll())) {
       if (s.deleted || s.halaqa !== from) continue;
       now ??= sync.stamp(Date.now());
-      await req(store.put({ ...s, halaqa: to, updatedAt: now, deviceId }));
+      await req(store.put({ ...notStub(s), halaqa: to, updatedAt: now, deviceId }));
       sync.queue(`student:${s.id}`);
       n++;
     }
@@ -686,7 +692,7 @@ function recordScanTx(t0, today, parsed, nowDate, written) {
     let student = await resolveIn(students, parsed.id);
     let created = false;
     if (!student) {
-      student = await createIn(t, s, { id: parsed.id, name: parsed.name, registeredOn: today }, s.stamp(t0), { allowDuplicate: true });
+      student = await createIn(t, s, { id: parsed.id, name: parsed.name, registeredOn: today }, s.stamp(t0), { allowDuplicate: true, fromCard: true });
       created = true;
     } else if (student.deleted && student.mergedInto && s.on) {
       // A merged tombstone whose survivor has not arrived yet (pulled in a later page): reviving it would undo the
@@ -799,7 +805,7 @@ export async function mergeStudents(aId, bId) {
       const now = s.stamp(Date.now());
       const aliases = [...new Set([...(keep.aliases || []), gone.id, ...(gone.aliases || [])])]
         .filter((x) => x !== keep.id).sort();
-      const survivor = { ...keep, aliases, updatedAt: now, deviceId };
+      const survivor = { ...notStub(keep), aliases, updatedAt: now, deviceId };
       for (const k of ['parentPhone', 'birthDate', 'halaqa']) if (!survivor[k] && gone[k]) survivor[k] = gone[k];
       if (!(survivor.photo instanceof Blob) && gone.photo instanceof Blob) {
         survivor.photo = gone.photo;
@@ -807,7 +813,7 @@ export async function mergeStudents(aId, bId) {
         s.queue(`photo:${keep.id}`);
       }
       if (compareYmd(gone.registeredOn, survivor.registeredOn) < 0) survivor.registeredOn = gone.registeredOn;
-      const merged = { ...gone, deleted: true, mergedInto: keep.id, updatedAt: now, deviceId };
+      const merged = { ...notStub(gone), deleted: true, mergedInto: keep.id, updatedAt: now, deviceId };
       await req(students.put(survivor));
       await req(students.put(merged));
       s.queue(`student:${keep.id}`);

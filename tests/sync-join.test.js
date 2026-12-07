@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canonical, pickNewer, joinAttendance, joinStudent, joinSetting, joinPhoto, joinReset, joinDay,
-  nextStamp, observeStamp,
+  nextStamp, observeStamp, resetDrops,
 } from '../js/core/sync-join.js';
+import { todayYmd, addDays } from '../js/core/dates.js';
 
 // ---------- seeded generators ----------
 
@@ -32,6 +33,7 @@ const genStudent = () => {
     registeredOn: pick(['', '2026-01-01', '2026-02-01', '2026-03-01']), photoRev: pick([0, 1, 2]),
     createdAt: 10, updatedAt: pick(STAMPS), deleted: rnd() < 0.3, deviceId: pick(['d1', 'd2']),
   };
+  if (!s.deleted && rnd() < 0.3) s.fromCard = true; // made by a card scan on a phone that did not have the student
   const aliases = ['A1', 'B2', 'C3'].filter(() => rnd() < 0.4);
   if (aliases.length || rnd() < 0.5) s.aliases = aliases;
   if (s.deleted && rnd() < 0.5) s.mergedInto = pick(['S7', 'S8']);
@@ -158,7 +160,10 @@ test('joinAttendance / joinStudent / joinDay: with spaced stamps every order rea
   const spaced = (gen) => () => stamps().map((u) => ({ ...gen(), updatedAt: u }));
   const cases = [
     { join: joinAttendance, gen: spaced(genAttendance), ok: (vs) => !sandwich(vs) },
-    { join: joinStudent, gen: spaced(genStudent), ok: () => true },
+    // A card stub that loses to an older real version gives it a write-back stamp above the stub's, which can also
+    // put it above a newer real version: the content then depends on the order (in practice the stub's phone pulls
+    // only the server's latest version, so this does not happen). Checked without stubs.
+    { join: joinStudent, gen: spaced(genStudent), ok: (vs) => !vs.some((v) => v.fromCard) },
     { join: joinDay,
       gen: () => {
         const vs = [genDay(), genDay(), genDay()];
@@ -229,15 +234,43 @@ test('canonical: sorted keys at every level, arrays keep their order', () => {
   assert.equal(canonical({ b: 1, a: { d: [2, 1], c: null } }), '{"a":{"c":null,"d":[2,1]},"b":1}');
   assert.equal(canonical({ a: 1, u: undefined }), canonical({ a: 1 }));
 });
-test('joinStudent: newest wins, the earliest registeredOn and the sorted union of aliases', () => {
+test('joinStudent: newest wins with its registeredOn; the sorted union of aliases', () => {
   const st = (o) => ({ id: 'S1', name: 'A', registeredOn: '2026-02-01', createdAt: 1, updatedAt: 100, deleted: false, ...o });
   const r = joinStudent(st({ registeredOn: '2026-01-05', aliases: ['Z9'] }), st({ name: 'B', updatedAt: 200, aliases: ['B2'] }));
-  assert.deepEqual([r.name, r.registeredOn, r.aliases, r.updatedAt], ['B', '2026-01-05', ['B2', 'Z9'], 201]);
+  assert.deepEqual([r.name, r.registeredOn, r.aliases, r.updatedAt], ['B', '2026-02-01', ['B2', 'Z9'], 201]);
+  const later = joinStudent(st({ registeredOn: '2026-01-05' }), st({ registeredOn: '2026-03-01', updatedAt: 200 }));
+  assert.equal(later.registeredOn, '2026-03-01', 'the newest version decides, even when it moved the date later');
+  assert.equal(later.updatedAt, 200, 'nothing derived: no write-back stamp');
   const dead = st({ deleted: true, mergedInto: 'S2', updatedAt: 300 });
   const m = joinStudent(st({ updatedAt: 200 }), dead);
   assert.equal(m.mergedInto, 'S2', 'mergedInto on the winner is kept');
   assert.equal(m, dead);
-  assert.equal(joinStudent(st({ registeredOn: '' }), st({ updatedAt: 50 })).registeredOn, '2026-02-01', 'empty is not the minimum');
+});
+test('joinStudent: a card stub never wins over a real version, whatever the stamps; the result gets max + 1', () => {
+  const real = { id: 'S1', name: 'أحمد علي', parentPhone: '0991', halaqa: 'أ', birthDate: '2015-01-01', registeredOn: '2026-01-10', createdAt: 1, updatedAt: 100, deleted: false, aliases: ['B2'] };
+  const stub = { id: 'S1', name: 'أحمد', parentPhone: '', halaqa: '', birthDate: '', registeredOn: '2026-02-01', createdAt: 500, updatedAt: 500, deleted: false, fromCard: true };
+  for (const r of [joinStudent(real, stub), joinStudent(stub, real)]) {
+    assert.deepEqual([r.name, r.parentPhone, r.halaqa, r.birthDate, r.registeredOn], ['أحمد علي', '0991', 'أ', '2015-01-01', '2026-01-10']);
+    assert.equal(r.fromCard, undefined, 'the real record has no stub mark');
+    assert.deepEqual(r.aliases, ['B2']);
+    assert.equal(r.updatedAt, 501, 'newer than both: the server takes it over the stub');
+    assert.deepEqual(joinStudent(r, stub), r, 'stable');
+    assert.deepEqual(joinStudent(r, real), r, 'stable');
+  }
+  // two stubs, or a stub and a real tombstone: the usual order
+  const stub2 = { ...stub, name: 'أحمد ع', updatedAt: 600 };
+  assert.equal(joinStudent(stub, stub2), stub2);
+  // a deleted student whose card is scanned comes back with his details, registered on the scan day
+  const dead = { ...real, deleted: true, updatedAt: 50 };
+  const d = joinStudent(stub, dead);
+  assert.deepEqual([d.deleted, d.name, d.parentPhone, d.registeredOn, d.updatedAt, d.fromCard], [false, 'أحمد علي', '0991', '2026-02-01', 501, undefined]);
+  assert.deepEqual(joinStudent(dead, stub), d, 'commutative');
+  assert.deepEqual(joinStudent(d, dead), d);
+  assert.deepEqual(joinStudent(d, stub), d);
+  // a merged one stays merged (the scan moves to the survivor)
+  const merged = { ...dead, mergedInto: 'S2' };
+  const g = joinStudent(stub, merged);
+  assert.deepEqual([g.deleted, g.mergedInto, g.updatedAt], [true, 'S2', 501]);
 });
 test('joinSetting / joinPhoto / joinReset', () => {
   assert.equal(joinSetting({ key: 'k', value: 1, updatedAt: 1 }, { key: 'k', value: 2, updatedAt: 2 }).value, 2);
@@ -267,4 +300,15 @@ test('nextStamp: wall clock when ahead; still increases when the clock is behind
   assert.equal(s.last, 5001);
   observeStamp(s, 10);
   assert.equal(s.last, 5001, 'older stamps never move it back');
+});
+
+test('resetDrops: created before the reset AND dated on or before its day (a slow clock keeps later days)', () => {
+  const resetAt = new Date(2026, 1, 10, 6, 30).getTime();
+  const day = todayYmd(new Date(resetAt));
+  const drop = resetDrops(resetAt);
+  assert.equal(drop({ date: day, createdAt: resetAt - 1 }), true, 'same day, before');
+  assert.equal(drop({ date: addDays(day, -3), createdAt: resetAt - 1 }), true, 'earlier day');
+  assert.equal(drop({ date: day, createdAt: resetAt }), false, 'not before');
+  assert.equal(drop({ date: addDays(day, 1), createdAt: resetAt - 3_600_000 }), false, 'a later day from a phone whose clock is behind');
+  assert.equal(resetDrops(null)({ date: day, createdAt: 0 }), false, 'no reset');
 });
