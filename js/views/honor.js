@@ -79,6 +79,7 @@ export async function render(root, params = {}) {
     const go = await ensureSyncedBeforeSend({
       onSynced: async () => {
         [students, records] = await Promise.all([listStudents(), listAttendance()]);
+        refreshFilter();
         if (page.isConnected) paint();
       },
     });
@@ -106,7 +107,14 @@ export async function render(root, params = {}) {
     kind: state.kind, value: state.value, cal, offset, today,
     onChange: ({ kind, value }) => { state.kind = kind; state.value = value; paint(); },
   });
-  const filter = halaqaFilter(students, state.halaqa, (v) => { state.halaqa = v; paint(); });
+  const onFilter = (v) => { state.halaqa = v; paint(); };
+  let filter = halaqaFilter(students, state.halaqa, onFilter);
+  // After a sync: a halaqa that came with the pull joins the list (the selection is kept).
+  const refreshFilter = () => {
+    const next = halaqaFilter(students, state.halaqa, onFilter);
+    filter.replaceWith(next);
+    filter = next;
+  };
   const shareBtn = h('button', { type: 'button', class: 'btn btn-primary share-btn', onClick: () => share('images') }, icon('share'), 'مشاركة');
   const waBtn = waButton({ 'data-action': 'wa-share', onClick: () => share('wa') });
 

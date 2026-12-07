@@ -56,6 +56,7 @@ export async function render(root, params = {}) {
     const go = await ensureSyncedBeforeSend({
       onSynced: async () => {
         [students, records] = await Promise.all([listStudents(), listAttendance()]);
+        refreshFilter();
         if (!edit && page.isConnected) paint();
       },
     });
@@ -76,7 +77,14 @@ export async function render(root, params = {}) {
     onChange: () => { if (/^\d{4}-\d{2}-\d{2}$/.test(dateInput.value)) go(dateInput.value); },
   });
   const todayBtn = h('button', { type: 'button', class: 'btn btn-sm day-today', onClick: () => go(today) }, 'اليوم');
-  const filter = halaqaFilter(students, state.halaqa, (v) => { state.halaqa = v; if (edit) edit.paintList(); else paint(); });
+  const onFilter = (v) => { state.halaqa = v; if (edit) edit.paintList(); else paint(); };
+  let filter = halaqaFilter(students, state.halaqa, onFilter);
+  // After a sync: a halaqa that came with the pull joins the list (the selection is kept).
+  const refreshFilter = () => {
+    const next = halaqaFilter(students, state.halaqa, onFilter);
+    filter.replaceWith(next);
+    filter = next;
+  };
   const editBtn = h('button', {
     type: 'button', class: 'btn btn-sm day-edit-btn', 'data-action': 'edit-day', hidden: !students.length, onClick: () => openEdit(),
   }, icon('edit', 18), 'تعديل حضور هذا اليوم');

@@ -112,7 +112,14 @@ export async function render(root) {
       onClick: () => { if (state.mode !== m.id) { state.mode = m.id; paintPeriod(); paint(); } },
     }, m.label)));
   const periodHost = h('div', { class: 'report-period' });
-  const filter = halaqaFilter(students, state.halaqa, (v) => { state.halaqa = v; paint(); });
+  const onFilter = (v) => { state.halaqa = v; paint(); };
+  let filter = halaqaFilter(students, state.halaqa, onFilter);
+  // After a sync: a halaqa that came with the pull joins the list (the selection is kept).
+  const refreshFilter = () => {
+    const next = halaqaFilter(students, state.halaqa, onFilter);
+    filter.replaceWith(next);
+    filter = next;
+  };
   const excelBtn = h('button', { type: 'button', class: 'btn btn-primary report-excel', 'data-action': 'excel', onClick: onExport },
     icon('sheet'), 'تصدير Excel');
   const waBtn = waButton({ class: 'report-wa', 'data-action': 'wa-share', onClick: onWhatsApp });
@@ -163,6 +170,7 @@ export async function render(root) {
     onSynced: async () => {
       [students, records] = await Promise.all([listStudents(), listAttendance()]);
       pre = { sess: sessionDays(records), idx: presenceIndex(records) };
+      refreshFilter();
       if (page.isConnected) paint();
     },
   });

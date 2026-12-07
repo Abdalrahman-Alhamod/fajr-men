@@ -142,8 +142,9 @@ let asking = null; // the check in progress: a second tap meanwhile starts nothi
  * with «مزامنة الآن ثم الإرسال» (sync, then `onSynced` so the view reloads what the sync brought) and «إرسال على أي
  * حال». A failed sync says so and leaves the choice open. Resolves true to go on; false when the user closed the
  * question or another check is already open. With sync off it resolves true at once, reading nothing.
- * Callers that share straight from the tap (no dialog of their own) pass `gesture: true`: when the sync took so long
- * that the tap no longer counts as a user gesture, the dialog asks for one more tap («إرسال») before resolving.
+ * Callers that share straight from the tap (no dialog of their own) pass `gesture: true`: with sync on, when the
+ * browser cannot confirm that the tap still counts as a user gesture after the check or the sync (it expired, or the
+ * browser cannot tell, as on iOS 15), the dialog asks for one more tap («إرسال») before resolving.
  * @param {{onSynced?: () => (void|Promise<void>), gesture?: boolean}} [opts]
  * @returns {Promise<boolean>}
  */
@@ -155,10 +156,24 @@ export function ensureSyncedBeforeSend(opts = {}) {
   return p;
 }
 
+/** True only when the browser confirms the tap still counts (iOS 15 has no navigator.userActivation: unknown). */
+const gestureLive = () => navigator.userActivation?.isActive === true;
+
+/** «تمت المزامنة — اضغط للإرسال» with one «إرسال»: the fresh tap the share sheet needs. */
+async function askForTap() {
+  const send = h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'sync-send' }, PRESEND_TEXT.send);
+  const v = await modal({
+    title: PRESEND_TEXT.synced,
+    body: h('div', { class: 'presend', 'data-presend': '', 'data-presend-tap': '' }, h('div', { class: 'modal-actions' }, send)),
+    onOpen(dialog, close) { send.addEventListener('click', () => close(true)); },
+  });
+  return v === true;
+}
+
 async function askBeforeSend({ onSynced, gesture = false }) {
   let needed = false;
   try { needed = await sendApi.needsSyncBeforeSend(); } catch (_) { needed = false; }
-  if (!needed) return true;
+  if (!needed) return !gesture || gestureLive() || askForTap();
   const text = h('p', { class: 'presend-text' }, PRESEND_TEXT.text);
   const syncBtn = h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'sync-send' }, PRESEND_TEXT.syncSend);
   const anyBtn = h('button', { type: 'button', class: 'btn btn-ghost', 'data-action': 'send-anyway' }, PRESEND_TEXT.sendAnyway);
@@ -187,10 +202,11 @@ async function askBeforeSend({ onSynced, gesture = false }) {
           anyBtn.focus();
           return;
         }
-        if (!gesture || navigator.userActivation?.isActive) { close(true); return; }
+        if (!gesture || gestureLive()) { close(true); return; }
         // The tap's activation has expired during the sync: the share sheet needs a fresh one.
         ready = true;
-        text.textContent = PRESEND_TEXT.synced;
+        dialog.querySelector('.modal-title').textContent = PRESEND_TEXT.synced;
+        text.hidden = true;
         syncBtn.textContent = PRESEND_TEXT.send;
         anyBtn.hidden = true;
         syncBtn.focus();

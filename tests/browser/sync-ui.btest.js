@@ -818,3 +818,60 @@ test('data tab: «تصفير الحضور» follows the role without a reload', 
     } finally { _setSyncApi(null); }
   });
 });
+
+function stubActivation(isActive) {
+  Object.defineProperty(navigator, 'userActivation', { value: { isActive, hasBeenActive: isActive }, configurable: true });
+  return () => { delete navigator.userActivation; };
+}
+
+test('pre-send (fix 1): reports, nothing needed but the tap cannot be confirmed → «إرسال» asks for a fresh tap', async () => {
+  await withSendDb({ send: { needsSyncBeforeSend: async () => false } }, async (root) => {
+    await renderReports(root);
+    const s = shareStubs();
+    let restore = stubActivation(false);
+    try {
+      root.querySelector('[data-action="wa-share"]').click();
+      const dlg = await waitFor(() => topModal()?.querySelector('[data-presend-tap]') && topModal(), 'fresh-tap prompt');
+      assertEqual(dlg.querySelector('.modal-title').textContent, 'تمت المزامنة — اضغط للإرسال');
+      assertEqual([...dlg.querySelectorAll('button')].map((b) => b.textContent.trim()), ['إرسال']);
+      await sleep(50);
+      assertEqual(s.shares.length, 0, 'nothing shared before the tap');
+      dlg.querySelector('[data-action="sync-send"]').click();
+      await waitFor(() => s.shares.length === 1, 'shared after the tap');
+      // a confirmed gesture shares straight away
+      restore(); restore = stubActivation(true);
+      await sleep(250);
+      root.querySelector('[data-action="excel"]').click();
+      await waitFor(() => s.shares.length === 2, 'shared at once');
+      assert(!document.querySelector('.modal-overlay:not(.is-leaving) [data-presend]'), 'no prompt');
+    } finally { restore(); s.restore(); }
+  });
+});
+
+test('pre-send (fix 2/3): reports, sync then the fresh tap; a halaqa that came with the pull joins the filter, selection kept', async () => {
+  const syncNow = async () => {
+    const st = await repo.createStudent({ name: 'طالب حلقة جديدة', halaqa: 'حلقة الفرقان', registeredOn: addDays(todayYmd(), -3) });
+    await repo.markPresent(st.id, todayYmd(), 'scan', new Date());
+    return { ok: true };
+  };
+  await withSendDb({ send: { syncNow } }, async (root) => {
+    await renderReports(root);
+    const sel = root.querySelector('.halaqa-filter');
+    sel.value = '\u0000none';
+    sel.dispatchEvent(new Event('change'));
+    const s = shareStubs();
+    const restore = stubActivation(false);
+    try {
+      root.querySelector('[data-action="wa-share"]').click();
+      (await waitFor(presendModal, 'pre-send')).querySelector('[data-action="sync-send"]').click();
+      const dlg = await waitFor(() => { const m = presendModal(); return m && m.querySelector('.modal-title').textContent === 'تمت المزامنة — اضغط للإرسال' ? m : null; }, 'fresh-tap state');
+      assertEqual(s.shares.length, 0, 'waits for the tap');
+      const next = root.querySelector('.halaqa-filter');
+      assert([...next.options].some((o) => o.value === 'حلقة الفرقان'), 'new halaqa listed');
+      assertEqual(next.value, '\u0000none', 'selection kept');
+      assertEqual(root.querySelectorAll('.halaqa-filter').length, 1, 'one filter');
+      dlg.querySelector('[data-action="sync-send"]').click();
+      await waitFor(() => s.shares.length === 1, 'shared');
+    } finally { restore(); s.restore(); }
+  });
+});
