@@ -15,15 +15,28 @@
 //     done} with the handler's `done` rule (a full page is never `done`).
 //   - per-device rows budget: a push whose fresh rows exceed what is left is refused whole with 429 rate_limited and
 //     Retry-After (only when `rowsBudget` is given).
-// Simplified: no group byte/record caps, no request-rate window, no last_seen; the group/device routes (create, join,
-// invites, devices, recovery) are not served here (tests set groups and devices up directly). `pageSize` lowers
-// MAX_PULL_ROWS so tests exercise the paging loop.
+//   - GET /v1/challenge {challenge, bits} (`powBits`, small in tests); POST /v1/groups {deviceName, challenge,
+//     nonce}: an unknown, already used or unsolved challenge 422; answers {group, token, deviceId, recovery}, the
+//     creator is main.
+//   - POST /v1/join {group, secret, deviceName}: unknown group 404 no_group; a secret that is neither an invite of
+//     the group nor its recovery 401 unauthorized; a used invite 410 invite_used, an expired one 410 invite_expired;
+//     a full group (`maxDevices` active devices) 507 group_full, except for recovery. An invite joins as member and
+//     is burned; recovery joins as main, rotates the recovery secret and answers the new one ({recovery}).
+//   - POST /v1/invites (main) {secret, expiresAt: now + 10 min}; POST /v1/recovery (main) {recovery}.
+//   - GET /v1/devices {devices: [{id, name, role, joinedAt, lastSeen, me}]} (active ones, by join order);
+//     DELETE /v1/devices/me (leave), DELETE/PATCH /v1/devices/<id> (main; PATCH {role}): unknown device 422, the
+//     group's last main 409 last_main; DELETE /v1/groups/me (main) drops the group (its devices then get no_group).
+//   - main-only routes from a member 403 forbidden.
+// Simplified: no group byte/record caps, no request-rate window (tests inject 429s), no last_seen updates, secrets
+// are kept in clear, the device name is only trimmed. `pageSize` lowers MAX_PULL_ROWS so tests exercise the paging
+// loop.
 
 export const MAX_DATA = { photo: 64 * 1024, setting: 8 * 1024, student: 4 * 1024, day: 512 * 1024, reset: 1024 };
 export const MAX_PUSH_ROWS = 200;
 export const MAX_BODY = 3 * 1024 * 1024;
 export const MAX_PULL_BYTES = 2 * 1024 * 1024;
 const MAX_FUTURE = 365 * 24 * 60 * 60_000;
+export const INVITE_TTL = 10 * 60_000;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -34,17 +47,25 @@ const bad = () => new HttpError(422, 'bad_request');
 const json = (body, status = 200, extra = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...extra } });
 
+import { checkPow } from '../../js/core/pow.js';
+
 let counter = 0;
 const rid = (p) => `${p}${++counter}${Math.random().toString(36).slice(2, 8)}`;
 
 /**
- * @param {{pageSize?: number, pullBytes?: number, rowsBudget?: number, retryAfter?: number, now?: () => number}} [opts]
+ * @param {{pageSize?: number, pullBytes?: number, rowsBudget?: number, retryAfter?: number, now?: () => number,
+ *   powBits?: number, maxDevices?: number}} [opts]
  */
-export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, rowsBudget = Infinity, retryAfter = 60, now = () => Date.now() } = {}) {
-  /** @type {Map<string, {seq: number, records: Map<string, any>}>} */
+export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, rowsBudget = Infinity, retryAfter = 60, now = () => Date.now(),
+  powBits = 4, maxDevices = 20 } = {}) {
+  /** @type {Map<string, {seq: number, records: Map<string, any>, recovery: string|null}>} */
   const groups = new Map();
-  /** @type {Map<string, {id: string, group: string, role: string, removed: number, rowsUsed: number}>} */
+  /** @type {Map<string, {id: string, group: string, role: string, removed: number, rowsUsed: number, name: string, joinedAt: number, lastSeen: number}>} */
   const devices = new Map();
+  /** @type {Map<string, {group: string, expiresAt: number, used: boolean}>} */
+  const invites = new Map();
+  /** @type {Map<string, boolean>} challenge -> used */
+  const challenges = new Map();
   const calls = []; // {method, path, n, body?}
   const perPath = new Map();
   let injector = null;
@@ -106,15 +127,113 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     return json({ rows, next: rows[n - 1].seq, done: n === all.length && all.length < limit });
   }
 
+  function body(init) {
+    try { const b = JSON.parse(String(init.body ?? '')); if (b && typeof b === 'object') return b; } catch { /* below */ }
+    throw bad();
+  }
+  function deviceName(v) {
+    const n = typeof v === 'string' ? v.trim() : '';
+    if (!n || n.length > 60) throw bad();
+    return n;
+  }
+  function newDevice(group, role, name) {
+    const token = rid('t'), id = rid('d');
+    devices.set(token, { id, group, role, removed: 0, rowsUsed: 0, name, joinedAt: now(), lastSeen: now() });
+    return { token, deviceId: id };
+  }
+  const active = (group) => [...devices.values()].filter((d) => d.group === group && !d.removed);
+  const mainOnly = (dev) => { if (dev.role !== 'main') throw new HttpError(403, 'forbidden'); };
+
+  async function createGroup(b) {
+    const name = deviceName(b.deviceName);
+    if (typeof b.nonce !== 'string' || !b.nonce || challenges.get(b.challenge) !== false) throw bad();
+    if (!(await checkPow(b.challenge, b.nonce, powBits))) throw bad();
+    challenges.set(b.challenge, true);
+    const group = rid('g'), recovery = rid('r');
+    groups.set(group, { seq: 0, records: new Map(), recovery });
+    return json({ group, ...newDevice(group, 'main', name), recovery });
+  }
+
+  function join(b) {
+    if (typeof b.group !== 'string' || typeof b.secret !== 'string' || !b.secret) throw bad();
+    const name = deviceName(b.deviceName);
+    const g = groups.get(b.group);
+    if (!g) throw new HttpError(404, 'no_group');
+    const inv = invites.get(b.secret);
+    const isRecovery = !(inv && inv.group === b.group) && b.secret === g.recovery;
+    if (!isRecovery && !(inv && inv.group === b.group)) throw new HttpError(401, 'unauthorized');
+    if (!isRecovery) {
+      if (inv.used) throw new HttpError(410, 'invite_used');
+      if (inv.expiresAt < now()) throw new HttpError(410, 'invite_expired');
+      if (active(b.group).length >= maxDevices) throw new HttpError(507, 'group_full');
+      inv.used = true;
+      return json({ ...newDevice(b.group, 'member', name), role: 'member' });
+    }
+    g.recovery = rid('r');
+    return json({ ...newDevice(b.group, 'main', name), role: 'main', recovery: g.recovery });
+  }
+
+  // Remove a device or change its role, keeping one active main (the handler's guarded update and whyNot).
+  function changeDevice(dev, id, role) {
+    const t = active(dev.group).find((d) => d.id === id);
+    if (!t) throw bad();
+    const mains = active(dev.group).filter((d) => d.role === 'main').length;
+    if (t.role === 'main' && role !== 'main' && mains <= 1) throw new HttpError(409, 'last_main');
+    if (role === null) t.removed = 1; else t.role = role;
+    return json({ ok: true });
+  }
+
   async function handle(url, init) {
     const method = (init.method || 'GET').toUpperCase();
     const path = url.pathname.replace(/\/+$/, '');
     const headers = new Headers(init.headers || {});
     try {
-      if (path !== '/v1/push' && path !== '/v1/pull') return json({ error: 'not_found' }, 404);
+      if (method === 'GET' && path === '/v1/challenge') {
+        const challenge = `${now()}.${rid('c')}.sig`;
+        challenges.set(challenge, false);
+        return json({ challenge, bits: powBits });
+      }
+      if (method === 'POST' && path === '/v1/groups') return await createGroup(body(init));
+      if (method === 'POST' && path === '/v1/join') return join(body(init));
+      const devPath = /^\/v1\/devices\/([A-Za-z0-9_-]{1,64})$/.exec(path);
+      if (!devPath && !['/v1/invites', '/v1/recovery', '/v1/devices', '/v1/groups/me', '/v1/push', '/v1/pull'].includes(path)) {
+        return json({ error: 'not_found' }, 404);
+      }
       const dev = auth(headers);
       if (method === 'POST' && path === '/v1/push') return push(dev, String(init.body ?? ''));
       if (method === 'GET' && path === '/v1/pull') return pull(dev, url);
+      if (method === 'POST' && path === '/v1/invites') {
+        mainOnly(dev);
+        const secret = rid('i'), expiresAt = now() + INVITE_TTL;
+        invites.set(secret, { group: dev.group, expiresAt, used: false });
+        return json({ secret, expiresAt });
+      }
+      if (method === 'POST' && path === '/v1/recovery') {
+        mainOnly(dev);
+        const g = groups.get(dev.group);
+        g.recovery = rid('r');
+        return json({ recovery: g.recovery });
+      }
+      if (method === 'GET' && path === '/v1/devices') {
+        const list = active(dev.group).sort((a, b) => a.joinedAt - b.joinedAt);
+        return json({ devices: list.map((d) => ({ id: d.id, name: d.name, role: d.role, joinedAt: d.joinedAt, lastSeen: d.lastSeen, me: d === dev })) });
+      }
+      if (method === 'DELETE' && path === '/v1/groups/me') {
+        mainOnly(dev);
+        dropGroup(dev.group);
+        return json({ ok: true });
+      }
+      if (devPath && method === 'DELETE') {
+        if (devPath[1] === 'me') return changeDevice(dev, dev.id, null);
+        mainOnly(dev);
+        return changeDevice(dev, devPath[1], null);
+      }
+      if (devPath && method === 'PATCH' && devPath[1] !== 'me') {
+        mainOnly(dev);
+        const role = body(init).role;
+        if (role !== 'main' && role !== 'member') throw bad();
+        return changeDevice(dev, devPath[1], role);
+      }
       return json({ error: 'not_found' }, 404);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.code }, e.status, e.retryAfter ? { 'Retry-After': String(e.retryAfter) } : {});
@@ -146,24 +265,28 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     return res;
   }
 
+  function dropGroup(group) {
+    groups.delete(group);
+    for (const [k, inv] of invites) if (inv.group === group) invites.delete(k);
+    for (const d of devices.values()) if (d.group === group) d.removed = 2;
+  }
+
   return {
     fetch: fetchStub,
     calls,
     /** @param {((call: {method: string, path: string, n: number}) => any)|null} fn */
     inject(fn) { injector = fn; },
     resetCounts() { perPath.clear(); calls.length = 0; },
-    addGroup() { const id = rid('g'); groups.set(id, { seq: 0, records: new Map() }); return id; },
+    addGroup() { const id = rid('g'); groups.set(id, { seq: 0, records: new Map(), recovery: null }); return id; },
     /** @returns {{token: string, deviceId: string}} */
-    addDevice(group, role = 'member') {
-      const token = rid('t'), id = rid('d');
-      devices.set(token, { id, group, role, removed: 0, rowsUsed: 0 });
-      return { token, deviceId: id };
-    },
+    addDevice(group, role = 'member', name = 'جهاز') { return newDevice(group, role, name); },
     removeDevice(token) { devices.get(token).removed = 1; },
-    deleteGroup(group) {
-      groups.delete(group);
-      for (const d of devices.values()) if (d.group === group) d.removed = 2;
-    },
+    /** Change a device's role behind its back (another main promoted or demoted it). */
+    setRole(token, role) { devices.get(token).role = role; },
+    deleteGroup(group) { dropGroup(group); },
+    /** The device records of a group (tests inspect roles and removals). */
+    devices(group) { return [...devices.values()].filter((d) => d.group === group).map((d) => ({ ...d })); },
+    hasGroup(group) { return groups.has(group); },
     /** Store a raw row as a (possibly hostile) device would, bypassing the checks. */
     putRaw(group, row) { const g = groups.get(group); g.records.set(row.key, { ...row, seq: ++g.seq }); },
     rows(group) { return [...groups.get(group).records.values()].sort((a, b) => a.seq - b.seq); },

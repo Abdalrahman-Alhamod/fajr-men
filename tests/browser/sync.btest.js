@@ -10,6 +10,8 @@ import { todayYmd, addDays } from '../../js/core/dates.js';
 import { openDb, req, withTx } from '../../js/data/db.js';
 import { importKeys, recordKey, seal, open } from '../../js/core/sync-crypto.js';
 import { MAX_DATA } from '../../js/data/sync-api.js';
+import { parseSyncCode, encodeInvite } from '../../js/core/sync-code.js';
+import { duplicateGroups } from '../../js/core/names.js';
 
 const SERVER = 'https://fake.sync/';
 const names = [];
@@ -779,5 +781,344 @@ test('sync: a member with a later local reset ends with the same attendance as m
     const settingsA = await (async () => { await s.use('A'); return repo.getSettings(); })();
     await s.use('B');
     assertEqual((await repo.getSettings()).resetAt, settingsA.resetAt, 'the member adopted the group reset');
+  } finally { await cleanup(); }
+});
+
+// ---------- group lifecycle (create, join, invite, devices, recovery, leave) ----------
+
+const MSG = {
+  expired: 'انتهت صلاحية رمز الانضمام — اطلب رمزاً جديداً',
+  used: 'استُخدم هذا الرمز من قبل — اطلب رمزاً جديداً',
+  lastMain: 'يجب أن يبقى جهاز رئيسي واحد على الأقل',
+  invalid: 'رمز غير صالح',
+  duplicates: 'يوجد طلاب بأسماء مكررة — عالجها أولاً من قائمة الطلاب',
+  full: 'وصلت مجموعة المسجد إلى الحد الأقصى من الأجهزة',
+  rate: 'محاولات كثيرة — حاول بعد قليل',
+  unreachable: 'تعذّر الوصول إلى خادم المزامنة — تحقق من الإنترنت',
+  other: 'تعذّرت العملية — حاول مرة أخرى',
+};
+
+/** A fake server, the engine configured on it, and fresh devices (no sync state) to switch between. */
+async function lifecycle({ fake: fakeOpts = {}, engine = {} } = {}) {
+  const fake = createFakeServer({ pageSize: 50, ...fakeOpts });
+  const timers = fakeTimers();
+  sync.startSync({ fetch: fake.fetch, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, triggers: false, ...engine });
+  const dbs = {};
+  async function use(label) {
+    repo.closeRepo();
+    if (!dbs[label]) { dbs[label] = 'test-sync-' + crypto.randomUUID(); names.push(dbs[label]); }
+    await repo.initRepo(dbs[label]);
+  }
+  return { fake, timers, dbs, use };
+}
+
+async function rejects(p, message, code) {
+  let err = null;
+  try { await p; } catch (e) { err = e; }
+  assert(err, `expected a failure «${message}»`);
+  assertEqual(err.message, message);
+  if (code) assertEqual(err.code, code);
+  return err;
+}
+
+async function readMeta(dbName, key) {
+  repo.closeRepo();
+  const d = await openDb(dbName);
+  try { return await withTx(d, ['meta'], 'readonly', (t) => req(t.objectStore('meta').get(key))); } finally {
+    d.close();
+    await repo.initRepo(dbName);
+  }
+}
+
+test('lifecycle: create → invite → join on a second device; both converge on the first device\'s data', async () => {
+  try {
+    const l = await lifecycle();
+    const ymd = todayYmd();
+    await l.use('A');
+    const st = await repo.createStudent({ name: 'خالد', registeredOn: addDays(ymd, -3) });
+    await repo.createStudent({ name: 'سعيد', registeredOn: addDays(ymd, -3) });
+    await repo.markPresent(st.id, ymd, 'manual');
+    await repo.saveSettings({ mosqueName: 'مسجد النور' });
+    const progress = [];
+    const { recoveryCode } = await sync.createGroup({ server: SERVER, deviceName: 'جوال الإمام', onProgress: (p) => progress.push(p) });
+    const rec = parseSyncCode(recoveryCode);
+    assertEqual(rec?.type, 'recovery');
+    const stA = await repo.getSyncState();
+    assertEqual([stA.role, stA.deviceName, stA.server, rec.group], ['main', 'جوال الإمام', SERVER, stA.group]);
+    assert(stA.dataKey instanceof Uint8Array && stA.dataKey.length === 32, 'a new 32-byte data key');
+    assertEqual(canonical(rec.key), canonical(stA.dataKey), 'the recovery code carries the data key');
+    assertEqual(progress[0].phase, 'prepare');
+    const last = progress[progress.length - 1];
+    assertEqual(last.phase, 'upload');
+    assert(last.total > 0 && last.done === last.total, 'upload progress reaches its total');
+    assertEqual((await repo.listOutbox()).length, 0, 'first upload done');
+    const a = await snapshot();
+
+    const inv = await sync.createInvite();
+    const parsed = parseSyncCode(inv.code);
+    assertEqual([parsed.type, parsed.group, parsed.server, parsed.expiresAt], ['invite', stA.group, SERVER, inv.expiresAt]);
+    assert(inv.expiresAt > Date.now() + 9 * 60_000, '10 minutes');
+
+    await l.use('B');
+    const res = await sync.joinWithCode(inv.code, { deviceName: 'جوال أبي محمد' });
+    assertEqual(res.role, 'member');
+    assertEqual(res.recoveryCode, undefined);
+    const stB = await repo.getSyncState();
+    assertEqual([stB.role, stB.group], ['member', stA.group]);
+    const b = await snapshot();
+    assertEqual(canonical(b), canonical(a), 'B has A\'s data');
+    assertEqual((await repo.getSettings()).mosqueName, 'مسجد النور');
+
+    const devices = await sync.listDevices();
+    assertEqual(devices.map((d) => [d.name, d.role, d.me]), [['جوال الإمام', 'main', false], ['جوال أبي محمد', 'member', true]]);
+    assert(devices.every((d) => typeof d.id === 'string' && Number.isFinite(d.lastSeen)), 'ids and lastSeen');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: joining a phone with its own students merges both sets; two equal names become a flagged pair', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await repo.createStudent({ name: 'خالد' });
+    await repo.createStudent({ name: 'سعيد' });
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const inv = await sync.createInvite();
+    await l.use('B');
+    await repo.createStudent({ name: 'خالد' });
+    await repo.createStudent({ name: 'عمر' });
+    await sync.joinWithCode(inv.code, { deviceName: 'ب' });
+    const b = await repo.listStudents();
+    assertEqual(b.map((s) => s.name).sort(), ['خالد', 'خالد', 'سعيد', 'عمر'].sort());
+    assertEqual(duplicateGroups(b).length, 1, 'one flagged pair');
+    assertEqual((await repo.listOutbox()).length, 0, 'B pushed its own students');
+    await l.use('A');
+    await sync.syncNow();
+    const a = await repo.listStudents();
+    assertEqual(a.map((s) => s.id).sort(), b.map((s) => s.id).sort(), 'A has both sets');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: an expired invite is refused (on this phone, and by the server)', async () => {
+  try {
+    let serverNow = Date.now();
+    const l = await lifecycle({ fake: { now: () => serverNow } });
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const inv = await sync.createInvite();
+    const st = await repo.getSyncState();
+    // Client side: the code's expiry has passed; the server is not asked.
+    sync.startSync({ fetch: l.fake.fetch, now: () => Date.now() + 11 * 60_000, triggers: false });
+    await l.use('B');
+    l.fake.resetCounts();
+    await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), MSG.expired, 'invite_expired');
+    assertEqual(l.fake.calls.length, 0, 'no request');
+    assertEqual(await repo.getSyncState(), null);
+    // Server side: this phone's clock is behind; the server's is past the expiry.
+    sync.startSync({ fetch: l.fake.fetch, triggers: false });
+    serverNow += 11 * 60_000;
+    await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), MSG.expired, 'invite_expired');
+    assertEqual(await repo.getSyncState(), null);
+    // A code whose expiry is already past on this phone even though the server would accept it.
+    const forged = encodeInvite({ server: SERVER, group: st.group, secret: 'x', key: st.dataKey, expiresAt: Date.now() - 1 });
+    await rejects(sync.joinWithCode(forged, { deviceName: 'ب' }), MSG.expired, 'invite_expired');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: a used invite is refused; an invalid code is refused', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const inv = await sync.createInvite();
+    await l.use('B');
+    await sync.joinWithCode(inv.code, { deviceName: 'ب' });
+    await l.use('C');
+    await rejects(sync.joinWithCode(inv.code, { deviceName: 'ج' }), MSG.used, 'invite_used');
+    assertEqual(await repo.getSyncState(), null);
+    await rejects(sync.joinWithCode('FAJRSYNC1|I|garbage', { deviceName: 'ج' }), MSG.invalid, 'invalid_code');
+    await rejects(sync.joinWithCode('', { deviceName: 'ج' }), MSG.invalid, 'invalid_code');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: create or join with local duplicate names is refused with the duplicates message', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const inv = await sync.createInvite();
+    await l.use('B');
+    await repo.createStudent({ name: 'أحمد علي' });
+    await repo.recordScan('FAJR1|BCDEFG|احمد علي');
+    assertEqual(duplicateGroups(await repo.listStudents()).length, 1);
+    l.fake.resetCounts();
+    await rejects(sync.createGroup({ server: SERVER, deviceName: 'ب' }), MSG.duplicates, 'duplicates');
+    await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), MSG.duplicates, 'duplicates');
+    assertEqual(l.fake.calls.length, 0, 'the server was not asked');
+    assertEqual(await repo.getSyncState(), null);
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: recovery on a third phone joins as main and shows a new code; the old code stops working', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await repo.createStudent({ name: 'خالد' });
+    const { recoveryCode } = await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    await l.use('C');
+    const res = await sync.joinWithCode(recoveryCode, { deviceName: 'ج' });
+    assertEqual(res.role, 'main');
+    assert(typeof res.recoveryCode === 'string' && res.recoveryCode !== recoveryCode, 'a new recovery code');
+    const st = await repo.getSyncState();
+    const fresh = parseSyncCode(res.recoveryCode);
+    assertEqual([fresh.type, fresh.group, fresh.server], ['recovery', st.group, SERVER]);
+    assertEqual(canonical(fresh.key), canonical(st.dataKey));
+    assertEqual(st.role, 'main');
+    assertEqual((await repo.listStudents()).map((s) => s.name), ['خالد'], 'pulled the group');
+    // The new main can do main things.
+    assert((await sync.createInvite()).code, 'invites');
+    await l.use('D');
+    await rejects(sync.joinWithCode(recoveryCode, { deviceName: 'د' }), MSG.invalid, 'invalid_code');
+    assertEqual(await repo.getSyncState(), null);
+    // The printable form of the new code works.
+    const { recoveryGroups } = await import('../../js/core/sync-code.js');
+    assertEqual((await sync.joinWithCode(recoveryGroups(res.recoveryCode), { deviceName: 'د' })).role, 'main');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: reissueRecovery gives a new code and the old one stops working', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    const { recoveryCode } = await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const next = await sync.reissueRecovery();
+    assert(next !== recoveryCode && parseSyncCode(next)?.type === 'recovery', 'a new code');
+    await l.use('B');
+    await rejects(sync.joinWithCode(recoveryCode, { deviceName: 'ب' }), MSG.invalid);
+    assertEqual((await sync.joinWithCode(next, { deviceName: 'ب' })).role, 'main');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: the last main cannot be removed or demoted; promote, demote and remove otherwise work', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const inv = await sync.createInvite();
+    await l.use('B');
+    await sync.joinWithCode(inv.code, { deviceName: 'ب' });
+    await l.use('A');
+    const me = (await repo.getSyncState()).deviceId;
+    await rejects(sync.removeDevice(me), MSG.lastMain, 'last_main');
+    await rejects(sync.demoteDevice(me), MSG.lastMain, 'last_main');
+    const b = (await sync.listDevices()).find((d) => !d.me);
+    await sync.promoteDevice(b.id);
+    assertEqual((await sync.listDevices()).map((d) => d.role), ['main', 'main']);
+    await sync.demoteDevice(me);
+    assertEqual((await repo.getSyncState()).role, 'member', 'demoting itself updates the local role');
+    await rejects(sync.createInvite(), MSG.other, 'forbidden');
+    await l.use('B');
+    assertEqual((await sync.syncNow()).ok, true);
+    assertEqual((await repo.getSyncState()).role, 'main', 'B learns its promotion on its next run');
+    await sync.removeDevice(me);
+    assertEqual((await sync.listDevices()).map((d) => d.name), ['ب']);
+    await l.use('A');
+    const r = await sync.syncNow();
+    assertEqual(r.error, 'removed');
+    assertEqual(await repo.getSyncState(), null);
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: a run learns a role change; main → member seeds the group reset from the local resetAt', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await repo.resetAttendance();
+    const resetAt = (await repo.getSettings()).resetAt;
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const st = await repo.getSyncState();
+    const inv = await sync.createInvite();
+    await l.use('B');
+    await sync.joinWithCode(inv.code, { deviceName: 'ب' });
+    const bToken = (await repo.getSyncState()).token;
+    // Another main changes A's role behind its back.
+    l.fake.setRole(bToken, 'main');
+    l.fake.setRole(st.token, 'member');
+    await l.use('A');
+    assertEqual(await readMeta(l.dbs.A, 'group-reset'), undefined, 'no group reset while main');
+    assert((await sync.syncNow()).ok, 'run ok');
+    assertEqual((await repo.getSyncState()).role, 'member');
+    assertEqual((await readMeta(l.dbs.A, 'group-reset'))?.resetAt, resetAt, 'seeded from settings.resetAt');
+    l.fake.setRole(st.token, 'main');
+    assert((await sync.syncNow()).ok, 'run ok');
+    assertEqual((await repo.getSyncState()).role, 'main');
+    // One devices call per run at most.
+    l.fake.resetCounts();
+    await sync.syncNow();
+    assertEqual(l.fake.calls.filter((c) => c.path === '/v1/devices').length, 1);
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: leaveGroup and deleteGroup turn sync off and keep the data, even when the server already dropped us', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await repo.createStudent({ name: 'خالد' });
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const group = (await repo.getSyncState()).group;
+    const inv = await sync.createInvite();
+    await l.use('B');
+    await sync.joinWithCode(inv.code, { deviceName: 'ب' });
+    await sync.leaveGroup();
+    assertEqual(await repo.getSyncState(), null);
+    assertEqual(await repo.getSyncEnded(), null, 'a leave is not a removal');
+    assertEqual((await repo.listStudents()).map((s) => s.name), ['خالد'], 'data kept');
+    assertEqual(l.fake.devices(group).find((d) => d.name === 'ب').removed, 1, 'removed on the server');
+    // A failure other than removal keeps the state.
+    const inv2 = await (async () => { await l.use('A'); return sync.createInvite(); })();
+    await l.use('C');
+    await sync.joinWithCode(inv2.code, { deviceName: 'ج' });
+    l.fake.inject(() => 'network');
+    await rejects(sync.leaveGroup(), MSG.unreachable, 'unreachable');
+    assert(await repo.getSyncState(), 'state kept');
+    l.fake.inject(null);
+    await l.use('A');
+    await sync.deleteGroup();
+    assertEqual(await repo.getSyncState(), null);
+    assertEqual((await repo.listStudents()).map((s) => s.name), ['خالد'], 'data kept');
+    assertEqual(l.fake.hasGroup(group), false);
+    await l.use('C');
+    await sync.leaveGroup(); // no_group: sync goes off all the same
+    assertEqual(await repo.getSyncState(), null);
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: error mapping (group full, rate limited, unreachable, other); one operation at a time; abort', async () => {
+  try {
+    const l = await lifecycle({ fake: { maxDevices: 1 } });
+    await l.use('A');
+    l.fake.inject((c) => (c.path === '/v1/groups' ? { status: 429, error: 'rate_limited', retryAfter: 60 } : undefined));
+    await rejects(sync.createGroup({ server: SERVER, deviceName: 'أ' }), MSG.rate, 'rate_limited');
+    l.fake.inject(() => 'network');
+    await rejects(sync.createGroup({ server: SERVER, deviceName: 'أ' }), MSG.unreachable, 'unreachable');
+    l.fake.inject(() => ({ status: 500, error: 'server' }));
+    await rejects(sync.createGroup({ server: SERVER, deviceName: 'أ' }), MSG.other, 'server');
+    l.fake.inject(null);
+    assertEqual(await repo.getSyncState(), null);
+    const ctl = new AbortController();
+    ctl.abort();
+    await rejects(sync.createGroup({ server: SERVER, deviceName: 'أ', signal: ctl.signal }), sync.LIFECYCLE_TEXT.aborted, 'aborted');
+    assertEqual(await repo.getSyncState(), null);
+    await rejects(sync.createGroup({ server: 'http://example.com', deviceName: 'أ' }), sync.LIFECYCLE_TEXT.bad_server, 'bad_server');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    await rejects(sync.createGroup({ server: SERVER, deviceName: 'أ' }), sync.LIFECYCLE_TEXT.already_synced, 'already_synced');
+    // One operation at a time.
+    const p1 = sync.createInvite();
+    await rejects(sync.createInvite(), sync.LIFECYCLE_TEXT.busy, 'busy');
+    const inv = await p1;
+    await l.use('B');
+    await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), MSG.full, 'group_full');
+    assertEqual(await repo.getSyncState(), null);
+    sync.startSync({ fetch: l.fake.fetch, online: () => false, triggers: false });
+    await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), MSG.unreachable, 'offline');
   } finally { await cleanup(); }
 });

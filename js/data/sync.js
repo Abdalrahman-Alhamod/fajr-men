@@ -22,11 +22,16 @@
 // Triggers (startSync): app start, `online`, back to visible, 20 s after the last local write (the `fajr:outbox`
 // event repo.js dispatches whenever a transaction queues keys; the ones applyRemote causes are ignored) and every
 // 5 min while visible. While a retry is pending, only `online` and manual runs bypass it.
+// Each run also asks for the device list once, to learn this device's role when another main changed it.
+// The group lifecycle (create, join, invite, devices, recovery, leave) is at the end of this file.
 // Nothing here logs: tokens, keys and payloads never reach the console.
 
 import * as repo from './repo.js';
 import * as api from './sync-api.js';
-import { importKeys, recordKey, seal, open } from '../core/sync-crypto.js';
+import { importKeys, recordKey, seal, open, newDataKey } from '../core/sync-crypto.js';
+import { encodeInvite, encodeRecovery, parseSyncCode, isSyncServer } from '../core/sync-code.js';
+import { solvePow } from '../core/pow.js';
+import { duplicateGroups } from '../core/names.js';
 
 const DEBOUNCE = 20_000;
 const PERIOD = 5 * 60_000;
@@ -78,6 +83,7 @@ let status = { state: 'off', lastSyncAt: null, pending: 0, error: null };
 const listeners = new Set();
 let channel = null;
 let otherBusyUntil = 0;
+let uploadProgress = null; // (acked: number) => void while a create/join uploads this phone's data
 
 // ---------- status ----------
 
@@ -293,6 +299,7 @@ async function run(reason) {
     await noteTooLarge(state, push);
     // A refused push (403 forbidden, 413, 422, 507) never stops the pull: this device keeps receiving the group.
     await pullAll(o, keys, state, counts);
+    await learnRole(o, state);
     if (!push.refused && (await repo.listOutbox()).length) {
       await pushAll(o, keys, state, counts, push);
       await noteTooLarge(state, push);
@@ -363,6 +370,17 @@ async function patchState(state, patch) {
   await repo.setSyncState(patch);
 }
 
+// The device's current role, once per run (another main may have promoted or demoted it): stored when it changed
+// (setSyncState seeds the group reset on a demotion). A failure here is left to the pull of the next run.
+async function learnRole(o, state) {
+  let list;
+  try { list = (await api.listDevices(o))?.devices; } catch (_) { return; }
+  const me = Array.isArray(list) ? list.find((d) => d && d.me === true) : null;
+  if (!me || (me.role !== 'main' && me.role !== 'member') || me.role === state.role) return;
+  await patchState(state, { role: me.role });
+  state.role = me.role;
+}
+
 // Codes of a push the server refuses for its content (not for who we are, nor for the rate): retrying the same rows
 // gets the same answer, so the run goes on (later batches, the pull) and reports the error.
 const REFUSED = new Set(['forbidden', 'too_large', 'bad_request', 'group_full']);
@@ -380,7 +398,10 @@ async function pushAll(o, keys, state, counts, push) {
         await api.push(o, `{"rows":[${rows.join(',')}]}`);
         counts.pushed += rows.length;
       }
-      if (acks.length) await repo.ackOutbox(acks);
+      if (acks.length) {
+        await repo.ackOutbox(acks);
+        try { uploadProgress?.(acks.length); } catch (_) { /* the listener's failure is its own */ }
+      }
     } catch (e) {
       if (!(e instanceof api.SyncError && REFUSED.has(e.code))) throw e;
       push.refused = e;
@@ -449,4 +470,292 @@ export async function needsSyncBeforeSend() {
     if ((await repo.listOutbox()).length) return true;
   } catch (_) { return false; } // repo closed
   return !(st.lastPullAt != null && deps.now() - st.lastPullAt <= STALE);
+}
+
+// ---------- group lifecycle (spec §5.1) ----------
+// Create, join, invite, devices, recovery, leave. One operation at a time (a second one is refused with `busy`).
+// Every failure is thrown as an Error whose message is the Arabic text to show and whose `code` says why
+// (LIFECYCLE_TEXT's keys, or the server's code when it has no text of its own).
+
+/** The sync server the app uses when none is entered; '' until one is deployed (the UI then asks for it). */
+export const DEFAULT_SYNC_SERVER = '';
+
+/** Messages of the lifecycle failures, by code. */
+export const LIFECYCLE_TEXT = Object.freeze({
+  invite_expired: 'انتهت صلاحية رمز الانضمام — اطلب رمزاً جديداً',
+  invite_used: 'استُخدم هذا الرمز من قبل — اطلب رمزاً جديداً',
+  last_main: 'يجب أن يبقى جهاز رئيسي واحد على الأقل',
+  invalid_code: 'رمز غير صالح',
+  duplicates: 'يوجد طلاب بأسماء مكررة — عالجها أولاً من قائمة الطلاب',
+  group_full: 'وصلت مجموعة المسجد إلى الحد الأقصى من الأجهزة',
+  rate_limited: 'محاولات كثيرة — حاول بعد قليل',
+  unreachable: 'تعذّر الوصول إلى خادم المزامنة — تحقق من الإنترنت',
+  bad_server: 'عنوان المزامنة غير صالح',
+  bad_name: 'اكتب اسماً لهذا الجهاز',
+  already_synced: 'هذا الجهاز مشترك في مزامنة — اخرج منها أولاً',
+  not_synced: 'المزامنة غير مفعّلة على هذا الجهاز',
+  busy: 'عملية أخرى جارية — انتظر حتى تنتهي',
+  aborted: 'أُلغيت العملية',
+  other: 'تعذّرت العملية — حاول مرة أخرى',
+});
+
+let lifecycleBusy = false;
+
+/** @param {string} code @param {string} [text] */
+function lifecycleError(code, text) {
+  const e = new Error(text ?? LIFECYCLE_TEXT[code] ?? LIFECYCLE_TEXT.other);
+  /** @type {any} */ (e).code = code;
+  return e;
+}
+
+/** A failure as a lifecycle error (an api SyncError gets its Arabic text; ours pass through). */
+function asLifecycle(e, { joining = false } = {}) {
+  if (e && typeof e === 'object' && typeof e.code === 'string' && !(e instanceof api.SyncError)) return e;
+  if (!(e instanceof api.SyncError)) return lifecycleError('other');
+  const code = e.code;
+  if (code === 'unreachable') return lifecycleError(deps.online() ? 'unreachable' : 'offline', LIFECYCLE_TEXT.unreachable);
+  // Joining: a secret the group does not know, or a group that no longer exists, is a code that does not work.
+  if (joining && (code === 'unauthorized' || code === 'no_group' || code === 'bad_request')) return lifecycleError('invalid_code');
+  return lifecycleError(code, LIFECYCLE_TEXT[code] ?? LIFECYCLE_TEXT.other);
+}
+
+async function exclusive(fn, opts) {
+  if (lifecycleBusy) throw lifecycleError('busy');
+  lifecycleBusy = true;
+  try {
+    if (!deps.online()) throw lifecycleError('offline', LIFECYCLE_TEXT.unreachable);
+    return await fn();
+  } catch (e) {
+    throw asLifecycle(e, opts);
+  } finally {
+    lifecycleBusy = false;
+  }
+}
+
+/** The stored state, or a `not_synced` failure. */
+async function requireState() {
+  const st = await repo.getSyncState();
+  if (!st) throw lifecycleError('not_synced');
+  return st;
+}
+
+const apiOpts = (server, token) => ({ server, token, fetch: deps.fetch, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout });
+const authed = (st) => apiOpts(st.server, st.token);
+
+/** @param {unknown} name */
+function cleanDeviceName(name) {
+  const n = typeof name === 'string' ? name.trim() : '';
+  if (!n || n.length > 60) throw lifecycleError('bad_name');
+  return n;
+}
+
+async function refuseDuplicates() {
+  if (duplicateGroups(await repo.listStudents()).length) throw lifecycleError('duplicates');
+}
+
+async function refuseSynced() {
+  if (await repo.getSyncState()) throw lifecycleError('already_synced');
+}
+
+const freshState = (fields) => ({
+  ...fields, lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0,
+});
+
+/**
+ * Upload this phone's own data to the group (after a create, or after a join's first pull): queue every record,
+ * then run, reporting {phase: 'upload', done, total}. Never throws: the group exists by now, the triggers retry.
+ */
+async function uploadAll(onProgress) {
+  let total = 0, done = 0;
+  try { total = await repo.queueAll(); } catch (_) { /* closed: the next run pushes what it finds */ }
+  const report = () => { try { onProgress?.({ phase: 'upload', done: Math.min(done, total), total }); } catch (_) { /* its own */ } };
+  report();
+  uploadProgress = (n) => { done += n; report(); };
+  try { await syncNow({ reason: 'manual' }); } catch (_) { /* reported in the status */ } finally { uploadProgress = null; }
+}
+
+/**
+ * Create a sync group for this mosque; this device becomes its main. Refused while local students share a name.
+ * The proof of work may take seconds: `onProgress({phase: 'prepare'})` is reported first, and `signal` aborts it
+ * (nothing is created). Then this phone's data is uploaded ({phase: 'upload', done, total}). The recovery code is
+ * returned once: no device keeps it.
+ * @param {{server: string, deviceName: string, onProgress?: (p: {phase: 'prepare'|'upload', done?: number, total?: number}) => void,
+ *   signal?: AbortSignal}} opts
+ * @returns {Promise<{recoveryCode: string}>}
+ */
+export function createGroup({ server, deviceName, onProgress, signal } = /** @type {any} */ ({})) {
+  return exclusive(async () => {
+    const url = typeof server === 'string' ? server.trim() : '';
+    if (!isSyncServer(url)) throw lifecycleError('bad_server');
+    const name = cleanDeviceName(deviceName);
+    await refuseSynced();
+    await refuseDuplicates();
+    if (signal?.aborted) throw lifecycleError('aborted');
+    try { onProgress?.({ phase: 'prepare' }); } catch (_) { /* its own */ }
+    const o = apiOpts(url);
+    const ch = await api.getChallenge(o);
+    let nonce;
+    try { nonce = await solvePow(String(ch?.challenge ?? ''), Number(ch?.bits), { signal }); } catch (e) {
+      throw lifecycleError(signal?.aborted ? 'aborted' : 'other');
+    }
+    if (signal?.aborted) throw lifecycleError('aborted');
+    const res = await api.createGroup(o, { deviceName: name, challenge: ch.challenge, nonce });
+    // From here the group exists: no abort, and the recovery code is always returned.
+    const dataKey = newDataKey();
+    await repo.setSyncState(freshState({
+      server: url, group: res.group, deviceId: res.deviceId, token: res.token, role: 'main', deviceName: name, dataKey,
+    }));
+    const recoveryCode = encodeRecovery({ server: url, group: res.group, secret: res.recovery, key: dataKey });
+    await uploadAll(onProgress);
+    return { recoveryCode };
+  });
+}
+
+/**
+ * Join a group with an invite (as member) or a recovery code (as main; the code is rotated and the new one returned
+ * in `recoveryCode`). Refused while local students share a name. The group is pulled first, then this phone's own
+ * data is merged in and uploaded.
+ * @param {string} text  the scanned or typed code
+ * @param {{deviceName: string, onProgress?: (p: {phase: 'upload', done: number, total: number}) => void}} opts
+ * @returns {Promise<{role: 'main'|'member', recoveryCode?: string}>}
+ */
+export function joinWithCode(text, { deviceName, onProgress } = /** @type {any} */ ({})) {
+  return exclusive(async () => {
+    const code = parseSyncCode(text);
+    if (!code) throw lifecycleError('invalid_code');
+    if (code.type === 'invite' && Number(code.expiresAt) < deps.now()) throw lifecycleError('invite_expired');
+    const name = cleanDeviceName(deviceName);
+    await refuseSynced();
+    await refuseDuplicates();
+    const res = await api.join(apiOpts(code.server), { group: code.group, secret: code.secret, deviceName: name });
+    const role = res?.role === 'main' ? 'main' : 'member';
+    await repo.setSyncState(freshState({
+      server: code.server, group: code.group, deviceId: res.deviceId, token: res.token, role, deviceName: name,
+      dataKey: code.key,
+    }));
+    const out = /** @type {{role: 'main'|'member', recoveryCode?: string}} */ ({ role });
+    if (code.type === 'recovery' && typeof res.recovery === 'string') {
+      out.recoveryCode = encodeRecovery({ server: code.server, group: code.group, secret: res.recovery, key: code.key });
+    }
+    try { await syncNow({ reason: 'manual' }); } catch (_) { /* reported in the status */ }
+    await uploadAll(onProgress);
+    return out;
+  }, { joining: true });
+}
+
+/**
+ * A join code for a new phone (main only): valid 10 minutes, for one join.
+ * @returns {Promise<{code: string, expiresAt: number}>}
+ */
+export function createInvite() {
+  return exclusive(async () => {
+    const st = await requireState();
+    const res = await mainCall(st, () => api.createInvite(authed(st)));
+    const code = encodeInvite({ server: st.server, group: st.group, secret: res.secret, key: st.dataKey, expiresAt: res.expiresAt });
+    return { code, expiresAt: res.expiresAt };
+  });
+}
+
+/**
+ * A new recovery code (main only); the previous one stops working.
+ * @returns {Promise<string>}
+ */
+export function reissueRecovery() {
+  return exclusive(async () => {
+    const st = await requireState();
+    const res = await mainCall(st, () => api.reissueRecovery(authed(st)));
+    return encodeRecovery({ server: st.server, group: st.group, secret: res.recovery, key: st.dataKey });
+  });
+}
+
+/**
+ * The group's devices (this one has `me: true`). Learns this device's role on the way. Not exclusive: it changes
+ * nothing on the server.
+ * @returns {Promise<{id: string, name: string, role: 'main'|'member', joinedAt: number, lastSeen: number, me: boolean}[]>}
+ */
+export async function listDevices() {
+  try {
+    if (!deps.online()) throw lifecycleError('offline', LIFECYCLE_TEXT.unreachable);
+    const st = await requireState();
+    const list = (await api.listDevices(authed(st)))?.devices;
+    if (!Array.isArray(list)) throw lifecycleError('other');
+    const me = list.find((d) => d && d.me === true);
+    if (me && (me.role === 'main' || me.role === 'member')) await setRoleIfSame(st, me.role);
+    return list.map((d) => ({ id: d.id, name: d.name, role: d.role, joinedAt: d.joinedAt, lastSeen: d.lastSeen, me: !!d.me }));
+  } catch (e) {
+    throw asLifecycle(e);
+  }
+}
+
+/** @param {string} id (main only) @returns {Promise<void>} */
+export function removeDevice(id) {
+  return exclusive(async () => {
+    const st = await requireState();
+    await mainCall(st, () => api.removeDevice(authed(st), String(id)));
+  });
+}
+
+/** @param {string} id (main only) @returns {Promise<void>} */
+export function promoteDevice(id) {
+  return exclusive(async () => {
+    const st = await requireState();
+    await mainCall(st, () => api.setRole(authed(st), String(id), 'main'));
+  });
+}
+
+/** @param {string} id (main only; this device itself too, while another main remains) @returns {Promise<void>} */
+export function demoteDevice(id) {
+  return exclusive(async () => {
+    const st = await requireState();
+    await mainCall(st, () => api.setRole(authed(st), String(id), 'member'));
+    if (String(id) === st.deviceId) await setRoleIfSame(st, 'member');
+  });
+}
+
+/**
+ * Leave the group: the server forgets this device, sync turns off, the local data stays. A server that already
+ * dropped the device or its group counts as done.
+ * @returns {Promise<void>}
+ */
+export function leaveGroup() {
+  return exclusive(() => endGroup((st) => api.removeDevice(authed(st), 'me')));
+}
+
+/**
+ * Delete the group on the server (main only): every device's sync ends. The local data stays.
+ * @returns {Promise<void>}
+ */
+export function deleteGroup() {
+  return exclusive(() => endGroup((st) => mainCall(st, () => api.deleteGroup(authed(st)))));
+}
+
+async function endGroup(call) {
+  const st = await requireState();
+  try {
+    await call(st);
+  } catch (e) {
+    const gone = e instanceof api.SyncError && (e.code === 'removed' || e.code === 'no_group' || e.code === 'unauthorized');
+    if (!gone) throw e;
+  }
+  const cur = await repo.getSyncState();
+  if (cur && cur.group === st.group && cur.token === st.token) await repo.setSyncState(null);
+  lastErr = null;
+  await refresh();
+}
+
+/** A main-only call; a 403 forbidden means this device is no longer main: learn it, then fail. */
+async function mainCall(st, fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof api.SyncError && e.code === 'forbidden') await setRoleIfSame(st, 'member').catch(() => {});
+    throw e;
+  }
+}
+
+/** Store a role learned from the server, while the stored state is still `st`'s group and token. */
+async function setRoleIfSame(st, role) {
+  const cur = await repo.getSyncState();
+  if (!cur || cur.group !== st.group || cur.token !== st.token || cur.role === role) return;
+  await repo.setSyncState({ role });
 }

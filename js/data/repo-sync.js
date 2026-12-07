@@ -79,13 +79,14 @@ export async function getSyncState() {
  * Change the sync state (a patch merged into the stored one), or remove it with null: sync stops, the outbox, the
  * settings stamps and the photos waiting for their student are cleared (local data and the clock are kept).
  * Removing with `ended` (the server ended this device's membership) leaves a marker (getSyncEnded) that stays
- * until dismissed or until a new state is stored.
+ * until dismissed or until a new state is stored. A patch that turns a main into a member seeds the group's reset
+ * (meta `group-reset`) from the local resetAt.
  * @param {Partial<import('../types.js').SyncState>|null} patch
  * @param {{ended?: 'removed'}} [opts]
  * @returns {Promise<void>}
  */
 export async function setSyncState(patch, { ended } = {}) {
-  const on = await I.tx(['meta', 'outbox'], 'readwrite', async (t) => {
+  const on = await I.tx(['meta', 'outbox', 'settings'], 'readwrite', async (t) => {
     const meta = t.objectStore('meta');
     if (patch === null) {
       await req(meta.delete('sync'));
@@ -101,6 +102,12 @@ export async function setSyncState(patch, { ended } = {}) {
     if (!cur) { // creating or joining a group again
       await req(meta.delete(ENDED));
       await req(meta.delete(GROUP_RESET));
+    } else if (cur.role === 'main' && patch.role === 'member') {
+      // Demoted: the group's reset is the one this device held as main (it pushed it), so member filtering starts
+      // from it. Promoted (member → main): nothing to do, a main joins resets with its own.
+      const resetAt = (await I.readSettingsIn(t)).resetAt;
+      if (resetAt != null) await req(meta.put({ key: GROUP_RESET, resetAt }));
+      else await req(meta.delete(GROUP_RESET));
     }
     await req(meta.put({ ...(cur || {}), ...patch, key: 'sync' }));
     return true;

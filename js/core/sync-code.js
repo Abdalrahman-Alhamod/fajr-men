@@ -20,8 +20,12 @@ export function encodeRecovery({ server, group, secret, key }) {
   return build('R', { s: server, g: group, x: secret, k: b64urlEncode(key) });
 }
 
-/** @param {string} u */
-function serverOk(u) {
+/**
+ * A sync server URL this app talks to: https, or plain http on this machine (development).
+ * @param {unknown} u
+ * @returns {boolean}
+ */
+export function isSyncServer(u) {
   if (typeof u !== 'string') return false;
   if (u.startsWith('https://')) return u.length > 'https://'.length;
   return /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u);
@@ -62,7 +66,7 @@ export function parseSyncCode(text) {
   try {
     const o = JSON.parse(dec.decode(b64urlDecode(payload)));
     if (!o || typeof o !== 'object') return null;
-    if (!serverOk(o.s) || typeof o.g !== 'string' || !o.g || typeof o.x !== 'string' || !o.x) return null;
+    if (!isSyncServer(o.s) || typeof o.g !== 'string' || !o.g || typeof o.x !== 'string' || !o.x) return null;
     const key = b64urlDecode(o.k);
     if (key.length !== 32) return null;
     const out = { type: type === 'I' ? 'invite' : 'recovery', server: o.s, group: o.g, secret: o.x, key };
