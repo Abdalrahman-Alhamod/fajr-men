@@ -66,8 +66,9 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/pages.js` | `settings.studentsPerImage` (5–40, default 15: clean/validate), pagination, «١ من ٣» labels, page file names. |
 | `core/format.js` | Arabic digits, plural phrases, percent, 12-hour time, avatar colours (WCAG contrast helper). |
 | **data** | |
-| `data/db.js` | `openDb` (schema v1; another tab's upgrade closes the connection and calls back), `req`, `withTx` (resolves only after commit; aborts on throw). |
+| `data/db.js` | `openDb` (schema v2: v1's `students`, `attendance`, `settings` plus `outbox` and `meta` for sync; another tab's upgrade closes the connection and calls back), `req`, `withTx` (resolves only after commit; aborts on throw). |
 | `data/repo.js` | Settings, students, attendance, scan flow, bulk day edit (`setDayAttendance`), reset, export/import (+ `previewMerge` dry run), storage info, attendance read cache. Another tab's database upgrade drops the handle (writes fail with «تم تحديث قاعدة البيانات في نافذة أخرى — أعد تحميل التطبيق») and fires `fajr:db-closed` (app.js shows a sticky reload toast). |
+| `data/repo-sync.js` | Sync side of the repository (re-exported by repo.js): sync state, outbox (`listOutbox`, `ackOutbox` by stamp), `queueAll`, `readForPush` (plaintext student/photo/day/setting/reset records) and `applyRemote` (joins pulled records in one transaction, writes back what differs, observes the hybrid clock). While a sync state is stored, every repo mutation takes its stamps from the hybrid clock and queues its keys. |
 | **ui** | |
 | `ui/dom.js` | `h()` element builder (no string handlers, unsafe URLs dropped), icons, toasts, accessible modals. |
 | `ui/shell.js` | Page title, view cleanup registry. |

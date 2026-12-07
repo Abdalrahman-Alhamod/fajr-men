@@ -1,10 +1,12 @@
 // Thin IndexedDB helpers. Schema v1: students, attendance (+ studentId/date indexes), settings.
+// Schema v2 (sync): outbox (keyPath `key`: one row per changed synced record) and meta (keyPath `key`: sync state,
+// hybrid clock, settings stamps). Upgrading only adds stores; every v1 record is kept.
 
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 /**
  * Open (and create/upgrade to DB_VERSION) the app database: stores `students`, `attendance` (indexes
- * `studentId`, `date`) and `settings`. Another tab's upgrade/delete closes this connection instead of blocking,
+ * `studentId`, `date`), `settings`, `outbox` and `meta`. Another tab's upgrade/delete closes this connection instead of blocking,
  * then calls `onVersionChange` (the caller drops its handle and tells the user to reload).
  * @param {string} name database name
  * @param {{onVersionChange?: () => void}} [opts]
@@ -22,6 +24,8 @@ export function openDb(name, { onVersionChange } = {}) {
         att.createIndex('date', 'date');
       }
       if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
     };
     q.onsuccess = () => {
       const db = q.result;

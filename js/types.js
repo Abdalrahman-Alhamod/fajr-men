@@ -25,6 +25,8 @@
  * @property {string|null} deviceId the device that made the last change
  * @property {string[]} [aliases]   ids of students merged into this one (their printed cards record this student)
  * @property {string|null} [mergedInto] on a tombstone: the student this one was merged into (spec §5.5)
+ * @property {number} [photoAt]     epoch ms (hybrid clock while synced) of the last photo change: the version of the
+ *   photo, which syncs as its own record (`photo:<id>`); absent on students whose photo never changed since v2
  */
 
 /**
@@ -93,6 +95,31 @@
  *   socialLinks?: object}} [settings]
  * @property {Array<Omit<Student, 'photo'> & {photo: string|null}>} students
  * @property {Attendance[]} attendance
+ */
+
+/**
+ * This device's membership of a sync group (IndexedDB store `meta`, row `{key: 'sync', ...}`; absent = sync off).
+ * Never written to backups or logs.
+ * @typedef {object} SyncState
+ * @property {string} server            server base URL
+ * @property {string} group             group id
+ * @property {string} deviceId          this device's id in the group
+ * @property {string} token             this device's bearer token
+ * @property {'main'|'member'} role
+ * @property {string} deviceName
+ * @property {Uint8Array} dataKey       the group's data key (records are sealed with keys derived from it)
+ * @property {number} lastSeq           last server sequence number applied
+ * @property {number|null} lastPushAt   epoch ms
+ * @property {number|null} lastPullAt   epoch ms
+ * @property {string|null} lastError
+ * @property {number} sessionPulledAfter
+ */
+
+/**
+ * A synced record changed on this device and not yet pushed (IndexedDB store `outbox`, keyPath `key`).
+ * `key` is `student:<id>`, `photo:<id>`, `day:<ymd>`, `setting:<name>` or `reset:`; `stamp` is the hybrid-clock
+ * stamp of the last local change of that key (ackOutbox removes the row only while it is unchanged).
+ * @typedef {{key: string, stamp: number}} OutboxEntry
  */
 
 /** @typedef {{start: Ymd, end: Ymd}} DateRange  inclusive range of days */

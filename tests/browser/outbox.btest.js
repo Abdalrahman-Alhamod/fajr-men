@@ -1,0 +1,492 @@
+// Sync bookkeeping in the repository (schema v2): outbox, hybrid-clock stamps, settings stamps, readForPush,
+// applyRemote, queueAll and the guards that only apply while sync is on.
+import { test, assert, assertEqual } from './harness.js';
+import * as repo from '../../js/data/repo.js';
+import { openDb, req, withTx } from '../../js/data/db.js';
+import { todayYmd, addDays } from '../../js/core/dates.js';
+
+const names = [];
+async function fresh() {
+  const name = 'test-' + crypto.randomUUID();
+  names.push(name);
+  await repo.initRepo(name);
+  return name;
+}
+async function cleanup() {
+  repo.closeRepo();
+  for (const n of names.splice(0)) {
+    await new Promise((res) => {
+      const q = indexedDB.deleteDatabase(n);
+      q.onsuccess = q.onerror = q.onblocked = () => res();
+    });
+  }
+}
+async function rejects(fn, message) {
+  try { await fn(); } catch (e) {
+    if (message !== undefined) assertEqual(e.message, message);
+    return;
+  }
+  throw new Error('expected rejection');
+}
+const photoBlob = () => new Blob([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 255])], { type: 'image/jpeg' });
+const PNG_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const JPG_URL = 'data:image/jpeg;base64,AQIDBAUGBwgJCv8=';
+
+const STATE = {
+  server: 'https://sync.example', group: 'G1', deviceId: 'dev-a', token: 'secret-token', role: 'main',
+  deviceName: 'هاتف', dataKey: new Uint8Array(32).fill(7), lastSeq: 0, lastPushAt: null, lastPullAt: null,
+  lastError: null, sessionPulledAfter: 0,
+};
+async function syncOn(patch = {}) { await repo.setSyncState({ ...STATE, ...patch }); }
+const keysOf = async () => (await repo.listOutbox()).map((e) => e.key).sort();
+async function rawAll(name, store) {
+  repo.closeRepo();
+  const d = await openDb(name);
+  try { return await withTx(d, [store], 'readonly', (t) => req(t.objectStore(store).getAll())); } finally {
+    d.close();
+    await repo.initRepo(name);
+  }
+}
+const at = (ymd, hh, mm) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(y, m - 1, d, hh, mm); };
+
+test('outbox: a v1 database with data upgrades to v2 and keeps every record', async () => {
+  const name = 'test-' + crypto.randomUUID();
+  names.push(name);
+  try {
+    await new Promise((resolve, reject) => {
+      const q = indexedDB.open(name, 1);
+      q.onupgradeneeded = () => {
+        const d = q.result;
+        d.createObjectStore('students', { keyPath: 'id' });
+        const att = d.createObjectStore('attendance', { keyPath: 'id' });
+        att.createIndex('studentId', 'studentId');
+        att.createIndex('date', 'date');
+        d.createObjectStore('settings', { keyPath: 'key' });
+      };
+      q.onsuccess = () => {
+        const d = q.result;
+        const t = d.transaction(['students', 'attendance', 'settings'], 'readwrite');
+        t.objectStore('students').put({ id: 'AAAAAA', name: 'قديم', photo: null, parentPhone: '', birthDate: '', halaqa: '',
+          registeredOn: '2026-01-01', createdAt: 1, updatedAt: 1, deleted: false, deviceId: 'old' });
+        t.objectStore('attendance').put({ id: 'AAAAAA_2026-01-02', studentId: 'AAAAAA', date: '2026-01-02', time: '05:00',
+          method: 'scan', deviceId: 'old', createdAt: 2, updatedAt: 2, deleted: false });
+        t.objectStore('settings').put({ key: 'app', mosqueName: 'جامع', deviceId: 'old-device' });
+        t.oncomplete = () => { d.close(); resolve(); };
+        t.onerror = () => reject(t.error);
+      };
+      q.onerror = () => reject(q.error);
+    });
+    await repo.initRepo(name);
+    assertEqual((await repo.listStudents()).map((s) => s.name), ['قديم']);
+    assertEqual((await repo.listAttendance()).map((r) => r.id), ['AAAAAA_2026-01-02']);
+    const s = await repo.getSettings();
+    assertEqual([s.mosqueName, s.deviceId], ['جامع', 'old-device']);
+    assertEqual(await repo.listOutbox(), []);
+    assertEqual(await repo.getSyncState(), null);
+    assertEqual(repo.syncEnabled(), false);
+  } finally { await cleanup(); }
+});
+
+test('outbox: with sync off no mutation writes to the outbox or meta', async () => {
+  try {
+    const name = await fresh();
+    const a = await repo.createStudent({ name: 'أحمد', photo: photoBlob(), registeredOn: '2026-01-01' });
+    const b = await repo.createStudent({ name: 'بلال', registeredOn: '2026-01-01' });
+    await repo.recordScan(`FAJR1|${a.id}|أحمد`);
+    await repo.markPresent(b.id, todayYmd(), 'manual');
+    await repo.unmarkPresent(b.id, todayYmd());
+    await repo.updateStudent(a.id, { halaqa: 'ح' });
+    await repo.renameHalaqa('ح', 'ط');
+    await repo.saveSettings({ mosqueName: 'مسجد' });
+    await repo.deleteStudent(b.id);
+    await repo.resetAttendance();
+    assertEqual(await repo.listOutbox(), []);
+    assertEqual(await rawAll(name, 'meta'), []);
+    assertEqual(repo.syncEnabled(), false);
+  } finally { await cleanup(); }
+});
+
+test('outbox: with sync on a scan queues day:<today> (and a card of a new student queues the student)', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    assertEqual(repo.syncEnabled(), true);
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    await repo.ackOutbox(await repo.listOutbox());
+    await repo.recordScan(`FAJR1|${st.id}|أحمد`);
+    assertEqual(await keysOf(), [`day:${todayYmd()}`]);
+    await repo.recordScan('FAJR1|ZZZZZZ|جديد');
+    assertEqual(await keysOf(), [`day:${todayYmd()}`, 'student:ZZZZZZ']);
+    const box = await repo.listOutbox();
+    assert(box.every((e) => Number.isFinite(e.stamp) && e.stamp > 0), 'stamps');
+  } finally { await cleanup(); }
+});
+
+test('outbox: creating a student with a photo queues student: and photo:, with a local photoAt', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const st = await repo.createStudent({ name: 'أحمد', photo: photoBlob() });
+    assertEqual(await keysOf(), [`photo:${st.id}`, `student:${st.id}`]);
+    assert(Number.isFinite(st.photoAt) && st.photoAt === st.updatedAt, 'photoAt');
+    await repo.ackOutbox(await repo.listOutbox());
+    const u = await repo.updateStudent(st.id, { halaqa: 'ح' });
+    assertEqual(await keysOf(), [`student:${st.id}`], 'no photo key without a photo change');
+    assertEqual(u.photoAt, st.photoAt);
+    const u2 = await repo.updateStudent(st.id, { photo: null });
+    assert(u2.photoAt > st.photoAt, 'photoAt moves with the photo');
+    assertEqual(await keysOf(), [`photo:${st.id}`, `student:${st.id}`]);
+  } finally { await cleanup(); }
+});
+
+test('outbox: saveSettings stamps and queues only the synced keys that changed', async () => {
+  try {
+    const name = await fresh();
+    await syncOn();
+    await repo.saveSettings({ mosqueName: 'مسجد', theme: 'dark', hijriOffset: 0 });
+    assertEqual(await keysOf(), ['setting:mosqueName']);
+    const meta = await rawAll(name, 'meta');
+    const stamps = meta.find((r) => r.key === 'stamps').settings;
+    assertEqual(Object.keys(stamps), ['mosqueName']);
+    const clock = meta.find((r) => r.key === 'clock').last;
+    assertEqual(stamps.mosqueName, clock);
+    await repo.saveSettings({ mosqueLogo: photoBlob() });
+    assertEqual(await keysOf(), ['setting:mosqueLogo', 'setting:mosqueName']);
+  } finally { await cleanup(); }
+});
+
+test('outbox: deleteStudent queues the student and every day:<date> they had', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    const d1 = addDays(todayYmd(), -3), d2 = addDays(todayYmd(), -1);
+    await repo.markPresent(st.id, d1, 'manual');
+    await repo.markPresent(st.id, d2, 'manual');
+    await repo.ackOutbox(await repo.listOutbox());
+    await repo.deleteStudent(st.id);
+    assertEqual(await keysOf(), [`day:${d1}`, `day:${d2}`, `student:${st.id}`]);
+  } finally { await cleanup(); }
+});
+
+test('outbox: ackOutbox with an old stamp leaves a newer change queued', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const st = await repo.createStudent({ name: 'أحمد' });
+    const sent = await repo.listOutbox();
+    await repo.updateStudent(st.id, { halaqa: 'ح' }); // a change made while the push was on its way
+    await repo.ackOutbox(sent);
+    const left = await repo.listOutbox();
+    assertEqual(left.map((e) => e.key), [`student:${st.id}`]);
+    assert(left[0].stamp > sent[0].stamp, 'the newer stamp stays');
+    await repo.ackOutbox(left);
+    assertEqual(await repo.listOutbox(), []);
+  } finally { await cleanup(); }
+});
+
+test('outbox: setSyncState(null) removes the state and clears the outbox', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    await repo.createStudent({ name: 'أحمد' });
+    assertEqual((await repo.getSyncState()).group, 'G1');
+    await repo.setSyncState({ lastSeq: 5 });
+    assertEqual((await repo.getSyncState()).lastSeq, 5);
+    assertEqual((await repo.getSyncState()).token, 'secret-token', 'a patch keeps the rest');
+    await repo.setSyncState(null);
+    assertEqual(await repo.getSyncState(), null);
+    assertEqual(repo.syncEnabled(), false);
+    assertEqual(await repo.listOutbox(), []);
+  } finally { await cleanup(); }
+});
+
+test('outbox: readForPush builds student, photo, day, setting and reset records without blobs', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const st = await repo.createStudent({ name: 'أحمد', photo: photoBlob(), registeredOn: '2026-01-01' });
+    await repo.recordScan(`FAJR1|${st.id}|أحمد`);
+    await repo.saveSettings({ mosqueName: 'مسجد' });
+    const logo = await (await fetch(PNG_URL)).blob();
+    await repo.saveSettings({ mosqueLogo: logo });
+
+    const s = await repo.readForPush(`student:${st.id}`);
+    assertEqual([s.kind, s.id, s.updatedAt], ['student', st.id, st.updatedAt]);
+    assert(!('photo' in s.payload) && !('photoAt' in s.payload), 'no photo in the student payload');
+    assertEqual(s.payload.name, 'أحمد');
+
+    const p = await repo.readForPush(`photo:${st.id}`);
+    assertEqual([p.kind, p.id, p.updatedAt, p.payload.id, p.payload.photoAt], ['photo', st.id, st.photoAt, st.id, st.photoAt]);
+    assert(p.payload.dataUrl.startsWith('data:image/jpeg;base64,'), 'data URL');
+
+    const d = await repo.readForPush(`day:${todayYmd()}`);
+    assertEqual([d.kind, d.id, d.payload.date, Object.keys(d.payload.entries)], ['day', todayYmd(), todayYmd(), [st.id]]);
+    assertEqual(d.updatedAt, d.payload.entries[st.id].updatedAt);
+    assert(!JSON.stringify(d.payload).includes('photo'), 'no photo in a day');
+
+    const n = await repo.readForPush('setting:mosqueName');
+    assertEqual([n.kind, n.id, n.payload.key, n.payload.value, n.payload.updatedAt === n.updatedAt], ['setting', 'mosqueName', 'mosqueName', 'مسجد', true]);
+    const l = await repo.readForPush('setting:mosqueLogo');
+    assert(typeof l.payload.value === 'string' && l.payload.value.startsWith('data:image/png;base64,'), 'logo as a data URL');
+    const unstamped = await repo.readForPush('setting:primaryCalendar');
+    assertEqual([unstamped.payload.value, unstamped.updatedAt], ['hijri', 1], 'never set while synced: oldest stamp');
+
+    assertEqual(await repo.readForPush('reset:'), null, 'no reset yet');
+    await repo.resetAttendance();
+    const r = await repo.readForPush('reset:');
+    assertEqual([r.kind, r.id, r.payload.resetAt, r.updatedAt === r.payload.resetAt], ['reset', '', (await repo.getSettings()).resetAt, true]);
+    assertEqual(await repo.readForPush(`day:${todayYmd()}`), null, 'an empty day has nothing to push');
+    assertEqual(await repo.readForPush('setting:theme'), null, 'device-local settings never sync');
+    assertEqual(await repo.readForPush('student:NOPE22'), null);
+  } finally { await cleanup(); }
+});
+
+test('outbox: applyRemote joins a day bundle per entry (05:10 beats a local 05:12) and queues the result', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    const ymd = todayYmd();
+    await repo.recordScan(`FAJR1|${st.id}|أحمد`, at(ymd, 5, 12));
+    await repo.ackOutbox(await repo.listOutbox());
+    const local = (await repo.listAttendance())[0];
+    const remote = { ...local, time: '05:10', deviceId: 'dev-b', createdAt: local.createdAt - 1000, updatedAt: local.updatedAt - 1000 };
+    let dataEvents = 0;
+    const onData = () => { dataEvents++; };
+    window.addEventListener('fajr:data', onData);
+    let res;
+    try {
+      res = await repo.applyRemote([{ kind: 'day', id: ymd, payload: { date: ymd, entries: { [st.id]: remote } } }]);
+    } finally { window.removeEventListener('fajr:data', onData); }
+    const now = await repo.listAttendance();
+    assertEqual(now.length, 1);
+    assertEqual(now[0].time, '05:10');
+    assert(now[0].updatedAt > local.updatedAt, 'the derived result is newer than both');
+    assertEqual(await keysOf(), [`day:${ymd}`]);
+    assertEqual(res.changedKeys, [`day:${ymd}`]);
+    assertEqual(dataEvents, 1, 'fajr:data dispatched');
+    // The written-back bundle, applied again, changes nothing and queues nothing.
+    await repo.ackOutbox(await repo.listOutbox());
+    const back = await repo.readForPush(`day:${ymd}`);
+    const again = await repo.applyRemote([{ kind: 'day', id: ymd, payload: back.payload }]);
+    assertEqual(again.changedKeys, []);
+    assertEqual(await repo.listOutbox(), []);
+  } finally { await cleanup(); }
+});
+
+test('outbox: applyRemote on an updatedAt tie with other content makes the local version strictly newer and queues it (C1)', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const st = await repo.createStudent({ name: 'يحيى', registeredOn: '2026-01-01' });
+    await repo.ackOutbox(await repo.listOutbox());
+    // Same updatedAt, a name that sorts lower: the local version wins the tie-break.
+    const incoming = { ...st, name: 'أحمد', deviceId: '' }; // '' sorts first: the local version wins the tie
+    delete incoming.photo; delete incoming.photoAt;
+    await repo.applyRemote([{ kind: 'student', id: st.id, payload: incoming }]);
+    const now = await repo.getStudent(st.id);
+    assertEqual(now.name, 'يحيى');
+    assert(now.updatedAt > incoming.updatedAt, 'strictly newer than the incoming tie');
+    assertEqual(await keysOf(), [`student:${st.id}`]);
+    const pushed = await repo.readForPush(`student:${st.id}`);
+    assert(pushed.updatedAt > incoming.updatedAt, 'pushed stamp beats the server row');
+
+    // The same for one entry of a day bundle.
+    const ymd = todayYmd();
+    await repo.recordScan(`FAJR1|${st.id}|يحيى`, at(ymd, 5, 0));
+    await repo.ackOutbox(await repo.listOutbox());
+    const rec = (await repo.listAttendance())[0];
+    const tie = { ...rec, method: 'manual', deviceId: '' }; // canonical lower than the local
+    assert(JSON.stringify(tie) !== JSON.stringify(rec), 'different content');
+    await repo.applyRemote([{ kind: 'day', id: ymd, payload: { date: ymd, entries: { [st.id]: tie } } }]);
+    const after = (await repo.listAttendance())[0];
+    assertEqual([after.method, after.deviceId], [rec.method, rec.deviceId], 'the local entry won the tie');
+    assert(after.updatedAt > rec.updatedAt, 'strictly newer');
+    assertEqual(await keysOf(), [`day:${ymd}`]);
+  } finally { await cleanup(); }
+});
+
+test('outbox: applyRemote of a newer record writes it without queueing; settings keep their stamps', async () => {
+  try {
+    const name = await fresh();
+    await syncOn();
+    let settingsEvent = null;
+    const onSettings = (e) => { settingsEvent = e.detail; };
+    window.addEventListener('fajr:settings', onSettings);
+    const big = Date.now() + 10_000;
+    try {
+      await repo.applyRemote([
+        { kind: 'student', id: 'BBBBBB', payload: { id: 'BBBBBB', name: 'بعيد', parentPhone: '', birthDate: '', halaqa: '',
+          registeredOn: '2026-01-01', createdAt: 5, updatedAt: 5, deleted: false, deviceId: 'dev-b' } },
+        { kind: 'setting', id: 'mosqueName', payload: { key: 'mosqueName', value: 'جامع بعيد', updatedAt: big } },
+        { kind: 'setting', id: 'mosqueLogo', payload: { key: 'mosqueLogo', value: PNG_URL, updatedAt: 7 } },
+        { kind: 'setting', id: 'theme', payload: { key: 'theme', value: 'dark', updatedAt: 7 } }, // never synced: ignored
+      ]);
+    } finally { window.removeEventListener('fajr:settings', onSettings); }
+    assertEqual(await repo.listOutbox(), []);
+    const s = await repo.getSettings();
+    assertEqual([s.mosqueName, s.theme], ['جامع بعيد', 'auto']);
+    assert(s.mosqueLogo instanceof Blob && s.mosqueLogo.type === 'image/png', 'logo as a Blob');
+    assertEqual(settingsEvent?.mosqueName, 'جامع بعيد', 'fajr:settings dispatched');
+    const st = await repo.getStudent('BBBBBB');
+    assertEqual([st.name, st.photo], ['بعيد', null]);
+    const meta = await rawAll(name, 'meta');
+    assertEqual(meta.find((r) => r.key === 'stamps').settings.mosqueName, big);
+    assert(meta.find((r) => r.key === 'clock').last >= big, 'incoming stamps are observed');
+    const next = await repo.createStudent({ name: 'جديد' });
+    assert(next.updatedAt > big, 'the next local stamp follows the largest one seen');
+  } finally { await cleanup(); }
+});
+
+test('outbox: applyRemote with a newer reset removes older attendance; an older one changes nothing', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    await repo.markPresent(st.id, addDays(todayYmd(), -1), 'manual');
+    const old = (await repo.listAttendance())[0];
+    await repo.applyRemote([{ kind: 'reset', id: '', payload: { resetAt: old.createdAt - 10 } }]);
+    assertEqual((await repo.listAttendance()).length, 1, 'older reset');
+    await repo.ackOutbox(await repo.listOutbox());
+    await repo.applyRemote([{ kind: 'reset', id: '', payload: { resetAt: old.createdAt + 10 } }]);
+    assertEqual(await repo.listAttendance({ includeDeleted: true }), []);
+    assertEqual((await repo.getSettings()).resetAt, old.createdAt + 10);
+    assertEqual(await repo.listOutbox(), [], 'the incoming reset won: nothing to send back');
+    // A day bundle still carrying the dropped record does not bring it back.
+    await repo.applyRemote([{ kind: 'day', id: old.date, payload: { date: old.date, entries: { [st.id]: old } } }]);
+    assertEqual(await repo.listAttendance({ includeDeleted: true }), []);
+    assertEqual(await repo.listOutbox(), []);
+  } finally { await cleanup(); }
+});
+
+test('outbox: a photo that arrives before its student waits for it; a photo update replaces the local one', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    await repo.applyRemote([{ kind: 'photo', id: 'CCCCCC', payload: { id: 'CCCCCC', photoAt: 50, dataUrl: JPG_URL } }]);
+    await repo.applyRemote([{ kind: 'student', id: 'CCCCCC', payload: { id: 'CCCCCC', name: 'ج', parentPhone: '', birthDate: '',
+      halaqa: '', registeredOn: '2026-01-01', createdAt: 5, updatedAt: 60, deleted: false, deviceId: 'dev-b' } }]);
+    let st = await repo.getStudent('CCCCCC');
+    assert(st.photo instanceof Blob && st.photo.size === 11, 'pending photo attached');
+    assertEqual(st.photoAt, 50);
+    await repo.applyRemote([{ kind: 'photo', id: 'CCCCCC', payload: { id: 'CCCCCC', photoAt: 70, dataUrl: null } }]);
+    st = await repo.getStudent('CCCCCC');
+    assertEqual([st.photo, st.photoAt], [null, 70]);
+    assertEqual(await repo.listOutbox(), []);
+    await repo.applyRemote([{ kind: 'photo', id: 'CCCCCC', payload: { id: 'CCCCCC', photoAt: 40, dataUrl: JPG_URL } }]);
+    assertEqual((await repo.getStudent('CCCCCC')).photo, null, 'an older photo loses');
+    assertEqual(await keysOf(), ['photo:CCCCCC'], 'and the newer local one is sent back');
+  } finally { await cleanup(); }
+});
+
+test('outbox: a scan running alongside applyRemote is kept and stays queued', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const a = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    const ymd = todayYmd();
+    await repo.ackOutbox(await repo.listOutbox());
+    const remote = { id: `BBBBBB_${ymd}`, studentId: 'BBBBBB', date: ymd, time: '05:01', method: 'scan', deviceId: 'dev-b',
+      createdAt: Date.now(), updatedAt: Date.now(), deleted: false };
+    await Promise.all([
+      repo.applyRemote([{ kind: 'day', id: ymd, payload: { date: ymd, entries: { BBBBBB: remote } } }]),
+      repo.recordScan(`FAJR1|${a.id}|أحمد`),
+    ]);
+    assertEqual((await repo.listAttendance()).map((r) => r.studentId).sort(), [a.id, 'BBBBBB'].sort());
+    assertEqual(await keysOf(), [`day:${ymd}`]);
+    const pushed = await repo.readForPush(`day:${ymd}`);
+    assertEqual(Object.keys(pushed.payload.entries).sort(), [a.id, 'BBBBBB'].sort());
+  } finally { await cleanup(); }
+});
+
+test('outbox: queueAll enqueues every student, photo, day, synced setting and the reset', async () => {
+  try {
+    await fresh();
+    const a = await repo.createStudent({ name: 'أحمد', photo: photoBlob(), registeredOn: '2026-01-01' });
+    const b = await repo.createStudent({ name: 'بلال', registeredOn: '2026-01-01' });
+    const d1 = addDays(todayYmd(), -2);
+    await repo.markPresent(a.id, d1, 'manual');
+    await repo.markPresent(b.id, d1, 'manual');
+    await repo.markPresent(b.id, todayYmd(), 'manual');
+    await syncOn();
+    const n = await repo.queueAll();
+    const keys = await keysOf();
+    assertEqual(n, keys.length);
+    for (const k of [`student:${a.id}`, `student:${b.id}`, `photo:${a.id}`, `day:${d1}`, `day:${todayYmd()}`, 'setting:mosqueName', 'setting:mosqueLogo', 'setting:socialLinks']) {
+      assert(keys.includes(k), k);
+    }
+    assert(!keys.includes(`photo:${b.id}`), 'no photo, nothing to send');
+    assert(!keys.includes('setting:resetAt') && !keys.includes('setting:theme'), 'only synced settings');
+    assert(!keys.includes('reset:'), 'no reset yet');
+    // Students before photos, so a pulling device gets the student first.
+    const order = (await repo.listOutbox()).map((e) => e.key.split(':')[0]);
+    assert(order.indexOf('photo') > order.lastIndexOf('student'), 'students are listed before photos');
+  } finally { await cleanup(); }
+});
+
+test('outbox: guards — replace restore and a member reset are refused while synced; a merge restore queues all', async () => {
+  try {
+    await fresh();
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    const backup = await repo.exportBackup();
+    await syncOn({ role: 'member' });
+    await rejects(() => repo.importBackup(backup, 'replace'), 'أوقف المزامنة أولاً');
+    await rejects(() => repo.resetAttendance(), 'إعادة ضبط الحضور من الجهاز الرئيسي فقط');
+    await repo.importBackup(backup, 'merge');
+    assert((await keysOf()).includes(`student:${st.id}`), 'merge restore queued');
+    await repo.setSyncState({ role: 'main' });
+    await repo.resetAttendance();
+    assert((await keysOf()).includes('reset:'), 'main may reset');
+  } finally { await cleanup(); }
+});
+
+test('outbox: exportBackup never carries the sync state or the outbox', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    await repo.createStudent({ name: 'أحمد', photo: photoBlob() });
+    await repo.saveSettings({ mosqueName: 'مسجد' });
+    const text = JSON.stringify(await repo.exportBackup());
+    for (const word of ['token', 'dataKey', 'server', 'secret-token', 'sync.example', 'outbox', 'stamps', '"G1"']) {
+      assert(!text.includes(word), word);
+    }
+  } finally { await cleanup(); }
+});
+
+test('outbox: with sync on, a card of a merged student whose survivor is missing is recorded without undoing the merge (P1)', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const ymd = todayYmd();
+    // The merged tombstone arrived before its survivor.
+    const gone = { id: 'GGGGGG', name: 'أحمد', parentPhone: '', birthDate: '', halaqa: '', registeredOn: '2026-01-01',
+      createdAt: 9, updatedAt: 20, deleted: true, mergedInto: 'KKKKKK', deviceId: 'dev-b' };
+    await repo.applyRemote([{ kind: 'student', id: gone.id, payload: gone }]);
+    const r = await repo.recordScan(`FAJR1|GGGGGG|أحمد`);
+    assertEqual(r.status, 'added');
+    const still = await repo.getStudent('GGGGGG', { includeDeleted: true });
+    assertEqual([still.deleted, still.mergedInto, still.updatedAt], [true, 'KKKKKK', 20], 'the merge is not undone');
+    assertEqual((await repo.listAttendance()).map((x) => x.id), [`GGGGGG_${ymd}`]);
+    // The survivor arrives: the attendance moves to it.
+    await repo.ackOutbox(await repo.listOutbox());
+    await repo.applyRemote([{ kind: 'student', id: 'KKKKKK', payload: { id: 'KKKKKK', name: 'أحمد', parentPhone: '', birthDate: '',
+      halaqa: '', registeredOn: '2026-01-01', createdAt: 8, updatedAt: 20, deleted: false, aliases: ['GGGGGG'], deviceId: 'dev-b' } }]);
+    assertEqual((await repo.listAttendance()).map((x) => x.id), [`KKKKKK_${ymd}`]);
+    assertEqual(await keysOf(), [`day:${ymd}`]);
+  } finally { await cleanup(); }
+});
+
+test('outbox: with sync off, a merged tombstone whose survivor is missing is still revived by its card (as before)', async () => {
+  try {
+    await fresh();
+    const gone = { id: 'GGGGGG', name: 'أحمد', photo: null, parentPhone: '', birthDate: '', halaqa: '', registeredOn: '2026-01-01',
+      createdAt: 9, updatedAt: 20, deleted: true, mergedInto: 'KKKKKK', deviceId: 'dev-b' };
+    const backup = await repo.exportBackup();
+    await repo.importBackup({ ...backup, students: [gone] }, 'replace');
+    const r = await repo.recordScan('FAJR1|GGGGGG|أحمد');
+    assertEqual(r.status, 'created');
+    const st = await repo.getStudent('GGGGGG');
+    assertEqual([st.deleted, st.mergedInto], [false, null]);
+  } finally { await cleanup(); }
+});

@@ -1,5 +1,8 @@
 // IndexedDB repository: the only module that reads/writes app data.
 // Every mutation stamps updatedAt + deviceId; deletes are tombstones (deleted:true) except resetAttendance.
+// Sync (spec §5.3, §5.6): while a sync state is stored, every mutation takes its stamps from the hybrid clock and
+// queues the keys of the synced records it changed in the `outbox` store, in the same transaction (syncIn below).
+// The sync-only operations (outbox, readForPush, applyRemote, queueAll) live in repo-sync.js and are re-exported.
 
 import { cleanSocialLinks } from '../core/social.js';
 import { openDb, req, withTx } from './db.js';
@@ -9,7 +12,7 @@ import { newStudentId, isStudentId } from '../core/ids.js';
 import { parseStudentQr } from '../core/qr-payload.js';
 import { buildBackup, validateBackup, isLogoDataUrl, isPhotoDataUrl, MAX_LOGO_CHARS, cleanPhotoDisplay } from '../core/backup.js';
 import { mergeData } from '../core/merge.js';
-import { canonical, joinAttendance } from '../core/sync-join.js';
+import { canonical, joinAttendance, nextStamp } from '../core/sync-join.js';
 import { planDayAttendance } from '../core/attendance.js';
 import { isValidCountryCode, cleanTemplates } from '../core/whatsapp.js';
 import { PER_IMAGE, cleanPerImage } from '../core/pages.js';
@@ -18,6 +21,8 @@ const SETTINGS_KEY = 'app';
 const ALL = ['students', 'attendance', 'settings'];
 const NOT_FOUND = 'الطالب غير موجود';
 const FUTURE = 'لا يمكن تسجيل الحضور في تاريخ لاحق';
+const STOP_SYNC_FIRST = 'أوقف المزامنة أولاً';
+const MEMBER_RESET = 'إعادة ضبط الحضور من الجهاز الرئيسي فقط';
 
 const DEFAULTS = Object.freeze({
   mosqueName: '', mosqueLogo: null, primaryCalendar: 'hijri', hijriOffset: 0, theme: 'auto',
@@ -37,9 +42,14 @@ const DEFAULTS = Object.freeze({
 const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'shareTime', 'shareNames', 'waAllNames'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
 const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
+// Settings synced between the devices of a mosque, one `setting:<name>` record each (resetAt travels as `reset:`).
+const SYNC_SETTING_KEYS = Object.freeze([...FILE_KEYS.filter((k) => k !== 'resetAt'), 'mosqueLogo']);
+// Stores every queueing transaction adds: `meta` (sync state, clock, settings stamps) and `outbox`.
+const SYNC = ['meta', 'outbox'];
 
 let db = null;
 let deviceId = null;
+let syncOn = false; // cached: a sync state is stored (refreshed by every queueing transaction)
 
 // ---------- attendance read cache ----------
 // Reading every attendance record is the app's most frequent query (each screen, the backup reminder after
@@ -53,6 +63,7 @@ let cacheGen = 0;
 let channel = null;
 
 function dropCache() { cache = null; cacheGen++; }
+function postSync() { try { channel?.postMessage('sync'); } catch (_) { /* closed */ } }
 /** Called when an attendance write starts: overlapping reads must not install their snapshot. */
 function beginWrite() { cacheGen++; }
 /** After a committed write: apply the written records (or drop everything) and tell the other tabs. */
@@ -67,7 +78,10 @@ function openChannel(name) {
   channel = null;
   if (typeof BroadcastChannel !== 'function') return;
   channel = new BroadcastChannel(`fajr-data:${name}`);
-  channel.onmessage = () => dropCache();
+  channel.onmessage = (e) => {
+    if (e.data === 'sync') { loadSyncFlag().catch(() => {}); return; }
+    dropCache();
+  };
 }
 
 export const DB_CLOSED_TEXT = 'تم تحديث قاعدة البيانات في نافذة أخرى — أعد تحميل التطبيق';
@@ -106,6 +120,118 @@ function writeSettingsIn(t, s) {
   return req(t.objectStore('settings').put({ ...s, key: SETTINGS_KEY }));
 }
 
+// ---------- sync bookkeeping ----------
+
+/**
+ * @typedef {object} SyncTx  sync bookkeeping of one transaction (which must include `meta` and `outbox`)
+ * @property {boolean} on
+ * @property {import('../types.js').SyncState|null} state
+ * @property {{key: 'clock', last: number}} clock
+ * @property {(base?: number) => number} stamp   a new `updatedAt`: `base` with sync off, else the hybrid clock
+ * @property {(key: string) => void} queue      remember a changed synced record (outbox row written by done())
+ * @property {Set<string>} keys
+ * @property {(ts: number) => void} observe     a stamp seen on a pulled record (the clock moves past it)
+ * @property {() => Promise<void>} done         write the clock and the outbox rows (before the transaction ends)
+ */
+
+/**
+ * Open the sync bookkeeping of a transaction. With sync off nothing is ever written: `stamp(base)` returns `base`
+ * (data exactly as before sync existed) and `queue` does nothing. With sync on, every stamp comes from the hybrid
+ * clock (core/sync-join.nextStamp, persisted in meta `clock`) and `done()` writes `{key, stamp}` to the outbox for
+ * every queued key, `stamp` being the last stamp of this transaction (ackOutbox compares it).
+ * @param {IDBTransaction} t
+ * @returns {Promise<SyncTx>}
+ */
+async function syncIn(t) {
+  const meta = t.objectStore('meta');
+  const row = await req(meta.get('sync'));
+  syncOn = !!row;
+  const clock = (row && await req(meta.get('clock'))) || { key: 'clock', last: 0 };
+  const keys = new Set();
+  let last = 0, moved = false;
+  const state = row ? (({ key: _k, ...rest }) => rest)(row) : null;
+  const ctx = {
+    on: !!row, state, clock, keys,
+    stamp(base = Date.now()) {
+      if (!row) return base;
+      last = nextStamp(clock, base);
+      moved = true;
+      return last;
+    },
+    queue(key) { if (row) keys.add(key); },
+    observe(ts) {
+      if (row && Number.isFinite(ts) && ts > (Number(clock.last) || 0)) { clock.last = ts; moved = true; }
+    },
+    async done() {
+      if (!row) return;
+      if (keys.size && !last) ctx.stamp();
+      if (moved) await req(meta.put(clock));
+      const box = t.objectStore('outbox');
+      for (const key of keys) await req(box.put({ key, stamp: last }));
+    },
+  };
+  return ctx;
+}
+
+/** The per-key stamps of the synced settings (meta `stamps`); a key never changed while synced has none. */
+async function stampsIn(t) {
+  return (await req(t.objectStore('meta').get('stamps'))) || { key: 'stamps', settings: {} };
+}
+
+// Stamp and queue the synced settings whose value differs between `before` and `after` (the logo by identity:
+// a Blob is replaced, never edited). Nothing happens with sync off.
+async function stampSettingsIn(t, s, before, after) {
+  if (!s.on) return;
+  const changed = SYNC_SETTING_KEYS.filter((k) => (k === 'mosqueLogo'
+    ? (before[k] ?? null) !== (after[k] ?? null)
+    : canonical(before[k]) !== canonical(after[k])));
+  if (!changed.length) return;
+  const stamps = await stampsIn(t);
+  const at = s.stamp(Date.now());
+  for (const k of changed) { stamps.settings[k] = at; s.queue(`setting:${k}`); }
+  await req(t.objectStore('meta').put(stamps));
+}
+
+// Queue every synced record (first upload, merge restore): students, their photos, the dates that have attendance
+// (unique keys of the `date` index: one cursor step per day, records never loaded), the synced settings and the
+// reset. Returns the number of keys queued.
+async function queueAllIn(t, s) {
+  if (!s.on) return 0;
+  for (const st of await req(t.objectStore('students').getAll())) {
+    s.queue(`student:${st.id}`);
+    if (st.photo instanceof Blob || st.photoAt != null) s.queue(`photo:${st.id}`);
+  }
+  await new Promise((resolve, reject) => {
+    const c = t.objectStore('attendance').index('date').openKeyCursor(null, 'nextunique');
+    c.onsuccess = () => {
+      const cur = c.result;
+      if (!cur) { resolve(); return; }
+      s.queue(`day:${cur.key}`);
+      cur.continue();
+    };
+    c.onerror = () => reject(c.error);
+  });
+  for (const k of SYNC_SETTING_KEYS) s.queue(`setting:${k}`);
+  if ((await readSettingsIn(t)).resetAt != null) s.queue('reset:');
+  return s.keys.size;
+}
+
+async function loadSyncFlag() {
+  const d = db;
+  if (!d) return;
+  const key = await withTx(d, ['meta'], 'readonly', (t) => req(t.objectStore('meta').getKey('sync')));
+  if (d === db) syncOn = key !== undefined;
+}
+
+/**
+ * True while this device is part of a sync group (a cached flag: refreshed by every write, by setSyncState and
+ * by other tabs' changes).
+ * @returns {boolean}
+ */
+export function syncEnabled() {
+  return syncOn;
+}
+
 // ---------- lifecycle ----------
 
 /**
@@ -138,6 +264,7 @@ export async function initRepo(dbName = 'fajr-attendance') {
     }
     return s.deviceId;
   });
+  await loadSyncFlag();
 }
 
 /**
@@ -148,6 +275,7 @@ export function closeRepo() {
   if (db) db.close();
   db = null;
   deviceId = null;
+  syncOn = false;
   channel?.close();
   channel = null;
   dropCache();
@@ -171,7 +299,8 @@ export function getSettings() {
  * @throws {Error} «رمز الدولة غير صالح»
  */
 export function saveSettings(patch = {}) {
-  return tx(['settings'], 'readwrite', async (t) => {
+  return tx(['settings', ...SYNC], 'readwrite', async (t) => {
+    const s = await syncIn(t);
     const cur = await readSettingsIn(t);
     const { deviceId: _d, key: _k, ...rest } = patch;
     if ('mosqueLogo' in rest) rest.mosqueLogo = rest.mosqueLogo instanceof Blob && rest.mosqueLogo.size ? rest.mosqueLogo : null;
@@ -182,6 +311,8 @@ export function saveSettings(patch = {}) {
     if ('socialLinks' in rest) rest.socialLinks = cleanSocialLinks(rest.socialLinks);
     const next = { ...cur, ...rest };
     await writeSettingsIn(t, next);
+    await stampSettingsIn(t, s, cur, next);
+    await s.done();
     return next;
   });
 }
@@ -217,7 +348,7 @@ async function checkUniqueName(store, name, exceptId) {
   if (all.some((s) => !s.deleted && s.id !== exceptId && nameKey(s.name) === key)) throw new Error(DUPLICATE_NAME);
 }
 
-async function createIn(t, { name, photo, parentPhone, birthDate, halaqa, id, registeredOn } = {}, now, { allowDuplicate = false } = {}) {
+async function createIn(t, s, { name, photo, parentPhone, birthDate, halaqa, id, registeredOn } = {}, now, { allowDuplicate = false } = {}) {
   const store = t.objectStore('students');
   if (id != null) {
     if (!isStudentId(id)) throw new Error('رقم الطالب غير صالح');
@@ -240,8 +371,11 @@ async function createIn(t, { name, photo, parentPhone, birthDate, halaqa, id, re
     deleted: false,
     deviceId,
   };
+  if (student.photo) student.photoAt = now; // the photo's own version (it syncs as a separate record)
   checkYmd(student.registeredOn);
   await req(store.put(student));
+  s.queue(`student:${id}`);
+  if (student.photo) s.queue(`photo:${id}`);
   return student;
 }
 
@@ -253,7 +387,12 @@ async function createIn(t, { name, photo, parentPhone, birthDate, halaqa, id, re
  */
 export function createStudent(fields = {}) {
   const now = Date.now();
-  return tx(['students'], 'readwrite', (t) => createIn(t, fields, now));
+  return tx(['students', ...SYNC], 'readwrite', async (t) => {
+    const s = await syncIn(t);
+    const student = await createIn(t, s, fields, s.stamp(now));
+    await s.done();
+    return student;
+  });
 }
 
 /**
@@ -264,7 +403,8 @@ export function createStudent(fields = {}) {
  * @throws {Error} «الطالب غير موجود» and the createStudent validation errors
  */
 export function updateStudent(id, patch = {}) {
-  return tx(['students'], 'readwrite', async (t) => {
+  return tx(['students', ...SYNC], 'readwrite', async (t) => {
+    const s = await syncIn(t);
     const store = t.objectStore('students');
     const cur = await req(store.get(String(id)));
     if (!cur || cur.deleted) throw new Error(NOT_FOUND);
@@ -276,9 +416,12 @@ export function updateStudent(id, patch = {}) {
     if ('photo' in patch) next.photo = photoOf(patch.photo);
     for (const k of ['parentPhone', 'birthDate', 'halaqa']) if (k in patch) next[k] = str(patch[k]);
     if ('registeredOn' in patch) { checkYmd(patch.registeredOn); next.registeredOn = patch.registeredOn; }
-    next.updatedAt = Date.now();
+    next.updatedAt = s.stamp(Date.now());
     next.deviceId = deviceId;
+    if ('photo' in patch) { next.photoAt = next.updatedAt; s.queue(`photo:${cur.id}`); }
     await req(store.put(next));
+    s.queue(`student:${cur.id}`);
+    await s.done();
     return next;
   });
 }
@@ -296,17 +439,22 @@ export async function deleteStudent(id) {
   } finally { endWrite(); }
 }
 function deleteStudentTx(id) {
-  return tx(['students', 'attendance'], 'readwrite', async (t) => {
-    const now = Date.now();
+  return tx(['students', 'attendance', ...SYNC], 'readwrite', async (t) => {
+    const s = await syncIn(t);
     const students = t.objectStore('students');
     const cur = await req(students.get(String(id)));
     if (!cur) throw new Error(NOT_FOUND);
+    const now = s.stamp(Date.now());
     await req(students.put({ ...cur, deleted: true, updatedAt: now, deviceId }));
+    s.queue(`student:${cur.id}`);
     const att = t.objectStore('attendance');
     const recs = await req(att.index('studentId').getAll(cur.id));
     for (const r of recs) {
-      if (!r.deleted) await req(att.put({ ...r, deleted: true, updatedAt: now, deviceId }));
+      if (r.deleted) continue;
+      await req(att.put({ ...r, deleted: true, updatedAt: now, deviceId }));
+      s.queue(`day:${r.date}`);
     }
+    await s.done();
   });
 }
 
@@ -319,16 +467,20 @@ function deleteStudentTx(id) {
 export function renameHalaqa(oldName, newName) {
   const from = str(oldName);
   const to = str(newName);
-  return tx(['students'], 'readwrite', async (t) => {
+  return tx(['students', ...SYNC], 'readwrite', async (t) => {
     if (from === to) return 0;
+    const sync = await syncIn(t);
     const store = t.objectStore('students');
-    const now = Date.now();
+    let now = null;
     let n = 0;
     for (const s of await req(store.getAll())) {
       if (s.deleted || s.halaqa !== from) continue;
+      now ??= sync.stamp(Date.now());
       await req(store.put({ ...s, halaqa: to, updatedAt: now, deviceId }));
+      sync.queue(`student:${s.id}`);
       n++;
     }
+    await sync.done();
     return n;
   });
 }
@@ -355,23 +507,24 @@ export async function listAttendance({ includeDeleted = false } = {}) {
 
 // Mark `student` (an active record) present inside an open readwrite transaction. Written records are pushed
 // to `written` (applied to the read cache once the transaction has committed).
-async function markIn(t, student, ymd, method, nowDate, written) {
+async function markIn(t, s, student, ymd, method, nowDate, written) {
   if (compareYmd(ymd, student.registeredOn) < 0) return 'before-registration';
   const store = t.objectStore('attendance');
   const id = `${student.id}_${ymd}`;
   const cur = await req(store.get(id));
   if (cur && !cur.deleted) return 'already';
-  const rec = newRecord(student.id, ymd, method, nowDate);
+  const rec = newRecord(student.id, ymd, method, nowDate, s.stamp(nowDate.getTime()));
   await req(store.put(rec));
+  s.queue(`day:${ymd}`);
   written.push(rec);
   return 'added';
 }
 
 // A new attendance record, or the revival of a tombstone (same id): createdAt = now so an older resetAt never
 // drops it on merge. `time` is the clock time only when the entry is made on its own day; a back-dated entry
-// has no time ('').
-function newRecord(studentId, ymd, method, nowDate) {
-  const now = nowDate.getTime();
+// has no time (''). `now` is the stamp (createdAt = updatedAt; the hybrid clock while synced, so a reset seen
+// from a device with a faster clock never drops a later scan).
+function newRecord(studentId, ymd, method, nowDate, now = nowDate.getTime()) {
   return {
     id: `${studentId}_${ymd}`, studentId, date: ymd, time: ymd === todayYmd(nowDate) ? hhmm(nowDate) : '', method,
     deviceId, createdAt: now, updatedAt: now, deleted: false,
@@ -396,10 +549,13 @@ export async function markPresent(studentId, ymd, method, now = new Date()) {
   const written = [];
   beginWrite();
   try {
-    const status = await tx(['students', 'attendance'], 'readwrite', async (t) => {
+    const status = await tx(['students', 'attendance', ...SYNC], 'readwrite', async (t) => {
+      const sync = await syncIn(t);
       const s = await req(t.objectStore('students').get(String(studentId)));
       if (!s || s.deleted) throw new Error(NOT_FOUND);
-      return markIn(t, s, ymd, method, nowDate, written);
+      const r = await markIn(t, sync, s, ymd, method, nowDate, written);
+      await sync.done();
+      return r;
     });
     endWrite(written);
     return status;
@@ -417,13 +573,16 @@ export async function unmarkPresent(studentId, ymd) {
   const written = [];
   beginWrite();
   try {
-    await tx(['attendance'], 'readwrite', async (t) => {
+    await tx(['attendance', ...SYNC], 'readwrite', async (t) => {
+      const s = await syncIn(t);
       const store = t.objectStore('attendance');
       const cur = await req(store.get(`${studentId}_${ymd}`));
       if (!cur || cur.deleted) return;
-      const rec = { ...cur, deleted: true, updatedAt: Date.now(), deviceId };
+      const rec = { ...cur, deleted: true, updatedAt: s.stamp(Date.now()), deviceId };
       await req(store.put(rec));
+      s.queue(`day:${ymd}`);
       written.push(rec);
+      await s.done();
     });
     endWrite(written);
   } catch (err) { endWrite(); throw err; }
@@ -457,19 +616,23 @@ export async function setDayAttendance(ymd, delta, { moveRegistration = false, n
   const written = [];
   beginWrite();
   try {
-    const result = await tx(['students', 'attendance'], 'readwrite', async (t) => {
+    const result = await tx(['students', 'attendance', ...SYNC], 'readwrite', async (t) => {
+      const s = await syncIn(t);
       const students = t.objectStore('students');
       const att = t.objectStore('attendance');
       const all = await req(students.getAll());
       const day = await req(att.index('date').getAll(ymd));
       const plan = planDayAttendance(all, day, ymd, ids, { moveRegistration });
-      const t0 = nowDate.getTime();
+      const changes = plan.move.length + plan.write.length + plan.remove.length;
+      const t0 = changes ? s.stamp(nowDate.getTime()) : nowDate.getTime();
       const byId = new Map(all.map((s) => [s.id, s]));
       for (const id of plan.move) {
         await req(students.put({ ...byId.get(id), registeredOn: ymd, updatedAt: t0, deviceId }));
+        s.queue(`student:${id}`);
       }
+      if (plan.write.length || plan.remove.length) s.queue(`day:${ymd}`);
       for (const id of plan.write) {
-        const rec = newRecord(id, ymd, 'manual', nowDate);
+        const rec = newRecord(id, ymd, 'manual', nowDate, t0);
         await req(att.put(rec));
         written.push(rec);
       }
@@ -479,6 +642,7 @@ export async function setDayAttendance(ymd, delta, { moveRegistration = false, n
         await req(att.put(rec));
         written.push(rec);
       }
+      await s.done();
       return { added: plan.add.length, removed: plan.remove.length, moved: plan.move.length, skipped: plan.skip.length };
     });
     endWrite(written);
@@ -509,28 +673,35 @@ export async function recordScan(text, now = new Date()) {
   } catch (err) { endWrite(); throw err; }
 }
 function recordScanTx(t0, today, parsed, nowDate, written) {
-  return tx(['students', 'attendance'], 'readwrite', async (t) => {
+  return tx(['students', 'attendance', ...SYNC], 'readwrite', async (t) => {
+    const s = await syncIn(t);
     const students = t.objectStore('students');
     // A card of a merged student records the survivor (spec §5.5): never revive a merged tombstone.
     let student = await resolveIn(students, parsed.id);
     let created = false;
     if (!student) {
-      student = await createIn(t, { id: parsed.id, name: parsed.name, registeredOn: today }, t0, { allowDuplicate: true });
+      student = await createIn(t, s, { id: parsed.id, name: parsed.name, registeredOn: today }, s.stamp(t0), { allowDuplicate: true });
       created = true;
+    } else if (student.deleted && student.mergedInto && s.on) {
+      // A merged tombstone whose survivor has not arrived yet (pulled in a later page): reviving it would undo the
+      // merge on every device. The attendance is recorded under the merged id and the student stays merged;
+      // applyRemote moves it to the survivor when the survivor arrives (repo-sync.js, rekeyMergedIn).
     } else if (student.deleted) {
       student = {
         ...student,
         deleted: false,
         registeredOn: today, // a re-enrolled student starts fresh: no absences from before the revival
-        updatedAt: t0,
+        updatedAt: s.stamp(t0),
         deviceId,
       };
       // Only a merged tombstone whose survivor is missing (a broken file) gets here: keep the card working.
       if (student.mergedInto) student.mergedInto = null;
       await req(students.put(student));
+      s.queue(`student:${student.id}`);
       created = true;
     }
-    const status = await markIn(t, student, today, 'scan', nowDate, written);
+    const status = await markIn(t, s, student, today, 'scan', nowDate, written);
+    await s.done();
     return { status: created ? 'created' : status, student };
   });
 }
@@ -582,6 +753,20 @@ function joinMovedRecord(cur, moved, survivorId, now) {
   return { ...rekeyed, updatedAt: now, deviceId };
 }
 
+// Move the live attendance of `goneId` to `keepId` (one record per date, joined) and leave tombstones behind.
+async function moveAttendanceIn(t, s, goneId, keepId, now, written) {
+  const att = t.objectStore('attendance');
+  for (const r of await req(att.index('studentId').getAll(goneId))) {
+    if (r.deleted) continue;
+    const rec = joinMovedRecord(await req(att.get(`${keepId}_${r.date}`)), r, keepId, now);
+    if (rec) { await req(att.put(rec)); written.push(rec); }
+    const dead = { ...r, deleted: true, updatedAt: now, deviceId };
+    await req(att.put(dead));
+    written.push(dead);
+    s.queue(`day:${r.date}`);
+  }
+}
+
 /**
  * «دمج»: two live students are the same person. The survivor is the earlier `createdAt` (tie: the smaller id).
  * The other becomes a tombstone with `mergedInto`; its id and aliases join the survivor's `aliases` (both cards
@@ -597,33 +782,32 @@ export async function mergeStudents(aId, bId) {
   const written = [];
   beginWrite();
   try {
-    const result = await tx(['students', 'attendance'], 'readwrite', async (t) => {
+    const result = await tx(['students', 'attendance', ...SYNC], 'readwrite', async (t) => {
+      const s = await syncIn(t);
       const students = t.objectStore('students');
       const a = await req(students.get(String(aId)));
       const b = await req(students.get(String(bId)));
       if (!a || a.deleted || !b || b.deleted) throw new Error(NOT_FOUND);
       if (a.id === b.id) throw new Error('لا يمكن دمج الطالب مع نفسه');
       const [keep, gone] = (a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)) <= 0 ? [a, b] : [b, a];
-      const now = Date.now();
+      const now = s.stamp(Date.now());
       const aliases = [...new Set([...(keep.aliases || []), gone.id, ...(gone.aliases || [])])]
         .filter((x) => x !== keep.id).sort();
       const survivor = { ...keep, aliases, updatedAt: now, deviceId };
       for (const k of ['parentPhone', 'birthDate', 'halaqa']) if (!survivor[k] && gone[k]) survivor[k] = gone[k];
-      if (!(survivor.photo instanceof Blob) && gone.photo instanceof Blob) survivor.photo = gone.photo;
+      if (!(survivor.photo instanceof Blob) && gone.photo instanceof Blob) {
+        survivor.photo = gone.photo;
+        survivor.photoAt = now;
+        s.queue(`photo:${keep.id}`);
+      }
       if (compareYmd(gone.registeredOn, survivor.registeredOn) < 0) survivor.registeredOn = gone.registeredOn;
       const merged = { ...gone, deleted: true, mergedInto: keep.id, updatedAt: now, deviceId };
       await req(students.put(survivor));
       await req(students.put(merged));
-
-      const att = t.objectStore('attendance');
-      for (const r of await req(att.index('studentId').getAll(gone.id))) {
-        if (r.deleted) continue;
-        const rec = joinMovedRecord(await req(att.get(`${keep.id}_${r.date}`)), r, keep.id, now);
-        if (rec) { await req(att.put(rec)); written.push(rec); }
-        const dead = { ...r, deleted: true, updatedAt: now, deviceId };
-        await req(att.put(dead));
-        written.push(dead);
-      }
+      s.queue(`student:${keep.id}`);
+      s.queue(`student:${gone.id}`);
+      await moveAttendanceIn(t, s, gone.id, keep.id, now, written);
+      await s.done();
       return { survivor, merged };
     });
     endWrite(written);
@@ -633,18 +817,24 @@ export async function mergeStudents(aId, bId) {
 
 /**
  * Delete ALL attendance records (the only hard delete) and remember `resetAt`, so merging an older backup
- * never brings them back. Students are kept.
+ * never brings them back. Students are kept. While synced only the main device may reset; the reset travels as
+ * `reset:` and every device drops the attendance created before it.
  * @param {Date|number} [now]
  * @returns {Promise<void>}
+ * @throws {Error} «إعادة ضبط الحضور من الجهاز الرئيسي فقط» on a member device of a sync group
  */
 export async function resetAttendance(now = Date.now()) {
   const at = ms(now);
   beginWrite();
   try {
-    await tx(['attendance', 'settings'], 'readwrite', async (t) => {
+    await tx(['attendance', 'settings', ...SYNC], 'readwrite', async (t) => {
+      const sync = await syncIn(t);
+      if (sync.on && sync.state.role === 'member') throw new Error(MEMBER_RESET);
       await req(t.objectStore('attendance').clear());
       const s = await readSettingsIn(t);
-      await writeSettingsIn(t, { ...s, resetAt: at });
+      await writeSettingsIn(t, { ...s, resetAt: sync.stamp(at) });
+      sync.queue('reset:');
+      await sync.done();
     });
   } finally { endWrite(); }
 }
@@ -706,16 +896,18 @@ export async function exportBackup() {
  * Restore a backup after validating it. 'replace': the file's students, attendance and shared settings
  * replace this device's (device-local settings are kept; the file's logo replaces the local one). 'merge':
  * core/merge.mergeData rules; this device's settings win and the file only fills in what is missing.
- * Atomic: one transaction, nothing is written when anything fails.
+ * Atomic: one transaction, nothing is written when anything fails. While synced, 'replace' is refused and a
+ * 'merge' queues every record (queueAll) so the other devices get what the file brought.
  * @param {import('../types.js').BackupV1} obj parsed JSON
  * @param {'replace'|'merge'} mode
  * @returns {Promise<{{studentsAdded: number, studentsUpdated: number, attendanceAdded: number, attendanceUpdated: number}}>}
- * @throws {Error} the validation message (Arabic) or «طريقة استعادة غير معروفة»
+ * @throws {Error} the validation message (Arabic), «طريقة استعادة غير معروفة» or «أوقف المزامنة أولاً» (replace while synced)
  */
 export async function importBackup(obj, mode) {
   const v = validateBackup(obj);
   if (!v.ok) throw new Error(v.error);
   if (mode !== 'replace' && mode !== 'merge') throw new Error('طريقة استعادة غير معروفة');
+  if (mode === 'replace' && syncOn) throw new Error(STOP_SYNC_FIRST); // (checked again inside the transaction)
 
   // Decode photos BEFORE opening the write transaction.
   const incomingStudents = obj.students.map((s) => ({
@@ -755,7 +947,10 @@ export async function previewMerge(obj) {
 }
 
 function importTx(mode, incomingStudents, incomingAttendance, fileSettings, fileLogo) {
-  return tx(ALL, 'readwrite', async (t) => {
+  return tx([...ALL, ...SYNC], 'readwrite', async (t) => {
+    const sync = await syncIn(t);
+    // A replace while synced would push the deletion of everything the file lacks to every device.
+    if (mode === 'replace' && sync.on) throw new Error(STOP_SYNC_FIRST);
     const local = await readSettingsIn(t);
     const studentsStore = t.objectStore('students');
     const attStore = t.objectStore('attendance');
@@ -802,6 +997,10 @@ function importTx(mode, incomingStudents, incomingAttendance, fileSettings, file
     for (const s of students) await req(studentsStore.put(s));
     for (const r of attendance) await req(attStore.put(r));
     await writeSettingsIn(t, settings);
+    // While synced, a merge restore sends everything (records the other devices may lack, settings it filled in).
+    await stampSettingsIn(t, sync, local, settings);
+    await queueAllIn(t, sync);
+    await sync.done();
     return stats;
   });
 }
@@ -833,3 +1032,19 @@ export async function requestPersistence() {
     return false;
   }
 }
+
+// ---------- sync (js/data/repo-sync.js) ----------
+
+export { getSyncState, setSyncState, listOutbox, ackOutbox, queueAll, readForPush, applyRemote } from './repo-sync.js';
+
+/**
+ * Internals shared with repo-sync.js only (not part of the repository's API).
+ * @private
+ */
+export const _internal = Object.freeze({
+  tx, syncIn, stampsIn, queueAllIn, moveAttendanceIn, readSettingsIn, writeSettingsIn, beginWrite, endWrite,
+  blobToDataUrl, dataUrlToBlob, postSync, SYNC, SYNC_SETTING_KEYS,
+  /** @param {boolean} on */
+  setSyncFlag(on) { syncOn = on; },
+  ALL_STORES: [...ALL, ...SYNC],
+});

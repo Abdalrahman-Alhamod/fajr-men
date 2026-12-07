@@ -569,7 +569,7 @@ test('repo: another tab upgrading the database closes this connection; writes fa
     window.addEventListener('fajr:db-closed', onClosed);
     try {
       const other = await new Promise((res, rej) => {
-        const q = indexedDB.open(name, 2); // a newer app version in another tab
+        const q = indexedDB.open(name, 3); // a newer app version in another tab
         q.onsuccess = () => res(q.result);
         q.onerror = () => rej(q.error);
       });
