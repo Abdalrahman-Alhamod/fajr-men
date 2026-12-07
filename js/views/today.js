@@ -5,12 +5,13 @@
 // saving sends only what the user changed (checked / unchecked) to repo.setDayAttendance — so a scan or a
 // cancellation made meanwhile in another tab is kept — after a confirmation when the day was not a session day or
 // when checked students were registered after it (their registration date moves back). Leaving with unsaved
-// changes asks first.
+// changes asks first. Records pulled from the other phones (`fajr:data`) redraw the day (not while editing it or
+// while a dialog is open), and «مشاركة» reloads before it builds the report.
 // Deep link: #/today?date=YYYY-MM-DD (&focus=date focuses the date picker, &edit=1 opens the edit mode).
 
 import { h, icon, mount, modal, emptyState, toast } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
-import { onCleanup, setLeaveGuard } from '../ui/shell.js';
+import { onCleanup, setLeaveGuard, onDataChange } from '../ui/shell.js';
 import { halaqaFilter } from '../ui/period-picker.js';
 import { openSharePages } from '../ui/share-pages.js';
 import { waButton } from '../ui/whatsapp-share.js';
@@ -49,17 +50,18 @@ export async function render(root, params = {}) {
 
   const fmt = (ymd, c) => toArabicDigits(c === 'hijri' ? `${formatHijri(ymd, offset)}هـ` : `${formatGreg(ymd)}م`);
   let shareSpec = null; // the shown day's board, for the «مشاركة» dialog
+  // Reload students and attendance (a pull from the other phones, a sync before sending) and draw the day again.
+  const reload = async () => {
+    [students, records] = await Promise.all([listStudents(), listAttendance()]);
+    if (!page.isConnected) return;
+    refreshFilter();
+    if (!edit) { editBtn.hidden = !students.length; paint(); }
+  };
   // With sync on, «لم تكتمل المزامنة» may come first (the share dialog keeps the tap that opens the share sheet);
-  // a sync from there reloads the day so the report holds what it brought.
+  // the day is reloaded before the report is built, so it holds every scan stored by then.
   const share = async (initial) => {
     if (!shareSpec) return;
-    const go = await ensureSyncedBeforeSend({
-      onSynced: async () => {
-        [students, records] = await Promise.all([listStudents(), listAttendance()]);
-        refreshFilter();
-        if (!edit && page.isConnected) paint();
-      },
-    });
+    const go = await ensureSyncedBeforeSend({ reload });
     if (go && shareSpec && page.isConnected) openSharePages({ ...shareSpec, perPage: settings.studentsPerImage, initial });
   };
 
@@ -80,7 +82,11 @@ export async function render(root, params = {}) {
   const onFilter = (v) => { state.halaqa = v; if (edit) edit.paintList(); else paint(); };
   let filter = halaqaFilter(students, state.halaqa, onFilter);
   // After a sync: a halaqa that came with the pull joins the list (the selection is kept).
+  let halaqat = listHalaqat(students).join('\n');
   const refreshFilter = () => {
+    const now = listHalaqat(students).join('\n');
+    if (now === halaqat) return; // unchanged: the control (and its focus) stays
+    halaqat = now;
     const next = halaqaFilter(students, state.halaqa, onFilter);
     filter.replaceWith(next);
     filter = next;
@@ -415,6 +421,7 @@ export async function render(root, params = {}) {
   }
 
   paint();
+  onDataChange(reload, { busy: () => !!edit, el: page });
   if (params.edit === '1' && students.length) openEdit();
   else if (params.focus === 'date') dateInput.focus({ preventScroll: true });
 }

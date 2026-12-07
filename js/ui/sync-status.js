@@ -139,13 +139,15 @@ let asking = null; // the check in progress: a second tap meanwhile starts nothi
 
 /**
  * Before a report leaves the device: when changes are waiting or the last pull is not fresh, ask «لم تكتمل المزامنة»
- * with «مزامنة الآن ثم الإرسال» (sync, then `onSynced` so the view reloads what the sync brought) and «إرسال على أي
- * حال». A failed sync says so and leaves the choice open. Resolves true to go on; false when the user closed the
- * question or another check is already open. With sync off it resolves true at once, reading nothing.
+ * with «مزامنة الآن ثم الإرسال» (sync first) and «إرسال على أي حال». A failed sync says so and leaves the choice
+ * open. With sync on, `reload` runs before every «go on» (with or without the question): the view reloads students
+ * and attendance, so the report holds everything stored, a background pull's records too, not only what it showed
+ * when it was drawn. Resolves true to go on; false when the user closed the question or another check is already
+ * open. With sync off it resolves true at once, reading nothing.
  * Callers that share straight from the tap (no dialog of their own) pass `gesture: true`: with sync on, when the
  * browser cannot confirm that the tap still counts as a user gesture after the check or the sync (it expired, or the
  * browser cannot tell, as on iOS 15), the dialog asks for one more tap («إرسال») before resolving.
- * @param {{onSynced?: () => (void|Promise<void>), gesture?: boolean}} [opts]
+ * @param {{reload?: () => (void|Promise<void>), gesture?: boolean}} [opts]
  * @returns {Promise<boolean>}
  */
 export function ensureSyncedBeforeSend(opts = {}) {
@@ -170,10 +172,14 @@ async function askForTap() {
   return v === true;
 }
 
-async function askBeforeSend({ onSynced, gesture = false }) {
+async function askBeforeSend({ reload, gesture = false }) {
+  const fresh = async () => { try { await reload?.(); } catch (err) { console.error(err); } };
   let needed = false;
   try { needed = await sendApi.needsSyncBeforeSend(); } catch (_) { needed = false; }
-  if (!needed) return !gesture || gestureLive() || askForTap();
+  if (!needed) {
+    await fresh();
+    return !gesture || gestureLive() || askForTap();
+  }
   const text = h('p', { class: 'presend-text' }, PRESEND_TEXT.text);
   const syncBtn = h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'sync-send' }, PRESEND_TEXT.syncSend);
   const anyBtn = h('button', { type: 'button', class: 'btn btn-ghost', 'data-action': 'send-anyway' }, PRESEND_TEXT.sendAnyway);
@@ -183,7 +189,13 @@ async function askBeforeSend({ onSynced, gesture = false }) {
     title: PRESEND_TEXT.title,
     body,
     onOpen(dialog, close) {
-      anyBtn.addEventListener('click', () => close(true));
+      anyBtn.addEventListener('click', async () => {
+        if (anyBtn.getAttribute('aria-busy') === 'true') return;
+        anyBtn.setAttribute('aria-busy', 'true');
+        await fresh();
+        anyBtn.removeAttribute('aria-busy');
+        close(true);
+      });
       syncBtn.addEventListener('click', async () => {
         if (ready) { close(true); return; }
         if (syncBtn.getAttribute('aria-busy') === 'true') return;
@@ -192,7 +204,7 @@ async function askBeforeSend({ onSynced, gesture = false }) {
         syncBtn.textContent = SYNC_TEXT.running;
         let ok = false;
         try { ok = !!(await sendApi.syncNow({ reason: 'manual' }))?.ok; } catch (_) { ok = false; }
-        if (ok) { try { await onSynced?.(); } catch (err) { console.error(err); } }
+        if (ok) await fresh();
         syncBtn.removeAttribute('aria-busy');
         syncBtn.disabled = anyBtn.disabled = false;
         if (!dialog.isConnected) return;

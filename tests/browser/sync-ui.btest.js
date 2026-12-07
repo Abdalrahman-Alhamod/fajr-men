@@ -916,3 +916,84 @@ test('pre-send (fix 2/3): reports, sync then the fresh tap; a halaqa that came w
     } finally { restore(); s.restore(); }
   });
 });
+
+// ---------- final review: open views follow what the pull brings (final #1) ----------
+
+/** What another phone recorded, as applyRemote receives it: a new student present today. */
+async function pullRemoteScan(id = 'RMRMRM') {
+  const now = Date.now();
+  const t = todayYmd();
+  await repo.applyRemote([
+    { kind: 'student', id, payload: { id, name: 'طالب من جوال آخر', parentPhone: '', birthDate: '', halaqa: '', registeredOn: addDays(t, -3), createdAt: now, updatedAt: now, deleted: false } },
+    { kind: 'day', id: t, payload: { date: t, entries: { [id]: { time: '05:01', method: 'scan', deviceId: 'other', createdAt: now, updatedAt: now, deleted: false } } } },
+  ]);
+}
+
+test('final #1: a scan pulled while «اليوم» is open is in the shared report, even when the pre-send check passes', async () => {
+  await withSendDb({ send: { needsSyncBeforeSend: async () => false } }, async (root) => {
+    await renderToday(root);
+    assertEqual(root.querySelector('.day-count-num').textContent, '٢');
+    await pullRemoteScan();
+    root.querySelector('.share-btn').click(); // right away: before the view redraws
+    const sp = await waitFor(sharePagesModal, 'share dialog');
+    await waitFor(() => /٣/.test(sp.querySelector('[data-share-status]').textContent), 'three students on the board');
+  });
+});
+
+test('final #1: open views redraw after a pull (today, honor, reports, students); not while the day is being edited', async () => {
+  await withSendDb({ send: { needsSyncBeforeSend: async () => false } }, async (root) => {
+    await renderToday(root);
+    await pullRemoteScan('RMRMR2');
+    await waitFor(() => root.querySelector('.day-count-num')?.textContent === '٣', 'today redrawn');
+    root.querySelector('[data-action="edit-day"]').click();
+    await waitFor(() => root.querySelector('[data-day-edit]'), 'edit mode');
+    await pullRemoteScan('RMRMR3');
+    await sleep(600);
+    assert(root.querySelector('[data-day-edit]'), 'the edit stays open');
+    root.querySelector('[data-action="cancel-edit"]').click();
+    await waitFor(() => root.querySelector('.day-count-num')?.textContent === '٤', 'redrawn once the edit closed');
+    for (const f of takeCleanups().reverse()) await f();
+    root.replaceChildren();
+
+    await renderHonor(root);
+    const tiles = () => root.querySelectorAll('.board-tile, .board-row').length;
+    const before = tiles();
+    await pullRemoteScan('RMRMR4');
+    await waitFor(() => tiles() === before + 1, 'honor redrawn');
+    for (const f of takeCleanups().reverse()) await f();
+    root.replaceChildren();
+
+    await renderReports(root);
+    const rows = () => root.querySelectorAll('.report-row').length;
+    const r0 = rows();
+    await pullRemoteScan('RMRMR5');
+    await waitFor(() => rows() === r0 + 1, 'reports redrawn');
+    for (const f of takeCleanups().reverse()) await f();
+    root.replaceChildren();
+
+    const { render: renderStudents } = await import('../../js/views/students.js');
+    await renderStudents(root);
+    const search = root.querySelector('input[type="search"]');
+    search.focus();
+    const n0 = root.querySelectorAll('.student-row').length;
+    await pullRemoteScan('RMRMR6');
+    await waitFor(() => root.querySelectorAll('.student-row').length === n0 + 1, 'students redrawn');
+    assertEqual(document.activeElement, root.querySelector('input[type="search"]'), 'the search keeps the focus');
+    for (const f of takeCleanups().reverse()) await f();
+    document.querySelector('.fab')?.remove();
+    // after its cleanup a view no longer listens
+    root.replaceChildren();
+    await pullRemoteScan('RMRMR7');
+    await sleep(400);
+    assertEqual(root.children.length, 0, 'nothing drawn after the view left');
+  });
+});
+
+test('final #1: reports with no students yet draw the report when students arrive', async () => {
+  await withSendDb({ n: 0, send: { needsSyncBeforeSend: async () => false } }, async (root) => {
+    await renderReports(root);
+    assert(!root.querySelector('.report-row'), 'empty state');
+    await pullRemoteScan('RMRMR8');
+    await waitFor(() => root.querySelectorAll('.report-row').length === 1, 'report drawn');
+  });
+});

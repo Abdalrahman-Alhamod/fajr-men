@@ -1,9 +1,11 @@
 // Honor boards: "المشاركون" (everyone with ≥1 Fajr in the period, alphabetical) and "الأكثر حضوراً"
 // (top 10 by days, ties share a rank). Week/month period + halaqa filter; on-screen board styled like the
 // shared images; «مشاركة» / «إرسال عبر واتساب» send the board as images of at most N students each (or one
-// PDF) with the list as text (any chat or group; ui/share-pages.js).
+// PDF) with the list as text (any chat or group; ui/share-pages.js). Records pulled from the other phones
+// (`fajr:data`) redraw the board, and «مشاركة» reloads before it builds the images.
 
 import { h, icon, mount, emptyState } from '../ui/dom.js';
+import { onDataChange } from '../ui/shell.js';
 import { avatar } from '../ui/avatar.js';
 import { periodPicker, halaqaFilter, monthTitle, spanLabel } from '../ui/period-picker.js';
 import { dayUnit, MOSQUE_PATH, WINDOWS_PATH, ART_BOX } from '../ui/board-canvas.js';
@@ -73,16 +75,16 @@ export async function render(root, params = {}) {
   if (state.halaqa && !listHalaqat(students).includes(state.halaqa)) state.halaqa = null;
 
   let shareSpec = null; // the shown board, for the «مشاركة» dialog
-  // With sync on, «لم تكتمل المزامنة» may come first; a sync from there reloads the board before it is shared.
+  const reload = async () => {
+    [students, records] = await Promise.all([listStudents(), listAttendance()]);
+    if (!page.isConnected) return;
+    refreshFilter();
+    paint();
+  };
+  // With sync on, «لم تكتمل المزامنة» may come first; the board is reloaded before it is shared.
   const share = async (initial) => {
     if (!shareSpec) return;
-    const go = await ensureSyncedBeforeSend({
-      onSynced: async () => {
-        [students, records] = await Promise.all([listStudents(), listAttendance()]);
-        refreshFilter();
-        if (page.isConnected) paint();
-      },
-    });
+    const go = await ensureSyncedBeforeSend({ reload });
     if (go && shareSpec && page.isConnected) openSharePages({ ...shareSpec, perPage: settings.studentsPerImage, initial });
   };
 
@@ -110,7 +112,11 @@ export async function render(root, params = {}) {
   const onFilter = (v) => { state.halaqa = v; paint(); };
   let filter = halaqaFilter(students, state.halaqa, onFilter);
   // After a sync: a halaqa that came with the pull joins the list (the selection is kept).
+  let halaqat = listHalaqat(students).join('\n');
   const refreshFilter = () => {
+    const now = listHalaqat(students).join('\n');
+    if (now === halaqat) return; // unchanged: the control (and its focus) stays
+    halaqat = now;
     const next = halaqaFilter(students, state.halaqa, onFilter);
     filter.replaceWith(next);
     filter = next;
@@ -221,4 +227,5 @@ export async function render(root, params = {}) {
   }
 
   paint();
+  onDataChange(reload, { el: page });
 }

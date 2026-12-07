@@ -208,6 +208,11 @@ function setBackgroundInert(on) {
   }
 }
 
+/** @returns {boolean} true while a modal is open (a view waits before redrawing under it) */
+export function modalOpen() {
+  return openModals.length > 0;
+}
+
 /**
  * Close every open modal (each resolves with null). Called automatically on navigation.
  * @returns {void}

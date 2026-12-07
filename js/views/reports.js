@@ -1,8 +1,10 @@
 // Reports: period (شهر / أسبوع / كل المدة) + halaqa filter, a per-student table (حضور، غياب، النسبة) sortable
 // by tapping the headers, and the full Excel export (الملخص / الجدول / السجل) for the same selection —
 // downloaded/shared, or sent with «إرسال عبر واتساب» together with a text summary (any chat or group).
+// Records pulled from the other phones (`fajr:data`) redraw the report, and both buttons reload before they build.
 
 import { h, icon, mount, emptyState, toast } from '../ui/dom.js';
+import { onDataChange } from '../ui/shell.js';
 import { periodPicker, halaqaFilter, monthTitle, spanLabel } from '../ui/period-picker.js';
 import { exportFullReport, fullReportFile } from '../ui/excel.js';
 import { waButton, shareToWhatsApp } from '../ui/whatsapp-share.js';
@@ -88,6 +90,13 @@ export async function render(root) {
       text: 'ستظهر هنا تقارير الحضور بعد إضافة الطلاب وتسجيل حضورهم.',
       action: h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'),
     })));
+    // Students pulled from the other phones: draw the whole report in place of this page.
+    onDataChange(async () => {
+      if (!(await listStudents()).length || !page.isConnected) return;
+      const host = document.createElement('div');
+      await render(host);
+      if (page.isConnected) page.replaceWith(...host.childNodes);
+    }, { el: page });
     return;
   }
 
@@ -115,7 +124,11 @@ export async function render(root) {
   const onFilter = (v) => { state.halaqa = v; paint(); };
   let filter = halaqaFilter(students, state.halaqa, onFilter);
   // After a sync: a halaqa that came with the pull joins the list (the selection is kept).
+  let halaqat = listHalaqat(students).join('\n');
   const refreshFilter = () => {
+    const now = listHalaqat(students).join('\n');
+    if (now === halaqat) return; // unchanged: the control (and its focus) stays
+    halaqat = now;
     const next = halaqaFilter(students, state.halaqa, onFilter);
     filter.replaceWith(next);
     filter = next;
@@ -163,17 +176,17 @@ export async function render(root) {
     return state.halaqa === null ? students : filterStudents(students, { halaqa: state.halaqa });
   }
 
-  // With sync on, «لم تكتمل المزامنة» may come first; a sync from there reloads the report before it is built.
-  // Both buttons share straight from the tap, so the question asks for a fresh tap when the sync outlasted it.
-  const readyToSend = () => ensureSyncedBeforeSend({
-    gesture: true,
-    onSynced: async () => {
-      [students, records] = await Promise.all([listStudents(), listAttendance()]);
-      pre = { sess: sessionDays(records), idx: presenceIndex(records) };
-      refreshFilter();
-      if (page.isConnected) paint();
-    },
-  });
+  const reload = async () => {
+    [students, records] = await Promise.all([listStudents(), listAttendance()]);
+    pre = { sess: sessionDays(records), idx: presenceIndex(records) };
+    if (!page.isConnected) return;
+    refreshFilter();
+    if (state.mode === 'all') paintPeriod(); // the whole span follows the students
+    paint();
+  };
+  // With sync on, «لم تكتمل المزامنة» may come first; the report is reloaded before it is built. Both buttons
+  // share straight from the tap, so the question asks for a fresh tap when the sync outlasted it.
+  const readyToSend = () => ensureSyncedBeforeSend({ gesture: true, reload });
 
   async function onExport(e) {
     const btn = e.currentTarget;
@@ -283,6 +296,7 @@ export async function render(root) {
 
   paintPeriod();
   paint();
+  onDataChange(reload, { el: page });
 }
 
 function stat(value, label, cls) {
