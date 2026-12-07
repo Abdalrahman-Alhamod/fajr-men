@@ -1,5 +1,5 @@
 # Runs every automated check that needs no paid service: node unit tests, the browser unit tests in headless
-# Chrome, the offline (service worker) check, the update flow check and the accessibility audit.
+# Chrome, the offline (service worker) check, the update flow check, the accessibility audit and the sync end-to-end check.
 # GitHub-hosted runners are free for public repositories.
 name: tests
 
@@ -55,10 +55,17 @@ jobs:
       - name: Accessibility audit (names, targets, focus, both themes)
         run: ONLY=a11y node tests/e2e/verify-ui.mjs http://127.0.0.1:8765/ "$RUNNER_TEMP/verify-ui"
 
+      # Two phones (two browser profiles) and a local sync server (tests/server/dev-server.mjs, started by the script
+      # on a free port): create, join, offline scans, «مزامنة الآن», same-name merge, device removal.
+      - name: Sync end-to-end (two phones, local sync server)
+        run: node tests/e2e/sync-e2e.mjs http://127.0.0.1:8765/ "$RUNNER_TEMP/sync-e2e"
+
       - name: Upload screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: verify-ui
-          path: ${{ runner.temp }}/verify-ui
+          path: |
+            ${{ runner.temp }}/verify-ui
+            ${{ runner.temp }}/sync-e2e
           if-no-files-found: ignore
