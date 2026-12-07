@@ -453,7 +453,8 @@ With sync off (no `meta.sync` row) nothing below runs and the data stays as befo
   joins as **member** and uploads its own data too. A recovery code (`FAJRSYNC1|R|…`) joins as **main** and is
   rotated (the new one is shown).
 - Main only: devices list (remove, promote), new recovery code, delete the group, reset attendance, resolving
-  same-name pairs. Anyone: leave. A group keeps at least one main (`last_main`).
+  same-name pairs. Anyone: leave (`leaveGroup`; when the server cannot be reached, `leaveLocally` after a
+  confirmation, so a mosque can always move to another server). A group keeps at least one main (`last_main`).
 - Create and join refuse while live students share a name (`duplicates`), so a group never starts with a pair.
 - The scan view never records a sync code (it shows where to use it); a sync code is never parsed as a student card.
 
@@ -509,5 +510,8 @@ and a member cannot reset attendance.
 - Good rows that shared a batch with a refused row stay queued and are re-sent with it on the next run.
 - Members follow the group's reset; only a main pushes `reset:`.
 - Same-name pairs wait for a main device's decision; until then both students count separately.
-- Leaving or deleting a group needs the server to answer; there is no local-only leave for a server that is gone.
+- A leave or delete the server cannot answer (`UNREACHABLE_CODES`: unreachable, offline, 5xx) offers
+  «الخروج على هذا الجهاز» (`sync.leaveLocally`: sync off on this device, data kept, no «removed» marker); the server
+  keeps listing that device until a main removes it or the group is cleaned up.
+- Device names are not encrypted (the server lists them); the UI suggests «جوال المشرف ١».
 - Sync runs only while the app is open; a removed device keeps what it already had (no key rotation).

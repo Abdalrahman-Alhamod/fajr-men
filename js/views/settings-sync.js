@@ -21,7 +21,7 @@ const REAL = Object.freeze({
   syncStatus: sync.syncStatus, onSyncStatus: sync.onSyncStatus, syncNow: sync.syncNow,
   dismissSyncEnded: sync.dismissSyncEnded, createGroup: sync.createGroup, joinWithCode: sync.joinWithCode,
   createInvite: sync.createInvite, reissueRecovery: sync.reissueRecovery, listDevices: sync.listDevices,
-  removeDevice: sync.removeDevice, promoteDevice: sync.promoteDevice, leaveGroup: sync.leaveGroup,
+  removeDevice: sync.removeDevice, promoteDevice: sync.promoteDevice, leaveGroup: sync.leaveGroup, leaveLocally: sync.leaveLocally,
   deleteGroup: sync.deleteGroup, defaultServer: sync.DEFAULT_SYNC_SERVER, getSyncState, startScanner,
   now: () => Date.now(),
 });
@@ -44,7 +44,7 @@ export const TEXT = Object.freeze({
   joinPaste: 'إدخال الرمز يدوياً',
   privacy: 'تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم.',
   deviceName: 'اسم هذا الجهاز',
-  namePlaceholder: 'جوال أبي محمد',
+  namePlaceholder: 'جوال المشرف ١',
   recoveryTitle: 'احفظ رمز الاسترداد',
   recoveryText: 'إن ضاع هذا الجوال، هذا الرمز يعيد لك التحكم في مزامنة المسجد. من يملكه يتحكم فيها — احفظه في مكان آمن.',
   syncNow: 'مزامنة الآن',
@@ -68,6 +68,8 @@ export const TEXT = Object.freeze({
   removed: 'أُزيل هذا الجهاز من مزامنة المسجد — بياناته باقية على الجهاز',
   notJoinCode: 'هذا ليس رمز انضمام',
   uploading: 'جارٍ رفع البيانات…',
+  leaveLocalConfirm: 'تعذّر الوصول إلى خادم المزامنة. الخروج من المزامنة على هذا الجهاز فقط؟ بياناته تبقى عليه.',
+  leaveLocal: 'الخروج على هذا الجهاز',
 });
 
 export const UPLOAD_INCOMPLETE = 'لم يكتمل الرفع — ستتم المحاولة تلقائياً';
@@ -598,6 +600,22 @@ export function syncPanel({ onRole } = {}) {
     try { await showRecovery(await api.reissueRecovery()); } catch (err) { failed(err); } finally { b.disabled = false; }
   }
 
+  /**
+   * A leave or delete the server could not answer: offer to leave on this device only (a server gone for good must
+   * not keep the phone in its group). Resolves true when the phone left.
+   */
+  async function offerLocalLeave(err) {
+    if (!sync.UNREACHABLE_CODES.includes(err?.code)) return false;
+    const ok = await confirmDialog({ title: TEXT.leave, message: TEXT.leaveLocalConfirm, confirmLabel: TEXT.leaveLocal, danger: true });
+    if (!ok) return true; // answered: no second message
+    try {
+      await api.leaveLocally();
+      toast('خرج هذا الجهاز من المزامنة', 'success');
+      draw();
+    } catch (e) { failed(e); }
+    return true;
+  }
+
   async function onDelete(e) {
     const b = e.currentTarget;
     const ok = await confirmDialog({
@@ -605,7 +623,10 @@ export function syncPanel({ onRole } = {}) {
     });
     if (!ok) return;
     b.disabled = true;
-    try { await api.deleteGroup(); toast('حُذفت مزامنة المسجد', 'success'); draw(); } catch (err) { failed(err); b.disabled = false; }
+    try { await api.deleteGroup(); toast('حُذفت مزامنة المسجد', 'success'); draw(); } catch (err) {
+      b.disabled = false;
+      if (!(await offerLocalLeave(err))) failed(err);
+    }
   }
 
   async function onLeave(e) {
@@ -621,7 +642,7 @@ export function syncPanel({ onRole } = {}) {
       b.disabled = false;
       if (err?.code === 'last_main') {
         await modal({ title: TEXT.leave, body: sync.LIFECYCLE_TEXT.sole_main, actions: [{ label: 'حسناً', value: 'ok', kind: 'primary' }] });
-      } else failed(err);
+      } else if (!(await offerLocalLeave(err))) failed(err);
     }
   }
 

@@ -58,9 +58,10 @@ A mosque does not depend on the project owner. Anyone can run the same server on
 first upload of each phone carries its full history, and the joins merge it, so nothing is lost.
 
 **If a server disappears** (account suspended, abandoned), sync stops but no mosque loses data. Every phone holds a
-full copy and keeps working; the status says «تعذّرت المزامنة — ستُعاد المحاولة تلقائياً». Moving needs each phone to
-leave its group first («الخروج من المزامنة»), and leaving asks the server: **a phone cannot yet leave a group whose
-server no longer answers** (see §6). Move while the old server still works.
+full copy and keeps working; the status says «تعذّرت المزامنة — ستُعاد المحاولة تلقائياً». Each phone then leaves the group
+(«الخروج من المزامنة»). When the server cannot be reached, the app offers «الخروج على هذا الجهاز»: sync turns off on
+that phone only, without asking the server, and the data stays. Then create a new group on another server and add
+the phones again.
 
 You can also host the handler elsewhere. `server/src/handler.js` is a plain `fetch(request, env)` handler over a D1
 binding; `tests/server/dev-server.mjs` runs it under `node:http` with SQLite, which shows the interface any host must
@@ -110,7 +111,8 @@ What protects a mosque's data:
   refused from then on.
 
 What the server (or a curious operator, or an attacker who breaches it) can see: group ids, the number, kinds,
-sizes and timestamps of records, device names and roles, and the IP addresses in the platform's logs. **Not**
+sizes and timestamps of records, device names (as typed, not encrypted) and roles, and the IP addresses of the
+phones (request headers and the platform's logs). **Not**
 student names, parent phone numbers, photos or attendance.
 
 The real risk of a public server is **quota exhaustion**: anyone can call it, and the free limits are per account,
@@ -145,8 +147,8 @@ nothing new), and anyone who holds the recovery code (it controls the group; the
   Members see «بانتظار قرار الجهاز الرئيسي».
 - **Sync runs only while the app is open** (no background sync on iOS). Opening the app for a minute after the
   session, online, is enough.
-- **Leaving needs the server.** «الخروج من المزامنة» and «حذف مزامنة المسجد» ask the server first; a server that is
-  gone for good (not just offline for a while) leaves the phones in their group, still working locally, with no way
-  to start a group elsewhere. A local-only leave for that case is a follow-up.
+- **A local leave is not seen by the server.** After «الخروج على هذا الجهاز» (offered when the server cannot be
+  reached) the server still lists the phone until a main device removes it or the group is cleaned up. It holds no
+  secret anymore on that phone, and it pushes nothing.
 - **Records over the server's size caps** (a very large day, a photo over 64 KB) are not sent; the app says
   «بعض بيانات يوم كبير لم تُرفع» until dismissed. They stay on the phone and in its backups.

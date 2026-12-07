@@ -860,7 +860,7 @@ test('lifecycle: create → invite → join on a second device; both converge on
     assert(inv.expiresAt > Date.now() + 9 * 60_000, '10 minutes');
 
     await l.use('B');
-    const res = await sync.joinWithCode(inv.code, { deviceName: 'جوال أبي محمد' });
+    const res = await sync.joinWithCode(inv.code, { deviceName: 'جوال المشرف ٢' });
     assertEqual(res.role, 'member');
     assertEqual(res.recoveryCode, undefined);
     const stB = await repo.getSyncState();
@@ -870,7 +870,7 @@ test('lifecycle: create → invite → join on a second device; both converge on
     assertEqual((await repo.getSettings()).mosqueName, 'مسجد النور');
 
     const devices = await sync.listDevices();
-    assertEqual(devices.map((d) => [d.name, d.role, d.me]), [['جوال الإمام', 'main', false], ['جوال أبي محمد', 'member', true]]);
+    assertEqual(devices.map((d) => [d.name, d.role, d.me]), [['جوال الإمام', 'main', false], ['جوال المشرف ٢', 'member', true]]);
     assert(devices.every((d) => typeof d.id === 'string' && Number.isFinite(d.lastSeen)), 'ids and lastSeen');
   } finally { await cleanup(); }
 });
@@ -1089,6 +1089,34 @@ test('lifecycle: leaveGroup and deleteGroup turn sync off and keep the data, eve
     await l.use('C');
     await sync.leaveGroup(); // no_group: sync goes off all the same
     assertEqual(await repo.getSyncState(), null);
+  } finally { await cleanup(); }
+});
+
+test('lifecycle: leaveLocally turns sync off without the server (gone for good), keeps the data, leaves no marker', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await repo.createStudent({ name: 'خالد' });
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const group = (await repo.getSyncState()).group;
+    l.fake.inject(() => 'network');
+    const e = await sync.leaveGroup().then(() => null, (x) => x);
+    assert(e && sync.UNREACHABLE_CODES.includes(e.code), `the leave fails as unreachable (${e?.code})`);
+    assert(await repo.getSyncState(), 'still synced');
+    l.fake.resetCounts?.();
+    const before = l.fake.calls.length;
+    await sync.leaveLocally();
+    assertEqual(l.fake.calls.length, before, 'no request');
+    assertEqual(await repo.getSyncState(), null, 'sync off');
+    assertEqual(await repo.getSyncEnded(), null, 'no removed marker');
+    assertEqual(sync.syncStatus().state, 'off');
+    assertEqual((await repo.listStudents()).map((s) => s.name), ['خالد'], 'data kept');
+    l.fake.inject(null);
+    assert(l.fake.hasGroup(group), 'the group stays on the server');
+    // A new group can be created afterwards (another server in real life).
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    assert((await repo.getSyncState()).group !== group, 'a new group');
+    await rejects(sync.leaveLocally().then(() => sync.leaveLocally()), sync.LIFECYCLE_TEXT.not_synced, 'not_synced');
   } finally { await cleanup(); }
 });
 

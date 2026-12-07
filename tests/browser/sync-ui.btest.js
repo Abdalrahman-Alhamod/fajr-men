@@ -34,7 +34,7 @@ const invite = (expiresAt) => encodeInvite({ server: SERVER, group: 'g1', secret
 const RECOVERY = encodeRecovery({ server: SERVER, group: 'g1', secret: 'r'.repeat(43), key: KEY });
 
 const MAIN = { server: SERVER, group: 'g1', deviceId: 'd1', token: 't', role: 'main', deviceName: 'جوال الإمام', dataKey: KEY };
-const MEMBER = { ...MAIN, role: 'member', deviceName: 'جوال أبي محمد' };
+const MEMBER = { ...MAIN, role: 'member', deviceName: 'جوال المشرف ٢' };
 
 /** A stubbed sync module: a status emitter and recorded calls. */
 function stubApi({ state = null, status = { state: state ? 'idle' : 'off', lastSyncAt: null, pending: 0, error: null }, ...over } = {}) {
@@ -53,7 +53,7 @@ function stubApi({ state = null, status = { state: state ? 'idle' : 'off', lastS
     dismissSyncEnded: async () => { calls.push(['dismiss']); },
     listDevices: async () => [
       { id: 'd1', name: 'جوال الإمام', role: 'main', joinedAt: NOW - 1e7, lastSeen: NOW - 2 * 60_000, me: true },
-      { id: 'd2', name: 'جوال أبي محمد', role: 'member', joinedAt: NOW - 1e6, lastSeen: NOW - 5 * 60_000, me: false },
+      { id: 'd2', name: 'جوال المشرف ٢', role: 'member', joinedAt: NOW - 1e6, lastSeen: NOW - 5 * 60_000, me: false },
     ],
     createInvite: async () => { calls.push(['createInvite']); return { code: invite(NOW + 9 * 60_000 + 32_000), expiresAt: NOW + 9 * 60_000 + 32_000 }; },
     removeDevice: async (id) => { calls.push(['remove', id]); },
@@ -193,7 +193,7 @@ test('sync tab (creating): name required; the recovery sheet comes as soon as th
     const dlg = await waitFor(openModal, 'create dialog');
     const field = dlg.querySelector('[data-sync-name]');
     assertEqual(field.value, '', 'no made-up default name');
-    assertEqual(field.placeholder, 'جوال أبي محمد');
+    assertEqual(field.placeholder, 'جوال المشرف ١');
     assertEqual(dlg.querySelector(`label[for="${field.id}"]`).textContent, 'اسم هذا الجهاز');
     dlg.querySelector('[data-action="create"]').click();
     await sleep(10);
@@ -338,6 +338,47 @@ test('sync tab: the sole main leaving gets the guidance; a main-only call refuse
   });
 });
 
+test('sync tab: a leave or delete the server cannot answer offers «الخروج على هذا الجهاز»; a refusal keeps sync on', async () => {
+  const err = (code, message) => Object.assign(new Error(message), { code });
+  for (const [act, call] of [['sync-leave', 'leaveGroup'], ['sync-delete', 'deleteGroup']]) {
+    const api = stubApi({
+      state: MAIN,
+      [call]: async () => { api.calls.push([call]); throw err('unreachable', LIFECYCLE_TEXT.unreachable); },
+      leaveLocally: async () => { api.calls.push(['local']); api.state = null; },
+    });
+    await withPanel(api, async (panel) => {
+      // First time: the local leave is declined; sync stays on.
+      panel.querySelector(`[data-act="${act}"]`).click();
+      let dlg = await waitFor(openModal, 'confirm');
+      dlg.querySelector('[data-action="confirm"]').click();
+      dlg = await waitFor(() => openModal()?.textContent.includes('تعذّر الوصول إلى خادم المزامنة. الخروج من المزامنة على هذا الجهاز فقط؟') && openModal(), 'local offer');
+      assertEqual(dlg.querySelector('[data-action="confirm"]').textContent.trim(), 'الخروج على هذا الجهاز');
+      dlg.querySelector('[data-action="cancel"]').click();
+      await waitFor(() => !openModal());
+      assert(!api.calls.some((c) => c[0] === 'local'), `${act}: declined`);
+      assertEqual(panel.dataset.state, 'main');
+      // Second time: accepted → off.
+      panel.querySelector(`[data-act="${act}"]`).click();
+      dlg = await waitFor(openModal, 'confirm 2');
+      dlg.querySelector('[data-action="confirm"]').click();
+      dlg = await waitFor(() => openModal()?.textContent.includes('الخروج من المزامنة على هذا الجهاز فقط') && openModal(), 'local offer 2');
+      dlg.querySelector('[data-action="confirm"]').click();
+      await waitFor(() => panel.dataset.state === 'off', `${act}: off after the local leave`);
+      assertEqual(api.calls.filter((c) => c[0] === 'local').length, 1);
+      assert(!panel.querySelector('[data-sync-removed]'), 'no removed notice');
+    });
+  }
+  // Another failure (not reachability) only shows its message.
+  const api = stubApi({ state: MAIN, leaveGroup: async () => { throw err('rate_limited', LIFECYCLE_TEXT.rate_limited); }, leaveLocally: async () => { api.calls.push(['local']); } });
+  await withPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-leave"]').click();
+    const dlg = await waitFor(openModal, 'confirm');
+    dlg.querySelector('[data-action="confirm"]').click();
+    await waitFor(() => !openModal() && document.querySelector('#toasts')?.textContent.includes(LIFECYCLE_TEXT.rate_limited), 'toast only');
+    assert(!api.calls.some((c) => c[0] === 'local'));
+  });
+});
+
 // ---------- invite ----------
 
 test('sync tab: the invite QR decodes to a join code; the countdown runs out and offers a new code', async () => {
@@ -397,10 +438,10 @@ test('sync tab (join): the scanner refuses a non-sync code, then a join code ask
     onText(code);
     const field = await waitFor(() => dlg.querySelector('[data-sync-name]'), 'name step');
     assertEqual(stopped, 1, 'camera stopped');
-    field.value = 'جوال أبي محمد';
+    field.value = 'جوال المشرف ٢';
     dlg.querySelector('[data-action="join"]').click();
     await waitFor(() => !openModal(), 'closed after joining');
-    assertEqual(joined, [[code, 'جوال أبي محمد']]);
+    assertEqual(joined, [[code, 'جوال المشرف ٢']]);
     await waitFor(() => panel.dataset.state === 'member', 'redrawn as member');
   });
 });

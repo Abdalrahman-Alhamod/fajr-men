@@ -130,5 +130,5 @@ than `limit` rows are returned; follow `next` until `done`. A batch containing a
 ## Local development
 
 `node tests/server/dev-server.mjs 8787` runs the same handler behind `node:http` with an in-memory SQLite database
-(Node 22.5+, `node:sqlite`). `POW_BITS` defaults to 12 there; `SECRET`, `RATE_CREATE_PER_DAY` and
+(Node 22.13+, `node:sqlite` without a flag). `POW_BITS` defaults to 12 there; `SECRET`, `RATE_CREATE_PER_DAY` and
 `RATE_JOIN_PER_HOUR` can be set in the environment. Tests: `node --test tests/server/handler.test.js`.

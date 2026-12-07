@@ -749,6 +749,30 @@ export function deleteGroup() {
   return exclusive(() => endGroup((st) => mainCall(st, () => api.deleteGroup(authed(st)))));
 }
 
+/**
+ * Codes of a leave or delete that failed because the server could not be reached (no answer, this phone offline, or
+ * a server error): the UI then offers leaveLocally, so a mosque whose server is gone can still move to another.
+ */
+export const UNREACHABLE_CODES = Object.freeze(['unreachable', 'offline', 'server']);
+
+/**
+ * Leave the group on this device only, without asking the server (it could not be reached): sync turns off, the
+ * local data stays, no «removed» marker is left. The server still lists this device until a main removes it (or the
+ * group is cleaned up). Works offline.
+ * @returns {Promise<void>}
+ */
+export async function leaveLocally() {
+  if (lifecycleBusy) throw lifecycleError('busy');
+  lifecycleBusy = true;
+  try {
+    await endGroup(async () => {});
+  } catch (e) {
+    throw asLifecycle(e);
+  } finally {
+    lifecycleBusy = false;
+  }
+}
+
 async function endGroup(call) {
   const st = await requireState();
   try {

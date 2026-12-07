@@ -8,7 +8,7 @@ import { createD1, hasSqlite } from './d1-shim.js';
 import { handle } from '../../server/src/handler.js';
 
 if (!hasSqlite) {
-  console.error('SYNC-DEV needs node:sqlite (Node 22.5+).');
+  console.error('SYNC-DEV needs node:sqlite without a flag (Node 22.13+).');
   process.exit(1);
 }
 

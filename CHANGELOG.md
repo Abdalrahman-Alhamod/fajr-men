@@ -20,7 +20,8 @@ All notable changes to «رجال الفجر» are documented here. The format f
 - Two phones scanning the same student on the same day keep one record with the **earliest** arrival time.
 - The main device lists the phones («الأجهزة») and can remove one («إزالة») or make it main («جعله رئيسياً»); a
   removed phone keeps its data and works on its own. «خيارات متقدمة»: «رمز استرداد جديد», «حذف مزامنة المسجد»,
-  «الخروج من المزامنة», and the server address before creating a group.
+  «الخروج من المزامنة», and the server address before creating a group. When the server cannot be reached, leaving
+  (or deleting) offers «الخروج على هذا الجهاز», so a mosque can always move to another server.
 - **Recovery code** («احفظ رمز الاسترداد»), printable or copied, shown at creation: on any phone it joins as main
   after a lost main phone, and is then replaced by a new one.
 - Sync status: a coloured dot in the top bar (green synced, amber waiting or offline, red failed) and «آخر مزامنة:
@@ -47,7 +48,7 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 ### Security
 - Sync data is encrypted on the phone (AES-GCM) before upload; the server never sees names, phone numbers, photos
-  or attendance. Device tokens, the group key and the recovery code are never written to backups or logs.
+  or attendance (it does see device names as typed, and IP addresses). Device tokens, the group key and the recovery code are never written to backups or logs.
 
 ## [1.1.3] — 2026-12-06
 

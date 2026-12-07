@@ -61,6 +61,7 @@ async function startSyncServer() {
     proc.once('exit', () => { clearTimeout(t); resolve(false); });
   });
   if (!ready) { proc.kill(); throw new Error('the dev sync server did not start'); }
+  process.once('exit', () => proc.kill()); // never left running, whatever ends this script
   return { url: `http://127.0.0.1:${port}`, stop: () => proc.kill() };
 }
 
@@ -71,15 +72,22 @@ async function launch(label) {
   const proc = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
     '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
     `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  let spawnError = null;
+  proc.on('error', (e) => { spawnError = e; }); // e.g. no such browser: reported below, not an uncaught event
+  process.once('exit', () => proc.kill());
   let wsUrl;
-  for (let i = 0; i < 100 && !wsUrl; i++) {
+  for (let i = 0; i < 100 && !wsUrl && !spawnError; i++) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
       wsUrl = list.find((t) => t.type === 'page')?.webSocketDebuggerUrl;
     } catch {}
     if (!wsUrl) await sleep(100);
   }
-  if (!wsUrl) throw new Error(`${CHROME} did not start`);
+  if (!wsUrl) {
+    proc.kill();
+    try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    throw new Error(`${CHROME} did not start${spawnError ? `: ${spawnError.message}` : ''}`);
+  }
   const ws = new WebSocket(wsUrl);
   await new Promise((r) => ws.addEventListener('open', r, { once: true }));
   let id = 0;
@@ -175,7 +183,7 @@ async function launch(label) {
       try { ws.close(); } catch {}
       proc.kill();
       await sleep(250);
-      rmSync(profile, { recursive: true, force: true });
+      try { rmSync(profile, { recursive: true, force: true }); } catch {} // a profile still locked is left to the OS
     },
   };
   return b;
@@ -222,10 +230,11 @@ const dupNotice = (b) => b.evaluate(`document.querySelector('#view [data-duplica
 
 // ---------------------------------------------------------------- the scenario ------------------------------
 async function main() {
-  const server = await startSyncServer();
-  const A = await launch('a');
-  const B = await launch('b');
+  let server = null, A = null, B = null;
   try {
+    server = await startSyncServer();
+    A = await launch('a');
+    B = await launch('b');
     // ---- 1. A creates the group ----
     await A.goto(`${base}?seed=1#/settings?tab=sync`);
     const seeded = (await liveStudents(A)).length;
@@ -285,6 +294,12 @@ async function main() {
     const tA = t - 5 * 60_000, tB = t - 3 * 60_000, tY = t - 2 * 60_000;
     await A.offline(true);
     await B.offline(true);
+    const off = [];
+    for (const b of [A, B]) {
+      off.push({ onLine: await b.evaluate('navigator.onLine'), run: (await b.evaluate(`${SYNC}.then((m) => m.syncNow())`))?.error });
+    }
+    check('3. both phones are offline (navigator.onLine false, a sync run reports offline)',
+      off.every((o) => o.onLine === false && o.run === 'offline'), JSON.stringify(off));
     const sA = await scan(A, X, tA);
     const sB = await scan(B, X, tB);
     const sY = await scan(B, Y, tY);
@@ -377,13 +392,16 @@ async function main() {
   } catch (err) {
     check('scenario ran to the end', false, err?.stack || String(err));
   } finally {
-    await A.close();
-    await B.close();
-    server.stop();
+    for (const b of [A, B]) { try { await b?.close(); } catch {} }
+    try { server?.stop(); } catch {}
   }
   console.log(`screenshots in ${outDir}; ${((Date.now() - T0) / 1000).toFixed(1)} s`);
   console.log(failed ? `SYNC-E2E:FAIL (${failed})` : 'SYNC-E2E:PASS');
   process.exit(failed ? 1 : 0);
 }
 
-main();
+main().catch((err) => {
+  console.log(`FAIL scenario setup — ${err?.stack || err}`);
+  console.log('SYNC-E2E:FAIL');
+  process.exit(1);
+});
