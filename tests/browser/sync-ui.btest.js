@@ -1042,9 +1042,21 @@ test('final #1: open views redraw after a pull (today, honor, reports, students)
 
 test('final #1: reports with no students yet draw the report when students arrive', async () => {
   await withSendDb({ n: 0, send: { needsSyncBeforeSend: async () => false } }, async (root) => {
-    await renderReports(root);
-    assert(!root.querySelector('.report-row'), 'empty state');
-    await pullRemoteScan('RMRMR8');
-    await waitFor(() => root.querySelectorAll('.report-row').length === 1, 'report drawn');
+    // Count the fajr:data listeners this view adds and removes (re-review NB2: no leak after the upgrade).
+    const live = new Set();
+    const add = window.addEventListener, remove = window.removeEventListener;
+    window.addEventListener = function (type, fn, ...rest) { if (type === 'fajr:data') live.add(fn); return add.call(this, type, fn, ...rest); };
+    window.removeEventListener = function (type, fn, ...rest) { if (type === 'fajr:data') live.delete(fn); return remove.call(this, type, fn, ...rest); };
+    try {
+      await renderReports(root);
+      assert(!root.querySelector('.report-row'), 'empty state');
+      await pullRemoteScan('RMRMR8');
+      await waitFor(() => root.querySelectorAll('.report-row').length === 1, 'report drawn');
+      await pullRemoteScan('RMRMR9');
+      await waitFor(() => root.querySelectorAll('.report-row').length === 2, 'the drawn report follows later pulls');
+      assertEqual(live.size, 1, 'one listener for the view');
+      for (const f of takeCleanups().reverse()) await f();
+      assertEqual(live.size, 0, 'removed with the view');
+    } finally { window.addEventListener = add; window.removeEventListener = remove; }
   });
 });

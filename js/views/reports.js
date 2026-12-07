@@ -61,7 +61,13 @@ function filterLabelOf(halaqa) {
   return halaqa === null || halaqa === undefined ? 'جميع الطلاب' : halaqa === '' ? 'بدون حلقة' : halaqa;
 }
 
-export async function render(root) {
+/**
+ * @param {HTMLElement} root
+ * @param {object} [_params]
+ * @param {{onRefresh: (fn: () => Promise<void>) => void}} [embed] drawn by the empty state when students arrive: the
+ *   report hands its refresh to the empty state's listener (registered with the view) instead of adding its own
+ */
+export async function render(root, _params, embed) {
   const settings = await getSettings(); // not appState: importing app.js would boot the app (tests)
   const cal = settings.primaryCalendar === 'greg' ? 'greg' : 'hijri';
   const other = cal === 'hijri' ? 'greg' : 'hijri';
@@ -90,13 +96,19 @@ export async function render(root) {
       text: 'ستظهر هنا تقارير الحضور بعد إضافة الطلاب وتسجيل حضورهم.',
       action: h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'),
     })));
-    // Students pulled from the other phones: draw the whole report in place of this page.
+    // Students pulled from the other phones: draw the whole report in place of this page. One listener, registered
+    // with this view (the router removes it); once the report is drawn it forwards to the report's refresh.
+    let inner = null;
     onDataChange(async () => {
+      if (inner) { await inner(); return; }
       if (!(await listStudents()).length || !page.isConnected) return;
       const host = document.createElement('div');
-      await render(host);
-      if (page.isConnected) page.replaceWith(...host.childNodes);
-    }, { el: page });
+      let next = null;
+      await render(host, {}, { onRefresh: (fn) => { next = fn; } });
+      if (!page.isConnected) return;
+      page.replaceWith(...host.childNodes);
+      inner = next;
+    });
     return;
   }
 
@@ -296,7 +308,8 @@ export async function render(root) {
 
   paintPeriod();
   paint();
-  onDataChange(reload, { el: page });
+  if (embed) embed.onRefresh(reload);
+  else onDataChange(reload, { el: page });
 }
 
 function stat(value, label, cls) {
