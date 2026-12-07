@@ -138,3 +138,24 @@ test('search: Arabic-Indic digits match a phone in either digit form', () => {
   assert.deepEqual(filterStudents(list, { query: '9876' }).map(s => s.id), ['B']);
   assert.deepEqual(filterStudents(list, { query: '۹۸۷' }).map(s => s.id), ['B']);
 });
+
+test('timeAgo: Arabic relative time with the right plural forms', async () => {
+  const { timeAgo } = await import('../js/core/format.js');
+  const now = 1_000_000_000_000, m = 60_000, hr = 60 * m, d = 24 * hr;
+  assert.equal(timeAgo(now - 5_000, now), 'الآن');
+  assert.equal(timeAgo(now + 30_000, now), 'الآن', 'a clock slightly ahead');
+  assert.equal(timeAgo(now - m, now), 'قبل دقيقة');
+  assert.equal(timeAgo(now - 2 * m - 10_000, now), 'قبل دقيقتين');
+  assert.equal(timeAgo(now - 3 * m, now), 'قبل ٣ دقائق');
+  assert.equal(timeAgo(now - 11 * m, now), 'قبل ١١ دقيقة');
+  assert.equal(timeAgo(now - hr, now), 'قبل ساعة');
+  assert.equal(timeAgo(now - 2 * hr, now), 'قبل ساعتين');
+  assert.equal(timeAgo(now - 5 * hr, now), 'قبل ٥ ساعات');
+  assert.equal(timeAgo(now - 13 * hr, now), 'قبل ١٣ ساعة');
+  assert.equal(timeAgo(now - d, now), 'قبل يوم');
+  assert.equal(timeAgo(now - 2 * d, now), 'قبل يومين');
+  assert.equal(timeAgo(now - 4 * d, now), 'قبل ٤ أيام');
+  assert.equal(timeAgo(now - 20 * d, now), 'قبل ٢٠ يوماً');
+  assert.equal(timeAgo(null, now), '');
+  assert.equal(timeAgo(NaN, now), '');
+});

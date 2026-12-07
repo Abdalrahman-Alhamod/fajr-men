@@ -496,6 +496,8 @@ export const LIFECYCLE_TEXT = Object.freeze({
   not_synced: 'المزامنة غير مفعّلة على هذا الجهاز',
   busy: 'عملية أخرى جارية — انتظر حتى تنتهي',
   aborted: 'أُلغيت العملية',
+  forbidden: 'لم يعد هذا الجهاز رئيسياً',
+  sole_main: 'أنت الجهاز الرئيسي الوحيد — اجعل جهازاً آخر رئيسياً أولاً، أو احذف مزامنة المسجد',
   other: 'تعذّرت العملية — حاول مرة أخرى',
 });
 
@@ -542,9 +544,13 @@ async function requireState() {
 const apiOpts = (server, token) => ({ server, token, fetch: deps.fetch, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout });
 const authed = (st) => apiOpts(st.server, st.token);
 
+// The characters the server strips from a device name (server/src/handler.js NAME_JUNK): C0/C1 controls and bidi
+// embeddings/overrides/isolates. Stripped here too, so a name of only these is refused as missing, not as a bad code.
+const NAME_JUNK = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
 /** @param {unknown} name */
 function cleanDeviceName(name) {
-  const n = typeof name === 'string' ? name.trim() : '';
+  const n = typeof name === 'string' ? name.replace(NAME_JUNK, '').trim() : '';
   if (!n || n.length > 60) throw lifecycleError('bad_name');
   return n;
 }
@@ -577,9 +583,11 @@ async function uploadAll(onProgress) {
 /**
  * Create a sync group for this mosque; this device becomes its main. Refused while local students share a name.
  * The proof of work may take seconds: `onProgress({phase: 'prepare'})` is reported first, and `signal` aborts it
- * (nothing is created). Then this phone's data is uploaded ({phase: 'upload', done, total}). The recovery code is
- * returned once: no device keeps it.
- * @param {{server: string, deviceName: string, onProgress?: (p: {phase: 'prepare'|'upload', done?: number, total?: number}) => void,
+ * (nothing is created). As soon as the group exists the recovery code is reported ({phase: 'ready', recoveryCode}),
+ * then this phone's data is uploaded ({phase: 'upload', done, total}). The recovery code is also returned; no
+ * device keeps it.
+ * @param {{server: string, deviceName: string, onProgress?: (p: {phase: 'prepare'|'ready'|'upload', done?: number,
+ *   total?: number, recoveryCode?: string}) => void,
  *   signal?: AbortSignal}} opts
  * @returns {Promise<{recoveryCode: string}>}
  */
@@ -606,6 +614,8 @@ export function createGroup({ server, deviceName, onProgress, signal } = /** @ty
       server: url, group: res.group, deviceId: res.deviceId, token: res.token, role: 'main', deviceName: name, dataKey,
     }));
     const recoveryCode = encodeRecovery({ server: url, group: res.group, secret: res.recovery, key: dataKey });
+    // The code is shown before the (possibly long) first upload: the group is usable from now on.
+    try { onProgress?.({ phase: 'ready', recoveryCode }); } catch (_) { /* its own */ }
     await uploadAll(onProgress);
     return { recoveryCode };
   });
@@ -613,10 +623,11 @@ export function createGroup({ server, deviceName, onProgress, signal } = /** @ty
 
 /**
  * Join a group with an invite (as member) or a recovery code (as main; the code is rotated and the new one returned
- * in `recoveryCode`). Refused while local students share a name. The group is pulled first, then this phone's own
- * data is merged in and uploaded.
+ * in `recoveryCode`, and reported first as {phase: 'ready', recoveryCode}). Refused while local students share a
+ * name. The group is pulled first, then this phone's own data is merged in and uploaded.
  * @param {string} text  the scanned or typed code
- * @param {{deviceName: string, onProgress?: (p: {phase: 'upload', done: number, total: number}) => void}} opts
+ * @param {{deviceName: string, onProgress?: (p: {phase: 'ready'|'upload', done?: number, total?: number,
+ *   recoveryCode?: string}) => void}} opts
  * @returns {Promise<{role: 'main'|'member', recoveryCode?: string}>}
  */
 export function joinWithCode(text, { deviceName, onProgress } = /** @type {any} */ ({})) {
@@ -636,6 +647,7 @@ export function joinWithCode(text, { deviceName, onProgress } = /** @type {any} 
     const out = /** @type {{role: 'main'|'member', recoveryCode?: string}} */ ({ role });
     if (code.type === 'recovery' && typeof res.recovery === 'string') {
       out.recoveryCode = encodeRecovery({ server: code.server, group: code.group, secret: res.recovery, key: code.key });
+      try { onProgress?.({ phase: 'ready', recoveryCode: out.recoveryCode }); } catch (_) { /* its own */ }
     }
     try { await syncNow({ reason: 'manual' }); } catch (_) { /* reported in the status */ }
     await uploadAll(onProgress);
@@ -714,11 +726,19 @@ export function demoteDevice(id) {
 
 /**
  * Leave the group: the server forgets this device, sync turns off, the local data stays. A server that already
- * dropped the device or its group counts as done.
+ * dropped the device or its group counts as done. The group's only main is refused (`last_main`, with the
+ * sole_main guidance).
  * @returns {Promise<void>}
  */
 export function leaveGroup() {
-  return exclusive(() => endGroup((st) => api.removeDevice(authed(st), 'me')));
+  return exclusive(() => endGroup(async (st) => {
+    try {
+      await api.removeDevice(authed(st), 'me');
+    } catch (e) {
+      if (e instanceof api.SyncError && e.code === 'last_main') throw lifecycleError('last_main', LIFECYCLE_TEXT.sole_main);
+      throw e;
+    }
+  }));
 }
 
 /**

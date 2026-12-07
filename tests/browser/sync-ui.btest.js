@@ -1,0 +1,509 @@
+// The sync UI (Task 9): the «المزامنة» tab in its states (a stubbed sync module), the invite QR and its countdown,
+// the header dot, sync codes on the attendance camera, and the role-aware duplicates gate.
+import { test, assert, assertEqual } from './harness.js';
+import * as repo from '../../js/data/repo.js';
+import { syncPanel, _setSyncApi, TEXT, countdownText } from '../../js/views/settings-sync.js';
+import { render as renderSettings } from '../../js/views/settings.js';
+import { createSyncIndicator, syncStatusText, pendingText, syncTone } from '../../js/ui/sync-status.js';
+import { canResolveDuplicates, setSyncRole } from '../../js/ui/sync-gate.js';
+import { handleScanText, _resetScanGate, render as renderScan, SYNC_CODE_TEXT } from '../../js/views/scan.js';
+import { takeCleanups } from '../../js/ui/shell.js';
+import { closeAllModals } from '../../js/ui/dom.js';
+import { encodeInvite, encodeRecovery, parseSyncCode, recoveryGroups } from '../../js/core/sync-code.js';
+import { LIFECYCLE_TEXT } from '../../js/data/sync.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, what = 'condition', timeout = 4000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() - t0 > timeout) throw new Error('timed out waiting for ' + what);
+    await sleep(15);
+  }
+}
+const openModal = () => document.querySelector('.modal-overlay:not(.is-leaving) .modal');
+const SERVER = 'https://sync.example/';
+const KEY = new Uint8Array(32).fill(7);
+const NOW = 1_800_000_000_000;
+const invite = (expiresAt) => encodeInvite({ server: SERVER, group: 'g1', secret: 's'.repeat(22), key: KEY, expiresAt });
+const RECOVERY = encodeRecovery({ server: SERVER, group: 'g1', secret: 'r'.repeat(43), key: KEY });
+
+const MAIN = { server: SERVER, group: 'g1', deviceId: 'd1', token: 't', role: 'main', deviceName: 'جوال الإمام', dataKey: KEY };
+const MEMBER = { ...MAIN, role: 'member', deviceName: 'جوال أبي محمد' };
+
+/** A stubbed sync module: a status emitter and recorded calls. */
+function stubApi({ state = null, status = { state: state ? 'idle' : 'off', lastSyncAt: null, pending: 0, error: null }, ...over } = {}) {
+  const listeners = new Set();
+  const calls = [];
+  const api = {
+    state,
+    calls,
+    now: () => NOW,
+    syncStatus: () => ({ ...status }),
+    onSyncStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    emit(s) { status = { ...status, ...s }; for (const fn of [...listeners]) fn({ ...status }); },
+    listeners,
+    getSyncState: async () => api.state,
+    syncNow: async () => { calls.push(['syncNow']); return { ok: true }; },
+    dismissSyncEnded: async () => { calls.push(['dismiss']); },
+    listDevices: async () => [
+      { id: 'd1', name: 'جوال الإمام', role: 'main', joinedAt: NOW - 1e7, lastSeen: NOW - 2 * 60_000, me: true },
+      { id: 'd2', name: 'جوال أبي محمد', role: 'member', joinedAt: NOW - 1e6, lastSeen: NOW - 5 * 60_000, me: false },
+    ],
+    createInvite: async () => { calls.push(['createInvite']); return { code: invite(NOW + 9 * 60_000 + 32_000), expiresAt: NOW + 9 * 60_000 + 32_000 }; },
+    removeDevice: async (id) => { calls.push(['remove', id]); },
+    promoteDevice: async (id) => { calls.push(['promote', id]); },
+    leaveGroup: async () => { calls.push(['leave']); },
+    deleteGroup: async () => { calls.push(['delete']); },
+    reissueRecovery: async () => { calls.push(['reissue']); return RECOVERY; },
+    createGroup: async () => { throw new Error('not stubbed'); },
+    joinWithCode: async () => { throw new Error('not stubbed'); },
+    startScanner: async () => ({ stop() {} }),
+    defaultServer: '',
+    ...over,
+  };
+  return api;
+}
+
+const names = [];
+async function withPanel(api, fn) {
+  const name = 'sync-ui-' + crypto.randomUUID();
+  names.push(name);
+  await repo.initRepo(name);
+  _setSyncApi(api);
+  const root = document.createElement('div');
+  document.body.append(root);
+  try {
+    const panel = syncPanel();
+    root.append(panel);
+    await waitFor(() => panel.dataset.state, 'panel drawn');
+    await fn(panel, root);
+  } finally {
+    closeAllModals();
+    await sleep(220);
+    for (const f of takeCleanups().reverse()) await f();
+    root.remove();
+    _setSyncApi(null);
+    setSyncRole(null);
+    repo.closeRepo();
+    for (const n of names.splice(0)) {
+      await new Promise((res) => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = () => res(); });
+    }
+  }
+}
+const texts = (el) => [...el.querySelectorAll('button, a')].map((b) => b.textContent.trim());
+
+async function decodeQr(container) {
+  const svg = container.querySelector('svg');
+  assert(svg, 'a QR svg');
+  const url = URL.createObjectURL(new Blob([svg.outerHTML], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const size = 600;
+    const c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(img, 0, 0, size, size);
+    return jsQR(ctx.getImageData(0, 0, size, size).data, size, size)?.data ?? null;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// ---------- the tab, off ----------
+
+test('sync tab (off): the exact copy, the privacy note; create without a server opens the advanced options', async () => {
+  await withPanel(stubApi(), async (panel) => {
+    assertEqual(panel.dataset.state, 'off');
+    const t = panel.textContent;
+    for (const s of [TEXT.title, TEXT.intro, TEXT.privacy]) assert(t.includes(s), `copy: ${s}`);
+    assertEqual(TEXT.title, 'مزامنة أجهزة المسجد');
+    assertEqual(TEXT.intro, 'سجّلوا الحضور من أكثر من جوال، وتصبح البيانات واحدة على كل الأجهزة. تعمل دون إنترنت وتتزامن عند توفره.');
+    assertEqual(TEXT.privacy, 'تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم.');
+    const create = panel.querySelector('[data-act="sync-create"]');
+    assertEqual(create.textContent.trim(), 'إنشاء مزامنة للمسجد');
+    assert(create.classList.contains('btn-primary'), 'create is the primary action');
+    assertEqual(panel.querySelector('[data-act="sync-join"]').textContent.trim(), 'انضمام بمسح الرمز');
+    assertEqual(panel.querySelector('[data-act="sync-paste"]').textContent.trim(), 'إدخال الرمز يدوياً');
+    const adv = panel.querySelector('details.sync-advanced');
+    assertEqual(adv.querySelector('summary').textContent.trim(), 'خيارات متقدمة');
+    assert(!adv.open, 'advanced options collapsed');
+    assert(adv.textContent.includes('عنوان خادم المزامنة'), 'server field inside the advanced options');
+    assert(!/خادم|تشفير|مفتاح|token/i.test([...panel.children].map((c) => c.cloneNode(true)).map((c) => { c.querySelector('details')?.remove(); c.querySelector('.sync-privacy')?.remove(); return c.textContent; }).join(' ')), 'no technical words on the main path');
+    create.click();
+    await sleep(20);
+    assert(adv.open, 'opened to ask for the server');
+    assert(!panel.querySelector('[data-server-hint]').hidden, 'hint shown');
+    assertEqual(panel.querySelector('[data-server-hint]').textContent, 'أدخل عنوان خادم المزامنة');
+    assert(!openModal(), 'no dialog without a server');
+    // The server entered is remembered on this device (never in backups).
+    const input = panel.querySelector('[data-sync-server]');
+    input.value = SERVER;
+    input.dispatchEvent(new Event('change'));
+    await waitFor(async () => true);
+    await sleep(50);
+    assertEqual((await repo.getSettings()).syncServer, SERVER);
+    assert(!('syncServer' in (await repo.exportBackup()).settings), 'not in backups');
+  });
+});
+
+test('sync tab (off): the removal note is shown until «حسناً»', async () => {
+  const api = stubApi({ status: { state: 'off', lastSyncAt: null, pending: 0, error: 'removed' } });
+  await withPanel(api, async (panel) => {
+    const note = panel.querySelector('[data-sync-removed]');
+    assert(note, 'removed note');
+    assertEqual(note.querySelector('.grow').textContent, 'أُزيل هذا الجهاز من مزامنة المسجد — بياناته باقية على الجهاز');
+    note.querySelector('button').click();
+    await waitFor(() => api.calls.some((c) => c[0] === 'dismiss'), 'dismissSyncEnded');
+    api.emit({ error: null });
+    await waitFor(() => !panel.querySelector('[data-sync-removed]'), 'note gone');
+  });
+});
+
+// ---------- creating ----------
+
+test('sync tab (creating): name required; the recovery sheet comes as soon as the group exists, the upload goes on', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const seen = [];
+  const api = stubApi({
+    defaultServer: SERVER,
+    async createGroup({ server, deviceName, onProgress }) {
+      seen.push([server, deviceName]);
+      onProgress({ phase: 'prepare' });
+      await sleep(10);
+      api.state = { ...MAIN, deviceName };
+      onProgress({ phase: 'ready', recoveryCode: RECOVERY });
+      onProgress({ phase: 'upload', done: 0, total: 10 });
+      onProgress({ phase: 'upload', done: 3, total: 10 });
+      await gate;
+      onProgress({ phase: 'upload', done: 10, total: 10 });
+      return { recoveryCode: RECOVERY };
+    },
+  });
+  await withPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-create"]').click();
+    const dlg = await waitFor(openModal, 'create dialog');
+    const field = dlg.querySelector('[data-sync-name]');
+    assertEqual(field.value, '', 'no made-up default name');
+    assertEqual(field.placeholder, 'جوال أبي محمد');
+    assertEqual(dlg.querySelector(`label[for="${field.id}"]`).textContent, 'اسم هذا الجهاز');
+    dlg.querySelector('[data-action="create"]').click();
+    await sleep(10);
+    assert(dlg.textContent.includes('اكتب اسماً لهذا الجهاز'), 'a name is required');
+    assertEqual(seen.length, 0);
+    field.value = 'جوال الإمام';
+    dlg.querySelector('[data-action="create"]').click();
+    await waitFor(() => dlg.querySelector('[data-recovery]'), 'recovery sheet before the upload ends');
+    assertEqual(seen[0], [SERVER, 'جوال الإمام']);
+    assertEqual(dlg.querySelector('.modal-title').textContent, 'احفظ رمز الاسترداد');
+    assert(dlg.textContent.includes('إن ضاع هذا الجوال، هذا الرمز يعيد لك التحكم في مزامنة المسجد. من يملكه يتحكم فيها — احفظه في مكان آمن.'), 'sheet text');
+    const btns = texts(dlg);
+    for (const b of ['طباعة', 'نسخ', 'تم الحفظ']) assert(btns.includes(b), `button ${b}: ${btns}`);
+    assertEqual(dlg.querySelector('[data-sync-progress]').textContent.trim(), 'جارٍ رفع البيانات… ٣٠٪');
+    const printed = dlg.querySelector('[data-recovery-text]').textContent;
+    assertEqual(printed, recoveryGroups(RECOVERY));
+    assertEqual(parseSyncCode(printed)?.type, 'recovery', 'the printable text is a working code');
+    assertEqual(await decodeQr(dlg.querySelector('.sync-qr')), RECOVERY, 'the QR holds the code');
+    release();
+    await waitFor(() => dlg.querySelector('[data-sync-progress]').classList.contains('is-done'), 'upload finished');
+    dlg.querySelector('[data-action="saved"]').click();
+    await waitFor(() => !openModal(), 'closed');
+    await waitFor(() => panel.dataset.state === 'main', 'redrawn as main');
+  });
+});
+
+// ---------- on ----------
+
+test('sync tab (on, member): status lines, «مزامنة الآن», no device actions, no reset button', async () => {
+  const api = stubApi({ state: MEMBER, status: { state: 'idle', lastSyncAt: NOW - 2 * 60_000 - 5000, pending: 3, error: null } });
+  await withPanel(api, async (panel) => {
+    assertEqual(panel.dataset.state, 'member');
+    assertEqual(panel.querySelector('[data-sync-status]').textContent, 'آخر مزامنة: قبل دقيقتين');
+    assertEqual(panel.querySelector('[data-sync-pending]').textContent, '٣ تغييرات بانتظار الرفع');
+    const now = panel.querySelector('[data-act="sync-now"]');
+    assertEqual(now.textContent.trim(), 'مزامنة الآن');
+    now.click();
+    await waitFor(() => api.calls.some((c) => c[0] === 'syncNow'), 'syncNow');
+    assert(!panel.querySelector('[data-act="sync-invite"]'), 'no «إضافة جهاز»');
+    assert(!panel.querySelector('[data-sync-devices]'), 'no device list');
+    assert(!panel.querySelector('[data-act="sync-recovery"]') && !panel.querySelector('[data-act="sync-delete"]'), 'no main actions');
+    assertEqual(panel.querySelector('[data-act="sync-leave"]').textContent.trim(), 'الخروج من المزامنة');
+    assert(!panel.querySelector('[data-sync-server]'), 'the server field is only for before create or join');
+    assert(panel.textContent.includes(TEXT.privacy), 'privacy note');
+    assert(!canResolveDuplicates(), 'a member does not resolve duplicates');
+    api.emit({ state: 'error', error: 'offline', pending: 0 });
+    await waitFor(() => panel.querySelector('[data-sync-status]').textContent === 'لا يوجد إنترنت — ستتم المزامنة تلقائياً لاحقاً', 'offline line');
+    assert(panel.querySelector('[data-sync-pending]').hidden, 'nothing pending');
+    api.emit({ state: 'idle', error: 'too_large' });
+    await waitFor(() => !panel.querySelector('[data-sync-too-large]').hidden, 'too_large note');
+    assert(panel.querySelector('[data-sync-too-large]').textContent.includes('بعض بيانات يوم كبير لم تُرفع'));
+  });
+  // The data tab of a member has no «تصفير الحضور».
+  const name = 'sync-ui-' + crypto.randomUUID();
+  await repo.initRepo(name);
+  _setSyncApi(stubApi({ state: MEMBER }));
+  const root = document.createElement('div');
+  document.body.append(root);
+  try {
+    await repo.setSyncState({ ...MEMBER, lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
+    await renderSettings(root, { tab: 'data' });
+    assert(root.querySelector('[data-act="backup"]'), 'data tab drawn');
+    assert(!root.querySelector('[data-act="reset"]'), 'no reset button for a member');
+    assert(root.querySelector('[data-settings-tab="sync"]'), 'a «المزامنة» tab');
+    assertEqual(root.querySelector('[data-settings-tab="sync"]').textContent.trim(), 'المزامنة');
+  } finally {
+    for (const f of takeCleanups().reverse()) await f();
+    root.remove();
+    _setSyncApi(null);
+    setSyncRole(null);
+    repo.closeRepo();
+    await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
+  }
+});
+
+test('sync tab (on, main): devices with roles and last sync, remove and promote with their confirmations, advanced actions', async () => {
+  const api = stubApi({ state: MAIN, status: { state: 'idle', lastSyncAt: NOW - 30_000, pending: 0, error: null } });
+  await withPanel(api, async (panel) => {
+    assertEqual(panel.dataset.state, 'main');
+    assert(canResolveDuplicates(), 'a main resolves duplicates');
+    assertEqual(panel.querySelector('[data-sync-status]').textContent, 'آخر مزامنة: الآن');
+    assert(panel.querySelector('[data-sync-pending]').hidden, 'nothing pending');
+    assertEqual(panel.querySelector('[data-act="sync-invite"]').textContent.trim(), 'إضافة جهاز');
+    const list = await waitFor(() => panel.querySelector('.sync-device-list'), 'device list');
+    assert(panel.textContent.includes('الأجهزة'), 'devices title');
+    const rows = [...list.querySelectorAll('[data-device]')];
+    assertEqual(rows.map((r) => r.querySelector('[data-role]').textContent), ['رئيسي', 'مشرف']);
+    assert(rows[1].textContent.includes('آخر مزامنة: قبل ٥ دقائق'), 'last sync of a device');
+    assert(!rows[0].querySelector('[data-act]'), 'no actions on this device');
+    assertEqual(texts(rows[1]), ['جعله رئيسياً', 'إزالة']);
+    rows[1].querySelector('[data-act="remove"]').click();
+    let dlg = await waitFor(openModal, 'remove confirm');
+    assert(dlg.textContent.includes('سيتوقف هذا الجهاز عن المزامنة فوراً. بياناته على الجهاز تبقى.'), 'remove confirmation');
+    dlg.querySelector('[data-action="confirm"]').click();
+    await waitFor(() => api.calls.some((c) => c[0] === 'remove' && c[1] === 'd2'), 'removed');
+    await waitFor(() => !openModal());
+    const row2 = await waitFor(() => panel.querySelector('[data-device="d2"] [data-act="promote"]'), 'list reloaded');
+    row2.click();
+    dlg = await waitFor(openModal, 'promote confirm');
+    dlg.querySelector('[data-action="confirm"]').click();
+    await waitFor(() => api.calls.some((c) => c[0] === 'promote' && c[1] === 'd2'), 'promoted');
+    await waitFor(() => !openModal());
+    // Advanced: a new recovery code (warning first), delete, leave.
+    const adv = panel.querySelector('details.sync-advanced');
+    assert(!adv.open, 'collapsed');
+    assertEqual(texts(adv).filter((x) => x !== 'خيارات متقدمة'), ['رمز استرداد جديد', 'حذف مزامنة المسجد', 'الخروج من المزامنة']);
+    adv.open = true;
+    adv.querySelector('[data-act="sync-recovery"]').click();
+    dlg = await waitFor(openModal, 'recovery confirm');
+    assert(dlg.textContent.includes('سيتوقف الرمز القديم عن العمل'), 'old code warning');
+    dlg.querySelector('[data-action="confirm"]').click();
+    dlg = await waitFor(() => openModal()?.querySelector('[data-recovery]') && openModal(), 'recovery sheet');
+    assertEqual(dlg.querySelector('.modal-title').textContent, 'احفظ رمز الاسترداد');
+    dlg.querySelector('[data-action="done"]').click();
+    await waitFor(() => !openModal());
+  });
+});
+
+test('sync tab: the sole main leaving gets the guidance; a main-only call refused as forbidden redraws as member', async () => {
+  const err = (code, message) => Object.assign(new Error(message), { code });
+  const api = stubApi({
+    state: MAIN,
+    leaveGroup: async () => { throw err('last_main', LIFECYCLE_TEXT.sole_main); },
+    createInvite: async () => { api.state = { ...MAIN, role: 'member' }; throw err('forbidden', LIFECYCLE_TEXT.forbidden); },
+  });
+  await withPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-leave"]').click();
+    let dlg = await waitFor(openModal, 'leave confirm');
+    dlg.querySelector('[data-action="confirm"]').click();
+    dlg = await waitFor(() => openModal()?.textContent.includes('أنت الجهاز الرئيسي الوحيد') && openModal(), 'guidance');
+    assert(dlg.textContent.includes('أنت الجهاز الرئيسي الوحيد — اجعل جهازاً آخر رئيسياً أولاً، أو احذف مزامنة المسجد'));
+    dlg.querySelector('[data-action="ok"]').click();
+    await waitFor(() => !openModal());
+    panel.querySelector('[data-act="sync-invite"]').click();
+    await waitFor(() => panel.dataset.state === 'member', 'redrawn as member');
+    assert(document.querySelector('#toasts')?.textContent.includes('لم يعد هذا الجهاز رئيسياً'), 'the toast says why');
+    assert(!panel.querySelector('[data-act="sync-invite"]'));
+  });
+});
+
+// ---------- invite ----------
+
+test('sync tab: the invite QR decodes to a join code; the countdown runs out and offers a new code', async () => {
+  let now = NOW;
+  let n = 0;
+  const api = stubApi({
+    state: MAIN,
+    now: () => now,
+    createInvite: async () => { n++; const expiresAt = now + (n === 1 ? 9 * 60_000 + 32_000 : 10 * 60_000); return { code: invite(expiresAt), expiresAt }; },
+  });
+  await withPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-invite"]').click();
+    const dlg = await waitFor(openModal, 'invite dialog');
+    assertEqual(dlg.querySelector('.modal-title').textContent, 'إضافة جهاز');
+    assert(dlg.textContent.includes('امسح هذا الرمز من الجوال الجديد: الإعدادات ← المزامنة ← انضمام بمسح الرمز'), 'invite text');
+    assertEqual(dlg.querySelector('[data-countdown]').textContent, 'ينتهي بعد ٩:٣٢');
+    const text = await decodeQr(dlg.querySelector('[data-invite-qr]'));
+    const code = parseSyncCode(text);
+    assertEqual([code?.type, code?.group, code?.server], ['invite', 'g1', SERVER]);
+    now += 10 * 60_000;
+    await waitFor(() => dlg.querySelector('[data-countdown]').textContent === 'انتهت الصلاحية', 'expired', 3000);
+    assert(!dlg.querySelector('[data-invite-qr] svg'), 'no QR once expired');
+    const again = dlg.querySelector('[data-act="invite-new"]');
+    assert(!again.hidden);
+    assertEqual(again.textContent, 'رمز جديد');
+    again.click();
+    await waitFor(() => dlg.querySelector('[data-invite-qr] svg'), 'a new QR');
+    assertEqual(dlg.querySelector('[data-countdown]').textContent, 'ينتهي بعد ١٠:٠٠');
+    assertEqual(n, 2);
+  });
+  assertEqual(countdownText(61_000), '١:٠١');
+});
+
+// ---------- joining ----------
+
+test('sync tab (join): the scanner refuses a non-sync code, then a join code asks for the name and joins', async () => {
+  let onText = null;
+  let stopped = 0;
+  const joined = [];
+  const code = invite(NOW + 600_000);
+  const api = stubApi({
+    startScanner: async (video, fn) => { onText = fn; return { stop() { stopped++; } }; },
+    async joinWithCode(text, { deviceName, onProgress }) {
+      joined.push([text, deviceName]);
+      onProgress({ phase: 'upload', done: 1, total: 2 });
+      api.state = { ...MEMBER, deviceName };
+      return { role: 'member' };
+    },
+  });
+  await withPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-join"]').click();
+    const dlg = await waitFor(openModal, 'scanner dialog');
+    await waitFor(() => onText, 'scanner started');
+    assert(dlg.querySelector('video'), 'a camera view');
+    onText('FAJR1|ABCDEF|خالد');
+    await waitFor(() => dlg.querySelector('[data-scan-msg]').textContent === 'هذا ليس رمز انضمام', 'not a join code');
+    onText(code);
+    const field = await waitFor(() => dlg.querySelector('[data-sync-name]'), 'name step');
+    assertEqual(stopped, 1, 'camera stopped');
+    field.value = 'جوال أبي محمد';
+    dlg.querySelector('[data-action="join"]').click();
+    await waitFor(() => !openModal(), 'closed after joining');
+    assertEqual(joined, [[code, 'جوال أبي محمد']]);
+    await waitFor(() => panel.dataset.state === 'member', 'redrawn as member');
+  });
+});
+
+test('sync tab (join): manual entry is a paste field taking the full code or the printable groups; recovery shows the new code', async () => {
+  const joined = [];
+  const api = stubApi({
+    async joinWithCode(text, { deviceName, onProgress }) {
+      joined.push(text);
+      if (joined.length === 1) throw Object.assign(new Error(LIFECYCLE_TEXT.invalid_code), { code: 'invalid_code' });
+      onProgress({ phase: 'ready', recoveryCode: RECOVERY });
+      api.state = { ...MAIN, deviceName };
+      return { role: 'main', recoveryCode: RECOVERY };
+    },
+  });
+  await withPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-paste"]').click();
+    const dlg = await waitFor(openModal, 'paste dialog');
+    const area = dlg.querySelector('textarea[data-sync-paste]');
+    assert(area, 'a paste field (textarea)');
+    area.value = 'hello';
+    dlg.querySelector('[data-action="next"]').click();
+    await waitFor(() => dlg.textContent.includes('رمز غير صالح'), 'invalid');
+    const groups = recoveryGroups(RECOVERY);
+    area.value = `\n${groups}\n`;
+    dlg.querySelector('[data-action="next"]').click();
+    let field = await waitFor(() => dlg.querySelector('[data-sync-name]'), 'name step');
+    field.value = 'جوالي';
+    dlg.querySelector('[data-action="join"]').click();
+    await waitFor(() => dlg.querySelector('[data-sync-name]') && dlg.textContent.includes('رمز غير صالح'), 'error back on the name step');
+    field = dlg.querySelector('[data-sync-name]');
+    field.value = 'جوالي';
+    dlg.querySelector('[data-action="join"]').click();
+    await waitFor(() => dlg.querySelector('[data-recovery]'), 'new recovery code shown');
+    assertEqual(joined[1], groups.trim());
+    dlg.querySelector('[data-action="saved"]').click();
+    await waitFor(() => !openModal());
+  });
+});
+
+// ---------- header dot ----------
+
+test('sync dot: hidden when off; colour and accessible name follow onSyncStatus', async () => {
+  let now = NOW;
+  const api = stubApi();
+  const ind = createSyncIndicator({ api, now: () => now });
+  try {
+    assert(ind.el.hidden, 'hidden while off');
+    assertEqual(ind.el.getAttribute('href'), '#/settings?tab=sync');
+    const dot = ind.el.querySelector('.sync-dot');
+    api.state = MAIN;
+    api.emit({ state: 'idle', lastSyncAt: now - 2 * 60_000, pending: 0, error: null });
+    assert(!ind.el.hidden, 'shown');
+    assertEqual(dot.dataset.tone, 'ok');
+    assertEqual(ind.el.getAttribute('aria-label'), 'آخر مزامنة: قبل دقيقتين');
+    api.emit({ pending: 3 });
+    assertEqual(dot.dataset.tone, 'warn');
+    assertEqual(ind.el.getAttribute('aria-label'), 'آخر مزامنة: قبل دقيقتين، ٣ تغييرات بانتظار الرفع');
+    api.emit({ pending: 0, state: 'error', error: 'offline' });
+    assertEqual(dot.dataset.tone, 'warn');
+    assertEqual(ind.el.getAttribute('aria-label'), 'لا يوجد إنترنت — ستتم المزامنة تلقائياً لاحقاً');
+    api.emit({ error: 'unreachable' });
+    assertEqual(dot.dataset.tone, 'error');
+    api.emit({ state: 'idle', error: null });
+    assertEqual(dot.dataset.tone, 'ok');
+    now += 11 * 60_000;
+    ind.paint();
+    assertEqual(dot.dataset.tone, 'warn', 'not synced in the last 10 minutes');
+    api.emit({ state: 'running' });
+    assert(dot.classList.contains('is-running'));
+    assertEqual(ind.el.getAttribute('aria-label'), 'جارٍ المزامنة…');
+    api.emit({ state: 'off', error: 'removed' });
+    assert(ind.el.hidden, 'hidden again');
+  } finally { ind.destroy(); setSyncRole(null); }
+  assertEqual(api.listeners.size, 0, 'unsubscribed');
+  assertEqual(syncStatusText({ state: 'idle', lastSyncAt: null, pending: 0, error: null }), 'لم تتم المزامنة بعد');
+  assertEqual(pendingText(1), 'تغيير واحد بانتظار الرفع');
+  assertEqual(syncTone({ state: 'off', lastSyncAt: null, pending: 0, error: null }), null);
+});
+
+test('sync gate: duplicates are resolved with sync off or on a main, not on a member', () => {
+  setSyncRole(null);
+  assert(canResolveDuplicates());
+  setSyncRole('main');
+  assert(canResolveDuplicates());
+  setSyncRole('member');
+  assert(!canResolveDuplicates());
+  setSyncRole(null);
+});
+
+// ---------- attendance camera ----------
+
+test('scan view: a sync code shown to the attendance camera records nothing and says where to use it', async () => {
+  const name = 'sync-ui-scan-' + crypto.randomUUID();
+  await repo.initRepo(name);
+  _resetScanGate();
+  const root = document.createElement('div');
+  document.body.append(root);
+  try {
+    await renderScan(root, {});
+    assertEqual(await handleScanText(invite(NOW), Date.now()), 'sync-code');
+    assertEqual(await handleScanText(RECOVERY, Date.now()), 'sync-code');
+    assertEqual((await repo.listStudents()).length, 0, 'no student created');
+    assertEqual((await repo.listAttendance()).length, 0, 'nothing recorded');
+    const banner = root.querySelector('.scan-banner');
+    assert(banner.classList.contains('is-info') && !banner.classList.contains('is-error'), 'an info banner, not an error');
+    assertEqual(banner.querySelector('.scan-banner-text').textContent, 'هذا رمز انضمام للمزامنة — افتحه من الإعدادات ← المزامنة');
+    assertEqual(SYNC_CODE_TEXT, 'هذا رمز انضمام للمزامنة — افتحه من الإعدادات ← المزامنة');
+  } finally {
+    for (const f of takeCleanups().reverse()) await f();
+    root.remove();
+    repo.closeRepo();
+    await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
+  }
+});

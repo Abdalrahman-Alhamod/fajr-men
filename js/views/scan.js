@@ -15,6 +15,10 @@ import { createScanGate } from '../core/scan-gate.js';
 import { filterStudents } from '../core/search.js';
 import { todayYmd, addDays, formatHijri, formatGreg } from '../core/dates.js';
 import { toArabicDigits } from '../core/format.js';
+import { isSyncCodeText } from '../core/qr-payload.js';
+
+/** Banner for a sync join/recovery code shown to the attendance camera (it is not a student card). */
+export const SYNC_CODE_TEXT = 'هذا رمز انضمام للمزامنة — افتحه من الإعدادات ← المزامنة';
 
 const COOLDOWN_MS = 3000;
 const BANNER_MS = 2500;
@@ -31,10 +35,15 @@ let ui = null;
 /**
  * Process one decoded QR text: cooldown gate → recordScan → UI/feedback (if mounted).
  * Resolves to the repo status ('added'|'already'|'created'|'invalid'|'before-registration'),
- * 'ignored' when the same code was seen within the cooldown, or 'failed' if saving threw.
+ * 'ignored' when the same code was seen within the cooldown, 'failed' if saving threw, or 'sync-code' for a sync
+ * join/recovery code (nothing recorded, no error sound: the banner says where to use it).
  */
 export async function handleScanText(text, nowMs = Date.now()) {
   if (!gate(text, nowMs)) return 'ignored';
+  if (isSyncCodeText(text)) {
+    ui?.result({ status: 'sync-code' }, nowMs);
+    return 'sync-code';
+  }
   let res;
   try {
     res = await recordScan(text, new Date(nowMs));
@@ -76,6 +85,7 @@ function describe(status, name) {
     case 'already': return { cls: 'is-already', text: `${name} مسجَّل مسبقاً اليوم`, sound: 'already' };
     case 'before-registration': return { cls: 'is-already', text: `${name}: تاريخ تسجيله لاحق لليوم`, sound: 'already' };
     case 'failed': return { cls: 'is-error', text: 'تعذّر حفظ الحضور، حاول مرة أخرى', sound: 'error' };
+    case 'sync-code': return { cls: 'is-info', text: SYNC_CODE_TEXT, sound: null };
     default: return { cls: 'is-error', text: 'رمز غير معروف', sound: 'error' };
   }
 }
@@ -262,7 +272,7 @@ export async function render(root) {
   function showBanner(status, student) {
     const d = describe(status, student?.name || '');
     banner.className = `scan-banner ${d.cls}`;
-    const av = student ? avatar(student, 52, 'scan') : h('span', { class: 'scan-banner-icon' }, icon('alert', 28));
+    const av = student ? avatar(student, 52, 'scan') : h('span', { class: 'scan-banner-icon' }, icon(d.cls === 'is-info' ? 'sync' : 'alert', 28));
     if (av) mount(bannerAvatar, av); else bannerAvatar.replaceChildren();
     bannerAvatar.hidden = !av;
     bannerText.textContent = d.text;
@@ -271,9 +281,9 @@ export async function render(root) {
     stage.dataset.flash = d.cls.slice(3);
     clearTimeout(bannerTimer);
     clearTimeout(flashTimer);
-    bannerTimer = setTimeout(() => banner.classList.remove('is-shown'), BANNER_MS);
+    bannerTimer = setTimeout(() => banner.classList.remove('is-shown'), d.cls === 'is-info' ? 2 * BANNER_MS : BANNER_MS);
     flashTimer = setTimeout(() => { delete stage.dataset.flash; }, 700);
-    feedback(d.sound, sfx);
+    if (d.sound) feedback(d.sound, sfx);
   }
 
   function applyResult({ status, student }, nowMs, method) {
@@ -285,7 +295,7 @@ export async function render(root) {
       paintCount();
       paintRecent();
     }
-    showBanner(status, status === 'invalid' || status === 'failed' ? null : student);
+    showBanner(status, status === 'invalid' || status === 'failed' || status === 'sync-code' ? null : student);
   }
 
   const view = {

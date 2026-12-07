@@ -37,9 +37,11 @@ const DEFAULTS = Object.freeze({
   // WhatsApp: country calling code ('' | 1–4 digits) for parent numbers written with a leading 0, and the
   // user's message templates ({groupDaily?, parentAbsent?, parentPresent?, parentReport?}; missing = default).
   countryCode: '', messageTemplates: null, socialLinks: null,
+  // The sync server entered on this device before creating a group (device-local; never in backups).
+  syncServer: '',
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'shareTime', 'shareNames', 'waAllNames'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'shareTime', 'shareNames', 'waAllNames', 'syncServer'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
 const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
 // Settings synced between the devices of a mosque, one `setting:<name>` record each (resetAt travels as `reset:`).

@@ -1015,7 +1015,7 @@ test('lifecycle: the last main cannot be removed or demoted; promote, demote and
     assertEqual((await sync.listDevices()).map((d) => d.role), ['main', 'main']);
     await sync.demoteDevice(me);
     assertEqual((await repo.getSyncState()).role, 'member', 'demoting itself updates the local role');
-    await rejects(sync.createInvite(), MSG.other, 'forbidden');
+    await rejects(sync.createInvite(), 'لم يعد هذا الجهاز رئيسياً', 'forbidden');
     await l.use('B');
     assertEqual((await sync.syncNow()).ok, true);
     assertEqual((await repo.getSyncState()).role, 'main', 'B learns its promotion on its next run');
@@ -1120,5 +1120,54 @@ test('lifecycle: error mapping (group full, rate limited, unreachable, other); o
     assertEqual(await repo.getSyncState(), null);
     sync.startSync({ fetch: l.fake.fetch, online: () => false, triggers: false });
     await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), MSG.unreachable, 'offline');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle (T8 carries): the recovery code reaches onProgress (ready) before the first upload, for create and recovery joins', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await repo.createStudent({ name: 'خالد' });
+    const seen = [];
+    const { recoveryCode } = await sync.createGroup({ server: SERVER, deviceName: 'أ', onProgress: (p) => seen.push(p) });
+    const ready = seen.findIndex((p) => p.phase === 'ready');
+    const upload = seen.findIndex((p) => p.phase === 'upload');
+    assert(ready > 0 && ready < upload, `ready before upload: ${JSON.stringify(seen.map((p) => p.phase))}`);
+    assertEqual(seen[ready].recoveryCode, recoveryCode);
+    await l.use('B');
+    const seenB = [];
+    const res = await sync.joinWithCode(recoveryCode, { deviceName: 'ب', onProgress: (p) => seenB.push(p) });
+    const r = seenB.findIndex((p) => p.phase === 'ready');
+    assert(r === 0, `recovery join: ready first: ${JSON.stringify(seenB.map((p) => p.phase))}`);
+    assertEqual(seenB[r].recoveryCode, res.recoveryCode);
+    const inv = await sync.createInvite();
+    await l.use('C');
+    const seenC = [];
+    await sync.joinWithCode(inv.code, { deviceName: 'ج', onProgress: (p) => seenC.push(p) });
+    assert(!seenC.some((p) => p.phase === 'ready'), 'an invite join has no recovery code');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle (T8 carries): a device name of only control or bidi characters is refused as a missing name', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await rejects(sync.createGroup({ server: SERVER, deviceName: '\u202e\u2066 \u0007' }), sync.LIFECYCLE_TEXT.bad_name, 'bad_name');
+    await sync.createGroup({ server: SERVER, deviceName: '\u202bجوال\u202c الإمام' });
+    assertEqual((await repo.getSyncState()).deviceName, 'جوال الإمام', 'junk stripped like the server does');
+    const inv = await sync.createInvite();
+    await l.use('B');
+    await rejects(sync.joinWithCode(inv.code, { deviceName: '\u2067\u2069\u0085' }), sync.LIFECYCLE_TEXT.bad_name, 'bad_name');
+  } finally { await cleanup(); }
+});
+
+test('lifecycle (T8 carries): the sole main leaving is refused with guidance; another main lets it leave', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    await rejects(sync.leaveGroup(), sync.LIFECYCLE_TEXT.sole_main, 'last_main');
+    assertEqual(sync.LIFECYCLE_TEXT.sole_main, 'أنت الجهاز الرئيسي الوحيد — اجعل جهازاً آخر رئيسياً أولاً، أو احذف مزامنة المسجد');
+    assert(await repo.getSyncState(), 'still synced');
   } finally { await cleanup(); }
 });

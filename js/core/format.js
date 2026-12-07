@@ -62,6 +62,23 @@ export function countLabel(n, { one, two, few, many }) {
 }
 
 /**
+ * How long ago `ms` was: «الآن» (under a minute, or slightly ahead), «قبل دقيقتين», «قبل ٣ ساعات», «قبل ٢٠ يوماً».
+ * Empty for a missing time.
+ * @param {number|null|undefined} ms epoch ms
+ * @param {number} [now]
+ * @returns {string}
+ */
+export function timeAgo(ms, now = Date.now()) {
+  if (ms == null || !Number.isFinite(ms)) return '';
+  const min = Math.floor((now - ms) / 60_000);
+  if (min < 1) return 'الآن';
+  if (min < 60) return 'قبل ' + countLabel(min, { one: 'دقيقة', two: 'دقيقتين', few: 'دقائق', many: 'دقيقة' });
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return 'قبل ' + countLabel(hr, { one: 'ساعة', two: 'ساعتين', few: 'ساعات', many: 'ساعة' });
+  return 'قبل ' + countLabel(Math.floor(hr / 24), { one: 'يوم', two: 'يومين', few: 'أيام', many: 'يوماً' });
+}
+
+/**
  * "05:07" → "٥:٠٧ ص", "18:40" → "٦:٤٠ م" (12-hour clock, Arabic digits). Empty for missing input.
  * @param {string|null|undefined} hhmm
  * @returns {string}

@@ -1,0 +1,662 @@
+// The «المزامنة» settings tab (spec §5.7): set up sync (create a group, join by scanning or pasting a code), then
+// its status, «مزامنة الآن», and for a main device the invite QR, the device list and the advanced actions.
+// Simple on the main path: no technical words; the server URL, the recovery code and the roles stay in
+// «خيارات متقدمة» or in the dialogs that need them.
+//
+// Mounted by views/settings.js. Tests replace the sync calls with _setSyncApi (a stub merged over the real ones).
+
+import { h, icon, mount, toast, modal, confirmDialog } from '../ui/dom.js';
+import { onCleanup } from '../ui/shell.js';
+import { qrSvg } from '../ui/qr.js';
+import { startScanner } from '../ui/scanner.js';
+import { setSyncRole } from '../ui/sync-gate.js';
+import { syncStatusText, pendingText, syncTone, SYNC_TEXT } from '../ui/sync-status.js';
+import * as sync from '../data/sync.js';
+import { getSyncState, getSettings, saveSettings } from '../data/repo.js';
+import { parseSyncCode, recoveryGroups, isSyncServer } from '../core/sync-code.js';
+import { isSyncCodeText } from '../core/qr-payload.js';
+import { toArabicDigits, timeAgo } from '../core/format.js';
+
+const REAL = Object.freeze({
+  syncStatus: sync.syncStatus, onSyncStatus: sync.onSyncStatus, syncNow: sync.syncNow,
+  dismissSyncEnded: sync.dismissSyncEnded, createGroup: sync.createGroup, joinWithCode: sync.joinWithCode,
+  createInvite: sync.createInvite, reissueRecovery: sync.reissueRecovery, listDevices: sync.listDevices,
+  removeDevice: sync.removeDevice, promoteDevice: sync.promoteDevice, leaveGroup: sync.leaveGroup,
+  deleteGroup: sync.deleteGroup, defaultServer: sync.DEFAULT_SYNC_SERVER, getSyncState, startScanner,
+  now: () => Date.now(),
+});
+let api = REAL;
+
+/**
+ * Test hook: replace some of the sync calls (merged over the real ones); null restores them.
+ * @param {Partial<typeof REAL>|null} stub
+ * @returns {void}
+ */
+export function _setSyncApi(stub) {
+  api = stub ? { ...REAL, ...stub } : REAL;
+}
+
+export const TEXT = Object.freeze({
+  title: 'مزامنة أجهزة المسجد',
+  intro: 'سجّلوا الحضور من أكثر من جوال، وتصبح البيانات واحدة على كل الأجهزة. تعمل دون إنترنت وتتزامن عند توفره.',
+  create: 'إنشاء مزامنة للمسجد',
+  joinScan: 'انضمام بمسح الرمز',
+  joinPaste: 'إدخال الرمز يدوياً',
+  privacy: 'تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم.',
+  deviceName: 'اسم هذا الجهاز',
+  namePlaceholder: 'جوال أبي محمد',
+  recoveryTitle: 'احفظ رمز الاسترداد',
+  recoveryText: 'إن ضاع هذا الجوال، هذا الرمز يعيد لك التحكم في مزامنة المسجد. من يملكه يتحكم فيها — احفظه في مكان آمن.',
+  syncNow: 'مزامنة الآن',
+  addDevice: 'إضافة جهاز',
+  inviteText: 'امسح هذا الرمز من الجوال الجديد: الإعدادات ← المزامنة ← انضمام بمسح الرمز',
+  expired: 'انتهت الصلاحية',
+  newCode: 'رمز جديد',
+  devices: 'الأجهزة',
+  main: 'رئيسي',
+  member: 'مشرف',
+  remove: 'إزالة',
+  removeConfirm: 'سيتوقف هذا الجهاز عن المزامنة فوراً. بياناته على الجهاز تبقى.',
+  promote: 'جعله رئيسياً',
+  advanced: 'خيارات متقدمة',
+  newRecovery: 'رمز استرداد جديد',
+  newRecoveryConfirm: 'سيتوقف الرمز القديم عن العمل',
+  deleteGroup: 'حذف مزامنة المسجد',
+  leave: 'الخروج من المزامنة',
+  server: 'عنوان خادم المزامنة',
+  serverHint: 'أدخل عنوان خادم المزامنة',
+  removed: 'أُزيل هذا الجهاز من مزامنة المسجد — بياناته باقية على الجهاز',
+  notJoinCode: 'هذا ليس رمز انضمام',
+  uploading: 'جارٍ رفع البيانات…',
+});
+
+const pad2 = (n) => String(n).padStart(2, '0');
+/** «٩:٣٢» from milliseconds left. */
+export function countdownText(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return toArabicDigits(`${Math.floor(s / 60)}:${pad2(s % 60)}`);
+}
+
+function cardTitle(iconName, text) {
+  return h('h2', { class: 'card-title settings-title' },
+    h('span', { class: 'info-icon', 'aria-hidden': 'true' }, icon(iconName, 18)), text);
+}
+
+const privacyNote = () => h('p', { class: 'field-hint sync-privacy' }, icon('shield', 16), h('span', null, TEXT.privacy));
+
+let uid = 0;
+
+/** The device-name field: empty, required (a placeholder, never a made-up default). */
+function nameField() {
+  const id = `sync-name-${++uid}`;
+  const errId = `${id}-err`;
+  const input = h('input', {
+    id, class: 'input', type: 'text', dir: 'auto', autocomplete: 'off', maxlength: '60', 'aria-required': 'true',
+    placeholder: TEXT.namePlaceholder, 'data-sync-name': '',
+  });
+  const error = h('span', { class: 'field-error', id: errId, role: 'alert', hidden: true });
+  const el = h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, TEXT.deviceName), input, error);
+  const showError = (msg) => {
+    error.textContent = msg || '';
+    error.hidden = !msg;
+    el.classList.toggle('has-error', !!msg);
+    if (msg) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', errId); } else {
+      input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby');
+    }
+  };
+  input.addEventListener('input', () => showError(''));
+  return { el, input, showError, value: () => input.value.trim() };
+}
+
+/** «جارٍ رفع البيانات… ٣٠٪» with a bar; `set(done, total)`; `finish()` when the upload is over. */
+function uploadProgress() {
+  const bar = h('span', { style: { inlineSize: '0%' } });
+  const label = h('span', { class: 'sync-progress-label' }, TEXT.uploading);
+  const el = h('div', { class: 'sync-progress', 'data-sync-progress': '' }, label, h('span', { class: 'meter' }, bar));
+  return {
+    el,
+    set(done, total) {
+      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
+      label.textContent = `${TEXT.uploading} ${toArabicDigits(pct)}٪`;
+      bar.style.inlineSize = `${pct}%`;
+    },
+    finish() {
+      label.textContent = 'تم رفع البيانات';
+      bar.style.inlineSize = '100%';
+      el.classList.add('is-done');
+    },
+  };
+}
+
+function copyText(text, fallbackEl) {
+  const done = () => toast('تم نسخ الرمز', 'success');
+  const select = () => {
+    const r = document.createRange();
+    r.selectNodeContents(fallbackEl);
+    const sel = getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    toast('حُدّد الرمز — انسخه من القائمة');
+  };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, select);
+  else select();
+}
+
+/** Print the recovery code (QR + text) from a hidden frame, so the app page stays as it is. */
+function printRecovery(code, groups) {
+  const frame = h('iframe', { class: 'sr-only', 'aria-hidden': 'true', tabindex: '-1', title: TEXT.recoveryTitle });
+  document.body.append(frame);
+  const doc = frame.contentDocument;
+  if (!doc) { frame.remove(); return; }
+  doc.open();
+  doc.write(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>${TEXT.recoveryTitle}</title>
+<style>body{font-family:system-ui,sans-serif;text-align:center;padding:24px;color:#000}svg{width:60mm;height:60mm}
+p{max-width:150mm;margin:12px auto;line-height:1.7}.code{direction:ltr;font-family:monospace;font-size:13pt;word-break:break-all}</style>
+<h1>رمز استرداد مزامنة المسجد</h1><p>${TEXT.recoveryText}</p>${qrSvg(code, 4)}<p class="code"></p>`);
+  doc.close();
+  doc.querySelector('.code').textContent = groups;
+  const win = frame.contentWindow;
+  const cleanup = () => setTimeout(() => frame.remove(), 1000);
+  win.addEventListener('afterprint', cleanup);
+  setTimeout(() => { try { win.focus(); win.print(); } catch (_) { /* blocked */ } cleanup(); }, 50);
+}
+
+/**
+ * The recovery sheet's content (inside a dialog titled «احفظ رمز الاسترداد»): text, QR, printable text, «طباعة»
+ * and «نسخ»; the caller adds «تم الحفظ».
+ * @param {string} code
+ * @returns {HTMLElement}
+ */
+function recoveryContent(code) {
+  let groups = code;
+  try { groups = recoveryGroups(code); } catch (_) { /* a full code is fine too */ }
+  const qr = h('div', { class: 'sync-qr', role: 'img', 'aria-label': 'رمز الاسترداد' });
+  qr.innerHTML = qrSvg(code, 4);
+  qr.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+  const text = h('p', { class: 'sync-code', dir: 'ltr', 'data-recovery-text': '' }, groups);
+  return h('div', { class: 'sync-recovery', 'data-recovery': '' },
+    h('p', null, TEXT.recoveryText),
+    qr,
+    text,
+    h('div', { class: 'sync-row' },
+      h('button', { type: 'button', class: 'btn', 'data-act': 'print-recovery', onClick: () => printRecovery(code, groups) }, icon('print'), 'طباعة'),
+      h('button', { type: 'button', class: 'btn', 'data-act': 'copy-recovery', onClick: () => copyText(groups, text) }, icon('doc'), 'نسخ')));
+}
+
+/** A dialog showing a recovery code (after «رمز استرداد جديد»). */
+function showRecovery(code) {
+  return modal({
+    title: TEXT.recoveryTitle,
+    body: recoveryContent(code),
+    actions: [{ label: 'تم الحفظ', value: 'done', kind: 'primary' }],
+  });
+}
+
+/**
+ * The progress and recovery steps shared by create and join, inside an open dialog: `step(title, ...nodes)`
+ * replaces its content. Returns handlers for onProgress.
+ */
+function progressHandlers(dlg) {
+  const prog = uploadProgress();
+  let sheet = false;
+  return {
+    onProgress(p) {
+      if (p.phase === 'ready' && p.recoveryCode) {
+        sheet = true;
+        dlg.step(TEXT.recoveryTitle, recoveryContent(p.recoveryCode), prog.el,
+          h('div', { class: 'modal-actions' }, h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'saved', onClick: () => dlg.close('done') }, 'تم الحفظ')));
+      } else if (p.phase === 'upload') {
+        prog.set(p.done ?? 0, p.total ?? 0);
+        if (!sheet && !prog.el.isConnected) dlg.step(null, prog.el);
+      }
+    },
+    get sheet() { return sheet; },
+    finish() { prog.finish(); },
+  };
+}
+
+/** A dialog whose body is replaced step by step. */
+function stepDialog(title, onClose) {
+  let dialog = null, closeFn = null;
+  const body = h('div', { class: 'sync-steps' });
+  const promise = modal({
+    title, body,
+    onOpen(d, close) { dialog = d; closeFn = close; d.classList.add('sync-modal'); },
+  }).then((v) => { onClose?.(v); return v; });
+  return {
+    promise,
+    body,
+    step(newTitle, ...nodes) {
+      if (newTitle && dialog) dialog.querySelector('.modal-title').textContent = newTitle;
+      mount(body, ...nodes);
+      const first = body.querySelector('input, textarea, [data-action="saved"], .modal-actions .btn-primary');
+      if (first) setTimeout(() => first.focus(), 30);
+    },
+    close(v) { closeFn?.(v); },
+    get open() { return !!dialog && dialog.isConnected && !dialog.closest('.is-leaving'); },
+  };
+}
+
+const actions = (...btns) => h('div', { class: 'modal-actions' }, btns);
+const btn = (label, value, kind, onClick, extra = {}) =>
+  h('button', { type: 'button', class: ['btn', kind ? `btn-${kind}` : 'btn-ghost'], 'data-action': value, onClick, ...extra }, label);
+
+// ---------- the panel ----------
+
+/**
+ * The tab's content; it follows the sync status until the view is left.
+ * @returns {HTMLElement}
+ */
+export function syncPanel() {
+  const host = h('div', { class: 'sync-panel', 'data-sync-panel': '' });
+  let status = api.syncStatus();
+  let st = null;          // the stored sync state (null: off)
+  let shown = '';         // what is drawn: 'off' | 'on:<role>' (+ the off error)
+  let drawSeq = 0;
+  let wasConnected = false;
+  let paintStatus = () => {};
+
+  const key = () => (st ? `on:${st.role}` : `off:${status.error === 'removed' ? 'removed' : ''}`);
+
+  async function draw() {
+    const seq = ++drawSeq;
+    let s = null;
+    try { s = await api.getSyncState(); } catch (_) { /* closed */ }
+    if (seq !== drawSeq) return;
+    st = s;
+    setSyncRole(st?.role ?? null);
+    shown = key();
+    paintStatus = () => {};
+    if (st) mount(host, ...onView());
+    else {
+      const nodes = await offView();
+      if (seq !== drawSeq) return;
+      mount(host, ...nodes);
+    }
+    host.dataset.state = st ? st.role : 'off';
+  }
+
+  async function check() {
+    let s = null;
+    try { s = await api.getSyncState(); } catch (_) { /* closed */ }
+    const k = s ? `on:${s.role}` : `off:${status.error === 'removed' ? 'removed' : ''}`;
+    if (k !== shown) await draw();
+    else paintStatus();
+  }
+
+  const off = api.onSyncStatus((s) => {
+    if (host.isConnected) wasConnected = true;
+    else if (wasConnected) { stop(); return; }
+    status = s;
+    check();
+  });
+  const timer = setInterval(() => { if (host.isConnected) paintStatus(); }, 30_000);
+  const stop = () => { off(); clearInterval(timer); };
+  onCleanup(stop);
+
+  /** A failure of a lifecycle call: its message; a device that is no longer main is redrawn as a member. */
+  function failed(err) {
+    toast(err?.message || sync.LIFECYCLE_TEXT.other, 'error');
+    if (err?.code === 'forbidden' || err?.code === 'not_synced') draw();
+  }
+
+  // ----- off -----
+  async function offView() {
+    let saved = '';
+    try { saved = (await getSettings()).syncServer || ''; } catch (_) { /* closed */ }
+    const serverId = `sync-server-${++uid}`;
+    const serverInput = h('input', {
+      id: serverId, class: 'input input-ltr', type: 'url', dir: 'ltr', inputmode: 'url', autocomplete: 'off',
+      spellcheck: 'false', value: saved || api.defaultServer || '', placeholder: 'https://', 'data-sync-server': '',
+    });
+    const serverHint = h('span', { class: 'field-hint', hidden: true, 'data-server-hint': '' }, TEXT.serverHint);
+    const serverError = h('span', { class: 'field-error', role: 'alert', hidden: true });
+    const serverField = h('div', { class: 'field' }, h('label', { class: 'field-label', for: serverId }, TEXT.server), serverInput, serverHint, serverError);
+    const advanced = h('details', { class: 'sync-advanced' },
+      h('summary', { class: 'tpl-summary' }, h('span', { class: 'tpl-title' }, TEXT.advanced), h('span', { class: 'row-chevron tpl-chevron', 'aria-hidden': 'true' }, icon('forward', 18))),
+      h('div', { class: 'tpl-body' }, serverField));
+    const saveServer = () => {
+      const v = serverInput.value.trim();
+      serverError.hidden = true;
+      if (v === saved) return;
+      saved = v;
+      saveSettings({ syncServer: v }).catch(() => {});
+    };
+    serverInput.addEventListener('change', saveServer);
+    serverInput.addEventListener('input', () => { serverHint.hidden = true; serverError.hidden = true; });
+
+    const removed = status.error === 'removed'
+      ? h('div', { class: 'notice notice-warn sync-note', role: 'status', 'data-sync-removed': '' },
+        icon('alert', 18), h('span', { class: 'grow' }, TEXT.removed),
+        h('button', { type: 'button', class: 'btn btn-sm', onClick: async () => { await api.dismissSyncEnded(); draw(); } }, 'حسناً'))
+      : null;
+
+    function onCreate() {
+      const server = serverInput.value.trim() || api.defaultServer || '';
+      if (!server) {
+        advanced.open = true;
+        serverHint.hidden = false;
+        serverInput.focus();
+        return;
+      }
+      if (!isSyncServer(server)) {
+        advanced.open = true;
+        serverError.textContent = sync.LIFECYCLE_TEXT.bad_server;
+        serverError.hidden = false;
+        serverInput.focus();
+        return;
+      }
+      saveServer();
+      createFlow(server);
+    }
+
+    return [h('div', { class: 'card sync-card' },
+      cardTitle('sync', TEXT.title),
+      removed,
+      h('p', { class: 'muted settings-text' }, TEXT.intro),
+      h('div', { class: 'sync-actions' },
+        h('button', { type: 'button', class: 'btn btn-primary btn-block', 'data-act': 'sync-create', onClick: onCreate }, icon('plus'), TEXT.create),
+        h('button', { type: 'button', class: 'btn btn-block', 'data-act': 'sync-join', onClick: () => joinFlow('scan') }, icon('scan'), TEXT.joinScan),
+        h('button', { type: 'button', class: 'btn btn-ghost btn-block sync-link', 'data-act': 'sync-paste', onClick: () => joinFlow('paste') }, TEXT.joinPaste)),
+      advanced,
+      privacyNote())];
+  }
+
+  function createFlow(server) {
+    const ctl = new AbortController();
+    let running = false;
+    const dlg = stepDialog(TEXT.create, () => { if (running) ctl.abort(); });
+    const name = nameField();
+    const askName = (err) => {
+      dlg.step(TEXT.create, h('form', { class: 'sync-form', onSubmit: (e) => { e.preventDefault(); go(); } },
+        name.el,
+        actions(btn('إلغاء', 'cancel', 'ghost', () => dlg.close(null)), btn('إنشاء', 'create', 'primary', null, { type: 'submit' }))));
+      name.showError(err || '');
+    };
+    async function go() {
+      if (!name.value()) { name.showError(sync.LIFECYCLE_TEXT.bad_name); name.input.focus(); return; }
+      running = true;
+      const handlers = progressHandlers(dlg);
+      dlg.step(TEXT.create, h('p', { class: 'sync-wait', role: 'status' }, h('span', { class: 'scan-spinner', 'aria-hidden': 'true' }), 'جارٍ التجهيز…'),
+        actions(btn('إلغاء', 'cancel', 'ghost', () => dlg.close(null))));
+      try {
+        await api.createGroup({
+          server, deviceName: name.value(), signal: ctl.signal,
+          onProgress: (p) => {
+            if (p.phase === 'ready') running = false; // the group exists: closing the sheet no longer cancels
+            if (dlg.open) handlers.onProgress(p);
+          },
+        });
+        running = false;
+        handlers.finish();
+        if (!handlers.sheet && dlg.open) dlg.close('done');
+        toast('تم إنشاء مزامنة المسجد', 'success');
+      } catch (err) {
+        running = false;
+        if (err?.code === 'aborted') return;
+        if (!dlg.open) { toast(err?.message || sync.LIFECYCLE_TEXT.other, 'error'); return; }
+        if (err?.code === 'duplicates' || err?.code === 'already_synced') { dlg.close(null); toast(err.message, 'error'); return; }
+        askName(err?.message || sync.LIFECYCLE_TEXT.other);
+      }
+      draw();
+    }
+    askName();
+  }
+
+  function joinFlow(mode) {
+    let scanner = null;
+    const stopScan = () => { if (scanner) { scanner.stop(); scanner = null; } };
+    const dlg = stepDialog(TEXT.joinScan, stopScan);
+    let alive = true;
+    dlg.promise.then(() => { alive = false; stopScan(); });
+
+    function scanStep() {
+      const video = h('video', { class: 'sync-video', muted: true, playsinline: true, autoplay: true, 'aria-hidden': 'true' });
+      video.muted = true;
+      const msg = h('p', { class: 'sync-scan-msg', role: 'status', 'data-scan-msg': '' }, 'وجّه الكاميرا نحو رمز الانضمام');
+      dlg.step(TEXT.joinScan,
+        h('div', { class: 'sync-scan' }, video, h('span', { class: 'sync-scan-frame', 'aria-hidden': 'true' })),
+        msg,
+        actions(btn('إلغاء', 'cancel', 'ghost', () => dlg.close(null)), btn(TEXT.joinPaste, 'paste', null, () => { stopScan(); pasteStep(); })));
+      let last = '';
+      let found = false; // a code was accepted (maybe before the camera promise settled)
+      Promise.resolve().then(() => api.startScanner(video, (text) => {
+        if (!alive || found || text === last) return;
+        last = text;
+        const code = isSyncCodeText(text) ? parseSyncCode(text) : null;
+        if (!code) { msg.textContent = isSyncCodeText(text) ? sync.LIFECYCLE_TEXT.invalid_code : TEXT.notJoinCode; msg.classList.add('is-error'); return; }
+        found = true;
+        stopScan();
+        nameStep(text);
+      })).then((s) => { if (alive && !found) scanner = s; else s?.stop(); }, () => {
+        if (!alive) return;
+        msg.textContent = 'تعذّر تشغيل الكاميرا — يمكنك إدخال الرمز يدوياً';
+        msg.classList.add('is-error');
+      });
+    }
+
+    function pasteStep(err) {
+      const id = `sync-paste-${++uid}`;
+      const area = h('textarea', { id, class: 'input input-ltr sync-paste', dir: 'ltr', rows: '4', autocomplete: 'off', spellcheck: 'false', 'data-sync-paste': '' });
+      const error = h('span', { class: 'field-error', role: 'alert', hidden: !err }, err || '');
+      area.addEventListener('input', () => { error.hidden = true; });
+      dlg.step(TEXT.joinPaste, h('form', {
+        class: 'sync-form',
+        onSubmit: (e) => {
+          e.preventDefault();
+          const text = area.value.trim();
+          if (!parseSyncCode(text)) { error.textContent = sync.LIFECYCLE_TEXT.invalid_code; error.hidden = false; area.focus(); return; }
+          nameStep(text);
+        },
+      },
+      h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, 'الصق رمز الانضمام أو رمز الاسترداد'), area, error),
+      actions(btn('إلغاء', 'cancel', 'ghost', () => dlg.close(null)), btn('متابعة', 'next', 'primary', null, { type: 'submit' }))));
+    }
+
+    function nameStep(text, err) {
+      const name = nameField();
+      dlg.step('انضمام إلى مزامنة المسجد', h('form', {
+        class: 'sync-form',
+        onSubmit: (e) => {
+          e.preventDefault();
+          if (!name.value()) { name.showError(sync.LIFECYCLE_TEXT.bad_name); name.input.focus(); return; }
+          join(text, name.value());
+        },
+      }, name.el, actions(btn('إلغاء', 'cancel', 'ghost', () => dlg.close(null)), btn('انضمام', 'join', 'primary', null, { type: 'submit' }))));
+      name.showError(err || '');
+    }
+
+    async function join(text, deviceName) {
+      const handlers = progressHandlers(dlg);
+      dlg.step('انضمام إلى مزامنة المسجد', h('p', { class: 'sync-wait', role: 'status' }, h('span', { class: 'scan-spinner', 'aria-hidden': 'true' }), 'جارٍ الانضمام…'));
+      try {
+        await api.joinWithCode(text, { deviceName, onProgress: (p) => { if (dlg.open) handlers.onProgress(p); } });
+        handlers.finish();
+        if (!handlers.sheet && dlg.open) dlg.close('done');
+        toast('تم الانضمام إلى مزامنة المسجد', 'success');
+      } catch (err) {
+        const msg = err?.message || sync.LIFECYCLE_TEXT.other;
+        if (!dlg.open) toast(msg, 'error');
+        else if (err?.code === 'duplicates' || err?.code === 'already_synced') { dlg.close(null); toast(msg, 'error'); } else nameStep(text, msg);
+      }
+      draw();
+    }
+
+    if (mode === 'paste') pasteStep(); else scanStep();
+  }
+
+  // ----- on -----
+  function onView() {
+    const isMain = st.role === 'main';
+    const dot = h('span', { class: 'sync-dot', 'aria-hidden': 'true' });
+    const line = h('strong', { 'data-sync-status': '' });
+    const pending = h('span', { class: 'muted', 'data-sync-pending': '' });
+    const tooLarge = h('div', { class: 'notice notice-warn sync-note', hidden: true, 'data-sync-too-large': '' },
+      icon('alert', 18), h('span', { class: 'grow' }, SYNC_TEXT.tooLarge),
+      h('button', { type: 'button', class: 'btn btn-sm', onClick: () => api.dismissSyncEnded() }, 'حسناً'));
+    const nowBtn = h('button', { type: 'button', class: 'btn btn-primary btn-block', 'data-act': 'sync-now', onClick: onSyncNow }, icon('sync'), TEXT.syncNow);
+    paintStatus = () => {
+      const now = api.now();
+      const tone = syncTone(status, now) || 'warn';
+      dot.dataset.tone = tone;
+      dot.classList.toggle('is-running', status.state === 'running');
+      line.textContent = syncStatusText(status, now) || SYNC_TEXT.never;
+      pending.textContent = pendingText(status.pending);
+      pending.hidden = !pending.textContent;
+      tooLarge.hidden = status.error !== 'too_large';
+      nowBtn.disabled = status.state === 'running';
+    };
+    async function onSyncNow() {
+      nowBtn.disabled = true;
+      try { await api.syncNow(); } catch (_) { /* reported in the status */ }
+      paintStatus();
+    }
+    paintStatus();
+
+    const statusCard = h('div', { class: 'card sync-card' },
+      cardTitle('sync', TEXT.title),
+      h('div', { class: 'sync-status' }, dot, h('div', { class: 'sync-status-text' }, line, pending)),
+      tooLarge,
+      nowBtn,
+      h('p', { class: 'sync-device muted', 'data-sync-device': '' }, 'هذا الجهاز: ', h('bdi', null, st.deviceName || ''), ` — ${isMain ? TEXT.main : TEXT.member}`),
+      advancedOn(isMain),
+      privacyNote());
+    return isMain ? [statusCard, devicesCard()] : [statusCard];
+  }
+
+  function advancedOn(isMain) {
+    return h('details', { class: 'sync-advanced' },
+      h('summary', { class: 'tpl-summary' }, h('span', { class: 'tpl-title' }, TEXT.advanced), h('span', { class: 'row-chevron tpl-chevron', 'aria-hidden': 'true' }, icon('forward', 18))),
+      h('div', { class: 'tpl-body sync-actions' },
+        isMain ? h('button', { type: 'button', class: 'btn btn-block', 'data-act': 'sync-recovery', onClick: onNewRecovery }, icon('shield'), TEXT.newRecovery) : null,
+        isMain ? h('button', { type: 'button', class: 'btn btn-danger-soft btn-block', 'data-act': 'sync-delete', onClick: onDelete }, icon('trash'), TEXT.deleteGroup) : null,
+        h('button', { type: 'button', class: 'btn btn-block', 'data-act': 'sync-leave', onClick: onLeave }, icon('back'), TEXT.leave)));
+  }
+
+  async function onNewRecovery(e) {
+    const b = e.currentTarget;
+    if (!(await confirmDialog({ title: TEXT.newRecovery, message: TEXT.newRecoveryConfirm, confirmLabel: 'متابعة' }))) return;
+    b.disabled = true;
+    try { await showRecovery(await api.reissueRecovery()); } catch (err) { failed(err); } finally { b.disabled = false; }
+  }
+
+  async function onDelete(e) {
+    const b = e.currentTarget;
+    const ok = await confirmDialog({
+      title: TEXT.deleteGroup, message: 'ستتوقف المزامنة على كل الأجهزة، وتبقى البيانات على كل جهاز.', confirmLabel: 'حذف', danger: true,
+    });
+    if (!ok) return;
+    b.disabled = true;
+    try { await api.deleteGroup(); toast('حُذفت مزامنة المسجد', 'success'); draw(); } catch (err) { failed(err); b.disabled = false; }
+  }
+
+  async function onLeave(e) {
+    const b = e.currentTarget;
+    const ok = await confirmDialog({ title: TEXT.leave, message: 'سيتوقف هذا الجهاز عن المزامنة. بياناته على الجهاز تبقى.', confirmLabel: 'خروج', danger: true });
+    if (!ok) return;
+    b.disabled = true;
+    try {
+      await api.leaveGroup();
+      toast('خرج هذا الجهاز من المزامنة', 'success');
+      draw();
+    } catch (err) {
+      b.disabled = false;
+      if (err?.code === 'last_main') {
+        await modal({ title: TEXT.leave, body: sync.LIFECYCLE_TEXT.sole_main, actions: [{ label: 'حسناً', value: 'ok', kind: 'primary' }] });
+      } else failed(err);
+    }
+  }
+
+  function devicesCard() {
+    const list = h('div', { class: 'sync-devices', 'data-sync-devices': '' }, h('p', { class: 'muted' }, 'جارٍ تحميل الأجهزة…'));
+    async function load() {
+      let devices;
+      try { devices = await api.listDevices(); } catch (err) {
+        if (err?.code === 'forbidden') { failed(err); return; }
+        mount(list, h('div', { class: 'notice' }, icon('offline', 18), h('span', { class: 'grow' }, 'تعذّر تحميل قائمة الأجهزة — تحقق من الإنترنت'),
+          h('button', { type: 'button', class: 'btn btn-sm', onClick: load }, 'إعادة المحاولة')));
+        return;
+      }
+      const s = await api.getSyncState().catch(() => null);
+      if (s && s.role !== 'main') { draw(); return; }
+      mount(list, h('ul', { class: 'list sync-device-list' }, devices.map((d) => h('li', { class: 'sync-device', 'data-device': d.id },
+        h('div', { class: 'list-item sync-device-row' },
+          h('span', { class: 'sync-device-icon', 'aria-hidden': 'true' }, icon('device', 20)),
+          h('span', { class: 'list-main' },
+            h('span', { class: 'list-title' }, h('bdi', null, d.name), d.me ? h('span', { class: 'muted' }, ' (هذا الجهاز)') : null),
+            h('span', { class: 'list-sub' }, d.lastSeen ? `آخر مزامنة: ${timeAgo(d.lastSeen, api.now())}` : 'لم يتزامن بعد')),
+          h('span', { class: 'list-end' },
+            h('span', { class: ['badge', d.role === 'main' ? 'badge-gold' : 'badge-muted'], 'data-role': d.role }, d.role === 'main' ? TEXT.main : TEXT.member))),
+        d.me ? null : h('div', { class: 'sync-device-actions' },
+          d.role === 'member' ? h('button', { type: 'button', class: 'btn btn-sm', 'data-act': 'promote', onClick: (e) => onPromote(e, d) }, TEXT.promote) : null,
+          h('button', { type: 'button', class: 'btn btn-sm btn-danger-soft', 'data-act': 'remove', onClick: (e) => onRemove(e, d) }, TEXT.remove))))));
+    }
+    async function onRemove(e, d) {
+      const b = e.currentTarget;
+      if (!(await confirmDialog({ title: `${TEXT.remove} «${d.name}»`, message: TEXT.removeConfirm, confirmLabel: TEXT.remove, danger: true }))) return;
+      b.disabled = true;
+      try { await api.removeDevice(d.id); toast('أُزيل الجهاز', 'success'); } catch (err) { failed(err); }
+      load();
+    }
+    async function onPromote(e, d) {
+      const b = e.currentTarget;
+      if (!(await confirmDialog({ title: `${TEXT.promote}: «${d.name}»`, message: 'سيتمكن هذا الجهاز من إضافة الأجهزة وإزالتها.', confirmLabel: TEXT.promote }))) return;
+      b.disabled = true;
+      try { await api.promoteDevice(d.id); toast('أصبح الجهاز رئيسياً', 'success'); } catch (err) { failed(err); }
+      load();
+    }
+    load();
+    return h('div', { class: 'card sync-card' },
+      cardTitle('device', TEXT.devices),
+      h('button', { type: 'button', class: 'btn btn-primary btn-block', 'data-act': 'sync-invite', onClick: (e) => openInvite(e.currentTarget, load) }, icon('plus'), TEXT.addDevice),
+      list);
+  }
+
+  async function openInvite(b, after) {
+    b.disabled = true;
+    let inv;
+    try { inv = await api.createInvite(); } catch (err) { b.disabled = false; failed(err); return; }
+    b.disabled = false;
+    const qr = h('div', { class: 'sync-qr sync-qr-lg', role: 'img', 'aria-label': 'رمز الانضمام', 'data-invite-qr': '' });
+    const left = h('p', { class: 'sync-countdown', 'data-countdown': '' });
+    const again = h('button', { type: 'button', class: 'btn btn-primary', hidden: true, 'data-act': 'invite-new' }, TEXT.newCode);
+    let timer = 0;
+    const paint = () => {
+      const ms = inv.expiresAt - api.now();
+      if (ms <= 0) {
+        clearInterval(timer);
+        qr.classList.add('is-expired');
+        qr.replaceChildren();
+        left.textContent = TEXT.expired;
+        again.hidden = false;
+        return;
+      }
+      left.textContent = `ينتهي بعد ${countdownText(ms)}`;
+    };
+    const show = () => {
+      qr.classList.remove('is-expired');
+      qr.innerHTML = qrSvg(inv.code, 4);
+      qr.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+      again.hidden = true;
+      clearInterval(timer);
+      timer = setInterval(paint, 1000);
+      paint();
+    };
+    again.addEventListener('click', async () => {
+      again.disabled = true;
+      try { inv = await api.createInvite(); show(); } catch (err) { failed(err); } finally { again.disabled = false; }
+    });
+    show();
+    await modal({
+      title: TEXT.addDevice,
+      body: h('div', { class: 'sync-invite' }, qr, h('p', { class: 'sync-invite-text' }, TEXT.inviteText), left, again),
+      actions: [{ label: 'تم', value: 'done', kind: 'ghost' }],
+      onOpen(d) { d.classList.add('sync-modal'); },
+    });
+    clearInterval(timer);
+    after?.();
+  }
+
+  draw();
+  return host;
+}

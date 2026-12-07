@@ -9,6 +9,8 @@ import { setPhotoDisplay } from './ui/avatar.js';
 import { matchRoute, DEFAULT_HASH } from './routes.js';
 import { createRouter } from './router.js';
 import { registerServiceWorker } from './ui/pwa.js';
+import { startSync } from './data/sync.js';
+import { createSyncIndicator } from './ui/sync-status.js';
 
 export { APP_VERSION } from './version.js';
 
@@ -44,6 +46,7 @@ darkQuery?.addEventListener?.('change', () => applyTheme());
 
 // Views that save settings announce it (ui/backup-flow.js) so theme/branding apply at once.
 const banner = createBackupBanner();
+let syncIndicator = null; // the header dot (ui/sync-status.js), created once the repository is open
 window.addEventListener('fajr:settings', (e) => {
   const prevBackup = appState.settings?.lastBackupAt ?? null;
   if (e.detail) appState.settings = { ...e.detail };
@@ -125,7 +128,7 @@ function updateChrome(route, params) {
       : markImg(32));
   }
   if (end) {
-    mount(end, h('a', {
+    mount(end, syncIndicator?.el, h('a', {
       href: '#/settings', class: ['btn btn-icon btn-ghost topbar-settings', route.nav === 'settings' && 'is-active'],
       'aria-label': 'الإعدادات', title: 'الإعدادات',
     }, icon('settings')));
@@ -223,6 +226,8 @@ async function boot() {
     return;
   }
   await maybeSeed();
+  // The header dot (hidden while sync is off); sync itself starts once the first view is on screen.
+  syncIndicator = createSyncIndicator();
   applyTheme();
   await renderBrand();
   renderNav();
@@ -247,6 +252,8 @@ async function boot() {
     if (document.visibilityState === 'visible') banner.check();
   });
   await route();
+  // Sync (opt-in): installs its triggers and runs once; with no group stored it does nothing.
+  startSync();
 }
 
 // index.html shows «حدّث نظام الجهاز أو المتصفح» on browsers older than the minimum (iOS 15.4); nothing boots.

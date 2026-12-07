@@ -10,7 +10,7 @@ import { normalizeLogo } from '../ui/image.js';
 import { logoUrl, plateClass } from '../ui/brand.js';
 import {
   getSettings, saveSettings, listStudents, listAttendance, importBackup, resetAttendance,
-  renameHalaqa, storageInfo, requestPersistence, previewMerge,
+  renameHalaqa, storageInfo, requestPersistence, previewMerge, getSyncState,
 } from '../data/repo.js';
 import { validateBackup, MAX_BACKUP_BYTES } from '../core/backup.js';
 import {
@@ -24,6 +24,7 @@ import { APP_VERSION } from '../version.js';
 import { PER_IMAGE } from '../core/pages.js';
 import { perImageControl } from '../ui/share-pages.js';
 import { SOCIAL_KEYS, MAX_SOCIAL_CHARS, cleanSocialLinks } from '../core/social.js';
+import { syncPanel } from './settings-sync.js';
 
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const RECORDS = { one: 'سجل حضور واحد', two: 'سجلا حضور', few: 'سجلات حضور', many: 'سجل حضور' };
@@ -113,12 +114,13 @@ function cardTitle(iconName, text) {
     h('span', { class: 'info-icon', 'aria-hidden': 'true' }, icon(iconName, 18)), text);
 }
 
-// Settings tabs: general, posts (shared images and WhatsApp), photos and cards, data.
+// Settings tabs: general, posts (shared images and WhatsApp), photos and cards, data, sync (views/settings-sync.js).
 const SETTINGS_TABS = [
   { id: 'general', label: 'عام', icon: 'settings' },
-  { id: 'posts', label: 'المنشورات', icon: 'share' },
+  { id: 'posts', label: 'المنشورات', short: 'النشر', icon: 'share' },
   { id: 'cards', label: 'الصور والبطاقات', short: 'البطاقات', icon: 'qr' },
   { id: 'data', label: 'البيانات', icon: 'database' },
+  { id: 'sync', label: 'المزامنة', icon: 'sync' },
 ];
 let currentTab = 'general';
 
@@ -160,19 +162,22 @@ export async function render(root, params = {}) {
   // Nodes showing the last backup time, repainted after a backup without re-rendering the page.
   let lastBackupNodes = [];
   let settings = null;
+  let syncRole = null; // this device's sync role (null: sync off); a member cannot reset attendance
   // Repaints the card-back phone warning once the country code (another tab) is saved.
   let paintPhoneWarning = () => {};
 
   async function draw() {
-    const [s, students, records] = await Promise.all([getSettings(), listStudents(), listAttendance()]);
+    const [s, students, records, syncState] = await Promise.all([getSettings(), listStudents(), listAttendance(), getSyncState()]);
     settings = s;
+    syncRole = syncState?.role ?? null;
     lastBackupNodes = [];
-    // Four tabs, so each screen holds one kind of setting (the open tab is remembered while the app runs).
+    // One kind of setting per tab (the open tab is remembered while the app runs).
     const panels = {
       general: [generalCard(), calendarCard(), halaqatCard(students)],
       posts: [postsCard(), whatsappCard()],
       cards: [photosCard(students), socialCard()],
       data: [dataCard(), installCard(), infoCard(students, records)],
+      sync: [syncPanel()],
     };
     const panelEls = SETTINGS_TABS.map((t) => h('div', {
       class: 'settings-panel', id: `settings-panel-${t.id}`, role: 'tabpanel', 'aria-labelledby': `settings-tab-${t.id}`,
@@ -784,7 +789,7 @@ export async function render(root, params = {}) {
             h('span', { class: 'muted' }, 'استبدال البيانات الحالية بملف نسخة احتياطية، أو دمجه معها.')),
           h('button', { type: 'button', class: 'btn', 'data-act': 'restore', onClick: () => { if (!busy) fileInput.click(); } },
             icon('upload'), h('span', null, 'استعادة'))),
-        h('div', { class: 'data-action is-danger' },
+        syncRole === 'member' ? null : h('div', { class: 'data-action is-danger' },
           h('div', { class: 'data-action-text' },
             h('strong', null, 'تصفير الحضور'),
             h('span', { class: 'muted' }, 'يحذف كل سجلات الحضور ويُبقي الطلاب. تُحفظ نسخة احتياطية تلقائياً قبل التصفير.')),
