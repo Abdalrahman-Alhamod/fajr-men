@@ -446,6 +446,17 @@ test('4. pull pages stop at ~2 MB of data; push bodies over 3 MB → 413', { ski
   assert.deepEqual(big.json, { error: 'too_large' });
 });
 
+test('4b. a day row may carry up to 512 KB of data; one byte more → 413', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const ok = await call(env, 'POST', '/v1/push', { token: g.token, body: [row('day1', 1, b64(512 * 1024), 'day')] });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.accepted, 1);
+  const big = await call(env, 'POST', '/v1/push', { token: g.token, body: [row('day2', 1, b64(512 * 1024 + 4), 'day')] });
+  assert.equal(big.status, 413);
+  assert.deepEqual(big.json, { error: 'too_large' });
+});
+
 test('5. a 200-row push stays under the D1 per-invocation query limit', { skip }, async () => {
   const env = await setup();
   const g = await createGroup(env);

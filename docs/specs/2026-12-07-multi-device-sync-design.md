@@ -165,7 +165,7 @@ path.
 |---|---|---|
 | `student` | Student without `photo`, plus `photoRev` | Newest `updatedAt` wins. The earliest `registeredOn` is kept (as in the existing merge). The name rule is §5.5. |
 | `photo` | `{id, rev, dataUrl}`, one per student, synced separately (large) | Newest wins. Pulled lazily; a missing photo shows the avatar. |
-| `day` | **One bundle per date**: every attendance record of that day, `{date, entries: {studentId: Attendance}}` | Joined **per entry**: newest `updatedAt` wins. **New:** if both versions of an entry are live, keep the **earliest non-empty `time`**, so a student scanned at the door by two phones keeps the real arrival time. |
+| `day` | **One bundle per date**: every attendance record of that day, `{date, entries: {studentId: Attendance}}` (entries sent without the `id`, `date` and `studentId` they imply) | Joined **per entry**: newest `updatedAt` wins. **New:** if both versions of an entry are live, keep the **earliest non-empty `time`**, so a student scanned at the door by two phones keeps the real arrival time. |
 | `setting` | One record per synced settings key: the existing `FILE_KEYS` plus `mosqueLogo`, with per-key `updatedAt` | Newest wins per key. Needs per-key timestamps (`settingsStamps`) stored locally. |
 | `reset` | The `resetAt` value | Max wins. A device receiving a newer `resetAt` drops attendance with `createdAt < resetAt`, as the existing merge rule does. |
 

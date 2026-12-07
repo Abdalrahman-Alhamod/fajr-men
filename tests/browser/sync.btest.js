@@ -6,7 +6,10 @@ import * as repo from '../../js/data/repo.js';
 import * as sync from '../../js/data/sync.js';
 import { createFakeServer, MAX_BODY } from './fake-sync.js';
 import { canonical } from '../../js/core/sync-join.js';
-import { todayYmd } from '../../js/core/dates.js';
+import { todayYmd, addDays } from '../../js/core/dates.js';
+import { openDb, req, withTx } from '../../js/data/db.js';
+import { importKeys, recordKey, seal, open } from '../../js/core/sync-crypto.js';
+import { MAX_DATA } from '../../js/data/sync-api.js';
 
 const SERVER = 'https://fake.sync/';
 const names = [];
@@ -551,5 +554,193 @@ test('sync: with sync off, syncNow does nothing and the status is off', async ()
     assertEqual([r.ok, r.pushed, r.pulled], [false, 0, 0]);
     assertEqual(sync.syncStatus().state, 'off');
     assertEqual(s.fake.calls.length, 0);
+  } finally { await cleanup(); }
+});
+
+// ---------- fix round 1 ----------
+
+async function putRawOutbox(name, entry) {
+  repo.closeRepo();
+  const d = await openDb(name);
+  try { await withTx(d, ['outbox'], 'readwrite', (t) => req(t.objectStore('outbox').put(entry))); } finally { d.close(); }
+  await repo.initRepo(name);
+}
+const waitFor = async (cond, what) => {
+  for (let i = 0; i < 200; i++) { if (await cond()) return; await tick(5); }
+  throw new Error('timed out waiting for ' + what);
+};
+
+test('sync (r1 #1): a member with a later local reset never pushes it, pushes everything else and pulls', async () => {
+  try {
+    const s = await setup();
+    const ymd = todayYmd();
+    await s.device('A', 'main');
+    const a = await repo.createStudent({ name: 'عبدالله' });
+    await repo.resetAttendance(Date.now() - 60_000);
+    await repo.markPresent(a.id, ymd, 'manual');
+    await s.run('A');
+    // B: standalone, reset later than the group, then joins as a member with an old `reset:` still queued.
+    await s.device('B', 'member', { syncOn: false });
+    const b = await repo.createStudent({ name: 'زكريا' });
+    await repo.resetAttendance();
+    await repo.markPresent(b.id, ymd, 'manual');
+    await s.enable('B');
+    await repo.queueAll();
+    assert(!(await repo.listOutbox()).some((e) => e.key === 'reset:'), 'a member never queues reset:');
+    await putRawOutbox(s.devs.B.name, { key: 'reset:', stamp: 1 });
+    const res = await sync.syncNow({ reason: 'manual' });
+    assert(res.ok, 'no 403: ' + res.error);
+    assertEqual((await repo.listOutbox()).length, 0, 'the queued reset was dropped, the rest pushed');
+    assertEqual((await repo.listStudents()).map((x) => x.name).sort(), ['زكريا', 'عبدالله'].sort(), 'pulled A');
+    const keys = await importKeys(s.dataKey);
+    const resetRow = s.fake.rows(s.group).find((r) => r.kind === 'reset');
+    assertEqual(resetRow.key, await recordKey(keys, 'reset', ''));
+    assertEqual((await open(keys, resetRow.data)).payload.resetAt < (await repo.getSettings()).resetAt, true, 'the server keeps A\'s reset');
+    await s.run('A');
+    await s.use('A');
+    assert((await repo.listStudents()).some((x) => x.id === b.id), 'A got B\'s student');
+  } finally { await cleanup(); }
+});
+
+test('sync (r1 #1): a push refused for its content (422, 403 forbidden, 507) still pulls, keeps the rows queued, reports unknown', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    await repo.createStudent({ name: 'إبراهيم' });
+    await s.run('A');
+    await s.device('B');
+    await repo.createStudent({ name: 'إسماعيل' });
+    const before = await repo.listOutbox();
+    for (const [status, error] of [[422, 'bad_request'], [403, 'forbidden'], [507, 'group_full']]) {
+      s.fake.inject(({ path }) => (path === '/v1/push' ? { status, error } : undefined));
+      const res = await sync.syncNow({ reason: 'manual' });
+      assertEqual([res.ok, res.error], [false, 'unknown'], error);
+      assertEqual(await repo.listOutbox(), before, 'rows kept: ' + error);
+      assertEqual(s.timers.delays(), [30_000], 'backoff: ' + error);
+    }
+    assertEqual((await repo.listStudents()).length, 2, 'pulled A\'s student');
+    assert((await repo.getSyncState()).lastPullAt != null, 'the pull counts as fresh');
+    assertEqual(await repo.getSyncState() !== null, true, 'sync stays on');
+    s.fake.inject(null);
+    assert((await sync.syncNow({ reason: 'manual' })).ok);
+    assertEqual((await repo.listOutbox()).length, 0);
+  } finally { await cleanup(); }
+});
+
+test('sync (r1 #2): a response body that never arrives times out as unreachable', async () => {
+  try {
+    const s = await setup({ engine: { fetch: async () => ({ ok: true, status: 200, headers: new Headers(), json: () => new Promise(() => {}) }) } });
+    await s.device('A', 'main');
+    const p = sync.syncNow({ reason: 'manual' });
+    await waitFor(() => s.timers.delays().includes(60_000), 'the request timer');
+    assert(s.timers.fire(60_000));
+    const res = await p;
+    assertEqual([res.ok, res.error], [false, 'unreachable']);
+    assertEqual(s.timers.delays(), [30_000], 'only the retry remains');
+  } finally { await cleanup(); }
+});
+
+test('sync (r1 #3): a 1000-entry day is pushed compact and seals under the server cap; pulled days rebuild their ids', async () => {
+  try {
+    const s = await setup({ fake: { pageSize: 500 } });
+    await s.device('A', 'main', { syncOn: false });
+    const ymd = addDays(todayYmd(), -1);
+    const alpha = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const id = (i) => 'D' + alpha[i % 32] + alpha[Math.floor(i / 32) % 32] + 'AAA';
+    const students = Array.from({ length: 1000 }, (_, i) => ({ id: id(i), name: `حاضر ${i}`, registeredOn: '2026-01-01',
+      createdAt: 1, updatedAt: 1, deleted: false }));
+    const attendance = students.map((st, i) => ({ id: `${st.id}_${ymd}`, studentId: st.id, date: ymd, time: '05:10', method: 'scan',
+      deviceId: crypto.randomUUID(), createdAt: Date.now() - 1000 + i, updatedAt: Date.now() - 1000 + i, deleted: false }));
+    await repo.importBackup({ app: 'fajr-attendance', version: 1, students, attendance }, 'replace');
+    await s.enable('A');
+    const rec = await repo.readForPush(`day:${ymd}`);
+    const entry = rec.payload.entries[id(0)];
+    assertEqual(['id', 'date', 'studentId'].filter((k) => k in entry), [], 'compact entries');
+    const keys = await importKeys(s.dataKey);
+    const sealed = await seal(keys, { kind: 'day', id: ymd, payload: rec.payload });
+    assert(sealed.length <= MAX_DATA.day, `sealed ${sealed.length} > ${MAX_DATA.day}`);
+    await repo.queueAll();
+    assert((await sync.syncNow({ reason: 'manual' })).ok);
+    const a = (await repo.listAttendance()).sort((x, y) => (x.id < y.id ? -1 : 1));
+    await s.device('B');
+    assert((await sync.syncNow({ reason: 'manual' })).ok);
+    const b = (await repo.listAttendance()).sort((x, y) => (x.id < y.id ? -1 : 1));
+    assertEqual(b.length, 1000);
+    assertEqual(canonical(b), canonical(a), 'ids, dates and studentIds rebuilt');
+  } finally { await cleanup(); }
+});
+
+test('sync (r1 #3): a row over the server cap is dropped from the outbox and noted as too_large until dismissed', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    await repo.saveSettings({ mosqueName: 'م'.repeat(6000) });
+    await repo.createStudent({ name: 'صالح' });
+    const res = await sync.syncNow({ reason: 'manual' });
+    assert(res.ok, 'the rest goes through');
+    assertEqual((await repo.listOutbox()).length, 0, 'not retried forever');
+    assertEqual((await repo.getSyncState()).tooLarge, 1);
+    assertEqual([sync.syncStatus().state, sync.syncStatus().error], ['idle', 'too_large']);
+    assertEqual(s.fake.rows(s.group).filter((r) => r.kind === 'student').length, 1);
+    // It survives a reload, then a dismissal clears it.
+    sync.startSync({ fetch: s.fake.fetch, setTimeout: s.timers.setTimeout, clearTimeout: s.timers.clearTimeout, triggers: false });
+    await waitFor(() => sync.syncStatus().error === 'too_large', 'the persisted notice');
+    await sync.dismissSyncEnded();
+    assertEqual(sync.syncStatus().error, null);
+    assertEqual((await repo.getSyncState()).tooLarge, 0);
+  } finally { await cleanup(); }
+});
+
+test('sync (r1 #4): the removal survives a reload until dismissed; a new group clears it', async () => {
+  try {
+    const s = await setup();
+    await s.device('B');
+    s.fake.removeDevice(s.devs.B.token);
+    assertEqual((await sync.syncNow({ reason: 'manual' })).error, 'removed');
+    assertEqual((await repo.getSyncEnded()).reason, 'removed');
+    await s.use('B'); // reload
+    sync.startSync({ fetch: s.fake.fetch, setTimeout: s.timers.setTimeout, clearTimeout: s.timers.clearTimeout, triggers: false });
+    await waitFor(() => sync.syncStatus().error === 'removed', 'the persisted removal');
+    assertEqual(sync.syncStatus().state, 'off');
+    await sync.dismissSyncEnded();
+    assertEqual([sync.syncStatus().state, sync.syncStatus().error], ['off', null]);
+    assertEqual(await repo.getSyncEnded(), null);
+    // Removed again, then a new group: the marker goes with the new state.
+    await s.enable('B');
+    s.fake.deleteGroup(s.group);
+    assertEqual((await sync.syncNow({ reason: 'manual' })).error, 'no_group');
+    assertEqual((await repo.getSyncEnded()).reason, 'removed');
+    await s.enable('B');
+    assertEqual(await repo.getSyncEnded(), null);
+  } finally { await cleanup(); }
+});
+
+test('sync (r1 #5): calls during a run share one follow-up, which takes the manual reason', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    let release;
+    s.fake.inject(() => (release ? 'network' : new Promise((r) => { release = () => r('network'); })));
+    const first = sync.syncNow({ reason: 'retry' });
+    await waitFor(() => !!release, 'the first request');
+    const f1 = sync.syncNow({ reason: 'periodic' });
+    const f2 = sync.syncNow({ reason: 'manual' });
+    const f3 = sync.syncNow({ reason: 'visible' });
+    assert(f1 === f2 && f2 === f3, 'one shared follow-up');
+    release();
+    assertEqual((await first).error, 'unreachable');
+    assertEqual((await f1).error, 'unreachable');
+    await sync.syncIdle();
+    assertEqual(s.timers.delays(), [30_000], 'the follow-up ran as manual (backoff reset)');
+  } finally { await cleanup(); }
+});
+
+test('sync (r1 #6): needsSyncBeforeSend is false on a closed repo', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    await repo.createStudent({ name: 'نوح' });
+    repo.closeRepo();
+    assertEqual(await sync.needsSyncBeforeSend(), false);
   } finally { await cleanup(); }
 });

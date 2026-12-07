@@ -6,7 +6,8 @@
 // Records ({kind, id, updatedAt, payload}):
 //   student  the student without `photo`/`photoAt`                          updatedAt = student.updatedAt
 //   photo    {id, photoAt, dataUrl|null}                                     updatedAt = photoAt
-//   day      {date, entries: {studentId: Attendance}} (tombstones included)  updatedAt = largest entry updatedAt
+//   day      {date, entries: {studentId: Attendance without id/date/studentId}} (tombstones included; the three
+//            fields are rebuilt from the key and the day on apply)            updatedAt = largest entry updatedAt
 //   setting  {key, value, updatedAt} (the logo as a data URL)                updatedAt = the key's stamp
 //   reset    {resetAt}                                                       updatedAt = resetAt
 //
@@ -30,6 +31,7 @@ const STORES = ['students', 'attendance', 'settings', 'meta', 'outbox'];
 // Push order: a student before its photo and its days, so a device pulling in pages meets the student first.
 const KIND_ORDER = { reset: 0, student: 1, setting: 2, day: 3, photo: 4 };
 const PENDING_PHOTO = 'pending-photo:'; // meta rows: a photo pulled before its student
+const ENDED = 'sync-ended'; // meta row: {reason, at} after the server ended this device's sync
 
 // Shape check and cleaning of a pulled setting value (null: refused).
 const SETTINGS = {
@@ -72,14 +74,18 @@ export async function getSyncState() {
 /**
  * Change the sync state (a patch merged into the stored one), or remove it with null: sync stops, the outbox, the
  * settings stamps and the photos waiting for their student are cleared (local data and the clock are kept).
+ * Removing with `ended` (the server ended this device's membership) leaves a marker (getSyncEnded) that stays
+ * until dismissed or until a new state is stored.
  * @param {Partial<import('../types.js').SyncState>|null} patch
+ * @param {{ended?: 'removed'}} [opts]
  * @returns {Promise<void>}
  */
-export async function setSyncState(patch) {
+export async function setSyncState(patch, { ended } = {}) {
   const on = await I.tx(['meta', 'outbox'], 'readwrite', async (t) => {
     const meta = t.objectStore('meta');
     if (patch === null) {
       await req(meta.delete('sync'));
+      if (ended) await req(meta.put({ key: ENDED, reason: ended, at: Date.now() }));
       await req(t.objectStore('outbox').clear());
       // Settings stamps and waiting photos belong to the group left: kept, they would beat a new group's values.
       await req(meta.delete('stamps'));
@@ -87,11 +93,29 @@ export async function setSyncState(patch) {
       return false;
     }
     const cur = await req(meta.get('sync'));
+    if (!cur) await req(meta.delete(ENDED)); // creating or joining a group again
     await req(meta.put({ ...(cur || {}), ...patch, key: 'sync' }));
     return true;
   });
   I.setSyncFlag(on);
   I.postSync();
+}
+
+/**
+ * Why sync ended without the user leaving (the server removed this device or its group), or null.
+ * @returns {Promise<{reason: 'removed', at: number}|null>}
+ */
+export async function getSyncEnded() {
+  const row = await I.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').get(ENDED)));
+  return row ? { reason: row.reason, at: row.at } : null;
+}
+
+/**
+ * Forget the marker left by setSyncState(null, {ended}).
+ * @returns {Promise<void>}
+ */
+export async function clearSyncEnded() {
+  await I.tx(['meta'], 'readwrite', (t) => req(t.objectStore('meta').delete(ENDED)));
 }
 
 /**
@@ -161,7 +185,11 @@ export async function readForPush(key) {
       const recs = await req(t.objectStore('attendance').index('date').getAll(id));
       if (!recs.length) return null;
       const entries = {};
-      for (const r of recs.sort((a, b) => (a.studentId < b.studentId ? -1 : 1))) entries[r.studentId] = r;
+      // Compact: id, date and studentId follow from the day and the entry's key (a big day stays under the cap).
+      for (const r of recs.sort((a, b) => (a.studentId < b.studentId ? -1 : 1))) {
+        const { id: _i, date: _d, studentId: _s, ...rest } = r;
+        entries[r.studentId] = rest;
+      }
       return { kind, id, updatedAt: Math.max(...recs.map((r) => num(r.updatedAt))), payload: { date: id, entries } };
     }
     if (kind === 'setting') {
@@ -210,9 +238,12 @@ function prepare(item) {
   if (kind === 'day') {
     if (!isValidYmd(id) || p.date !== id || !isObj(p.entries)) return null;
     const entries = {};
-    for (const [sid, r] of Object.entries(p.entries)) {
-      if (!isObj(r) || r.studentId !== sid || r.date !== id || r.id !== `${sid}_${id}` || !Number.isFinite(r.updatedAt)) continue;
-      entries[sid] = r;
+    for (const [sid, raw] of Object.entries(p.entries)) {
+      if (!isObj(raw) || !isStudentId(sid) || !Number.isFinite(raw.updatedAt)) continue;
+      // Pushed compact (no id/date/studentId); a full entry must agree with its place.
+      if ((raw.studentId !== undefined && raw.studentId !== sid) || (raw.date !== undefined && raw.date !== id)
+        || (raw.id !== undefined && raw.id !== `${sid}_${id}`)) continue;
+      entries[sid] = { ...raw, id: `${sid}_${id}`, studentId: sid, date: id };
     }
     // The pushed day's updatedAt (the server row's) when the caller passes it: the write-back must beat it.
     const at = Number.isFinite(item.updatedAt) ? item.updatedAt : 0;
@@ -311,7 +342,7 @@ export async function applyRemote(items) {
           await deleteCreatedBefore(att, r);
           dropped = true;
         }
-        if (r !== it.resetAt) s.queue('reset:'); // ours is later (strictly: the join is a max)
+        if (r !== it.resetAt) s.queue('reset:'); // ours is later (strictly: the join is a max); a no-op on a member
       }
 
       // students (photo fields stay local: the photo is its own record).

@@ -574,3 +574,42 @@ test('outbox: a member merge restore keeps the local resetAt; an unchanged resto
     assertEqual(Object.keys(stamps?.settings || {}), [], 'nothing changed: no setting stamped');
   } finally { await cleanup(); }
 });
+
+test('outbox: a member never queues reset: (queueAll, a pulled older reset), and keeps its later reset (fix r1 #1)', async () => {
+  try {
+    await fresh();
+    await repo.createStudent({ name: 'أحمد' });
+    await repo.resetAttendance(); // standalone: allowed
+    const local = (await repo.getSettings()).resetAt;
+    await syncOn({ role: 'member' });
+    await repo.queueAll();
+    assert(!(await keysOf()).includes('reset:'), 'queueAll skips reset: on a member');
+    await repo.applyRemote([{ kind: 'reset', id: '', payload: { resetAt: local - 1000 } }]);
+    assertEqual((await repo.getSettings()).resetAt, local, 'the later local reset is kept');
+    assert(!(await keysOf()).includes('reset:'), 'not queued for push');
+    await repo.setSyncState({ role: 'main' });
+    await repo.applyRemote([{ kind: 'reset', id: '', payload: { resetAt: local - 2000 } }]);
+    assert((await keysOf()).includes('reset:'), 'a main queues its later reset');
+  } finally { await cleanup(); }
+});
+
+test('outbox: a day is pushed compact; a compact or full pulled entry is rebuilt with id/date/studentId (fix r1 #3)', async () => {
+  try {
+    await fresh();
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    await syncOn();
+    const ymd = todayYmd();
+    await repo.markPresent(st.id, ymd, 'manual');
+    const d = await repo.readForPush(`day:${ymd}`);
+    assertEqual(['id', 'date', 'studentId'].filter((k) => k in d.payload.entries[st.id]), []);
+    const day = addDays(ymd, -1);
+    const base = { time: '05:00', method: 'scan', deviceId: 'x', createdAt: Date.now(), updatedAt: Date.now(), deleted: false };
+    await repo.applyRemote([{ kind: 'day', id: day, payload: { date: day, entries: {
+      [st.id]: base,
+      BBBBBB: { ...base, id: `BBBBBB_${day}`, date: day, studentId: 'BBBBBB' },
+      CCCCCC: { ...base, id: 'wrong', date: day, studentId: 'CCCCCC' },
+    } } }]);
+    const got = (await repo.listAttendance({ includeDeleted: true })).filter((r) => r.date === day).sort((a, b) => (a.id < b.id ? -1 : 1));
+    assertEqual(got.map((r) => [r.id, r.studentId, r.date]), [[`${st.id}_${day}`, st.id, day], [`BBBBBB_${day}`, 'BBBBBB', day]].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+  } finally { await cleanup(); }
+});

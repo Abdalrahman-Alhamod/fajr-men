@@ -113,6 +113,7 @@
  * @property {number|null} lastPullAt   epoch ms
  * @property {string|null} lastError
  * @property {number} sessionPulledAfter
+ * @property {number} [tooLarge]        records dropped from the outbox as too large for the server (not dismissed)
  */
 
 /**

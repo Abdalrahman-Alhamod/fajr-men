@@ -158,7 +158,8 @@ async function syncIn(t) {
       moved = true;
       return last;
     },
-    queue(key) { if (row) keys.add(key); },
+    // A member never pushes a reset (the server refuses it: main only), so `reset:` is never queued there.
+    queue(key) { if (row && !(key === 'reset:' && row.role === 'member')) keys.add(key); },
     observe(ts) {
       if (row && Number.isFinite(ts) && ts > (Number(clock.last) || 0)) { clock.last = ts; moved = true; }
     },
@@ -1061,7 +1062,7 @@ export async function requestPersistence() {
 
 // ---------- sync (js/data/repo-sync.js) ----------
 
-export { getSyncState, setSyncState, listOutbox, ackOutbox, queueAll, readForPush, applyRemote } from './repo-sync.js';
+export { getSyncState, setSyncState, getSyncEnded, clearSyncEnded, listOutbox, ackOutbox, queueAll, readForPush, applyRemote } from './repo-sync.js';
 
 /**
  * Internals shared with repo-sync.js only (not part of the repository's API).

@@ -9,9 +9,9 @@
 export const MAX_PUSH_ROWS = 200;
 export const MAX_BODY = 3 * 1024 * 1024;
 /** Largest `data` per kind; a bigger row would make the server refuse its whole batch. */
-export const MAX_DATA = Object.freeze({ photo: 64 * 1024, setting: 8 * 1024, student: 4 * 1024, day: 128 * 1024, reset: 1024 });
+export const MAX_DATA = Object.freeze({ photo: 64 * 1024, setting: 8 * 1024, student: 4 * 1024, day: 512 * 1024, reset: 1024 });
 
-const TIMEOUT = 60_000;
+export const TIMEOUT = 60_000;
 
 export class SyncError extends Error {
   /** @param {string} code @param {number} status HTTP status (0: no answer) @param {number|null} [retryAfter] seconds */
@@ -29,10 +29,13 @@ export class SyncError extends Error {
  * @property {string} server   base URL
  * @property {string} [token]  bearer token
  * @property {typeof fetch} [fetch]
+ * @property {(fn: () => void, ms: number) => any} [setTimeout]  (tests inject fake timers)
+ * @property {(id: any) => void} [clearTimeout]
  */
 
 /**
- * One request. Resolves to the parsed JSON body of a 2xx answer.
+ * One request. Resolves to the parsed JSON body of a 2xx answer. The timeout covers the whole exchange, body
+ * included: a stalled answer fails as `unreachable` instead of hanging the run (and its lock) forever.
  * @param {ApiOpts} o
  * @param {string} method
  * @param {string} path  `/v1/...` with its query
@@ -41,35 +44,50 @@ export class SyncError extends Error {
  */
 async function call(o, method, path, body) {
   const f = o.fetch || globalThis.fetch.bind(globalThis);
+  const setT = o.setTimeout || ((fn, ms) => globalThis.setTimeout(fn, ms));
+  const clearT = o.clearTimeout || ((id) => globalThis.clearTimeout(id));
   const url = String(o.server || '').replace(/\/+$/, '') + path;
   const headers = {};
   if (o.token) headers.Authorization = `Bearer ${o.token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-  const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT) : null;
-  let res;
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setT(() => {
+      timer = null;
+      try { ctl?.abort(); } catch (_) { /* already done */ }
+      reject(new SyncError('unreachable', 0));
+    }, TIMEOUT);
+  });
+  const exchange = (async () => {
+    let res;
+    try {
+      res = await f(url, {
+        method,
+        headers,
+        body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+        signal: ctl?.signal,
+        cache: 'no-store',
+      });
+    } catch {
+      throw new SyncError('unreachable', 0);
+    }
+    let data = null;
+    try { data = await res.json(); } catch { /* not JSON, or the body failed */ }
+    if (res.ok) {
+      if (!data || typeof data !== 'object') throw new SyncError('unreachable', res.status);
+      return data;
+    }
+    const ra = Number(res.headers?.get?.('Retry-After'));
+    const code = data && typeof data.error === 'string' ? data.error : res.status >= 500 ? 'server' : 'unreachable';
+    throw new SyncError(code, res.status, Number.isFinite(ra) && ra > 0 ? ra : null);
+  })();
+  exchange.catch(() => {}); // when the timeout wins, the exchange's later failure is not unhandled
   try {
-    res = await f(url, {
-      method,
-      headers,
-      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-      signal: ctl?.signal,
-      cache: 'no-store',
-    });
-  } catch {
-    throw new SyncError('unreachable', 0);
+    return await Promise.race([exchange, timeout]);
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer !== null) clearT(timer);
   }
-  let data = null;
-  try { data = await res.json(); } catch { /* not JSON */ }
-  if (res.ok) {
-    if (!data || typeof data !== 'object') throw new SyncError('unreachable', res.status);
-    return data;
-  }
-  const ra = Number(res.headers.get('Retry-After'));
-  const code = data && typeof data.error === 'string' ? data.error : res.status >= 500 ? 'server' : 'unreachable';
-  throw new SyncError(code, res.status, Number.isFinite(ra) && ra > 0 ? ra : null);
 }
 
 /** @param {ApiOpts} o @returns {Promise<{challenge: string, bits: number}>} */

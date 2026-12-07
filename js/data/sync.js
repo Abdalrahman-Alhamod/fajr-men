@@ -12,9 +12,12 @@
 //      too: a damaged or forged row must not stop sync forever);
 //   5. push once more when the outbox is not empty (keys the apply queued, scans made meanwhile), so a run ends
 //      converged.
-// Failures: offline waits for `online` (no backoff); 401 / 403 removed / 404 no_group turn sync off and keep the
-// data; anything else backs off 30 s, 2 min, then 10 min (a 429's Retry-After replaces the step's delay). The
-// backoff resets on success and on a manual run. A run where every pulled row was skipped still advances, and
+// Failures: offline waits for `online` (no backoff); 401 / 403 removed / 404 no_group turn sync off, keep the
+// data and leave a "removed" marker (it survives a reload until dismissSyncEnded or a new group); a push the server
+// refuses for its content (403 forbidden, 413, 422, 507) keeps its rows queued but never stops the pull, and the run
+// reports `unknown`; a row over the server's cap is dropped from the outbox and noted (status `too_large`, kept
+// until dismissed); a member never pushes `reset:` (main only). Anything else backs off 30 s, 2 min, then 10 min
+// (a 429's Retry-After replaces the step's delay). The backoff resets on success and on a manual run. A run where every pulled row was skipped still advances, and
 // reports `unknown` without backoff.
 // Triggers (startSync): app start, `online`, back to visible, 20 s after the last local write (the `fajr:outbox`
 // event repo.js dispatches whenever a transaction queues keys; the ones applyRemote causes are ignored) and every
@@ -46,7 +49,8 @@ const ENVELOPE = '{"rows":[]}'.length;
  * @property {'off'|'idle'|'running'|'error'} state
  * @property {number|null} lastSyncAt  end of the last successful run (epoch ms)
  * @property {number} pending          outbox entries
- * @property {string|null} error       the last run's SyncResult error ('removed' also after sync turned off)
+ * @property {string|null} error       the last run's SyncResult error; with sync off 'removed' until dismissed
+ *   (dismissSyncEnded); with no run error, 'too_large' while dropped records are not dismissed
  */
 
 const defaults = () => ({
@@ -66,6 +70,7 @@ let failures = 0;
 let applying = 0;
 let current = null; // the running run
 let queued = null;  // one follow-up run requested while running
+let queuedReason = null;
 let phase = /** @type {'idle'|'running'|'error'} */ ('idle');
 let lastErr = /** @type {string|null} */ (null);
 /** @type {SyncStatus} */
@@ -92,13 +97,16 @@ async function readState() {
 /** Re-read the stored state and the outbox size, then publish. */
 async function refresh() {
   const st = await readState();
-  let pending = 0;
+  let pending = 0, ended = null;
   if (st) { try { pending = (await repo.listOutbox()).length; } catch (_) { /* closed */ } }
+  else { try { ended = await repo.getSyncEnded(); } catch (_) { /* closed */ } }
   publish({
     state: st ? phase : 'off',
     lastSyncAt: st?.lastPullAt ?? null,
     pending,
-    error: st ? lastErr : lastErr === 'removed' ? 'removed' : null,
+    // Off: 'removed' while the server's removal is not dismissed (it survives a reload). On: the last run's error,
+    // else a pending notice that records were too large to send.
+    error: !st ? (ended ? 'removed' : null) : lastErr ?? (st.tooLarge ? 'too_large' : null),
   });
 }
 
@@ -106,6 +114,21 @@ function setPhase(p, err) {
   phase = p;
   if (err !== undefined) lastErr = err;
   publish({ ...status, state: status.state === 'off' && p !== 'running' ? 'off' : p, error: lastErr });
+}
+
+/**
+ * Dismiss the notices that outlive a run: «أُزيل هذا الجهاز» after the server removed this device (or its group),
+ * and the records dropped as too large.
+ * @returns {Promise<void>}
+ */
+export async function dismissSyncEnded() {
+  if (lastErr === 'removed') lastErr = null;
+  try {
+    await repo.clearSyncEnded();
+    const st = await repo.getSyncState();
+    if (st?.tooLarge) await repo.setSyncState({ tooLarge: 0 });
+  } catch (_) { /* closed */ }
+  await refresh();
 }
 
 /** @returns {SyncStatus} */
@@ -215,7 +238,12 @@ function clearRetry() {
 export function syncNow({ reason = 'manual' } = {}) {
   if (reason === 'manual') failures = 0;
   if (current) {
-    queued ||= current.then(() => { queued = null; return syncNow({ reason }); });
+    // The follow-up runs with the latest caller's reason, a manual one winning.
+    queuedReason = queuedReason === 'manual' ? 'manual' : reason;
+    if (!queued) {
+      const next = () => { queued = null; const r = queuedReason; queuedReason = null; return syncNow({ reason: r }); };
+      queued = current.then(next, next);
+    }
     return queued;
   }
   const p = (async () => {
@@ -259,10 +287,20 @@ async function run(reason) {
   const counts = { pushed: 0, pulled: 0, skipped: 0 };
   try {
     const keys = await importKeys(state.dataKey);
-    const o = { server: state.server, token: state.token, fetch: deps.fetch };
-    await pushAll(o, keys, counts);
+    const o = { server: state.server, token: state.token, fetch: deps.fetch, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout };
+    const push = { refused: null, tooLarge: 0 };
+    await pushAll(o, keys, state, counts, push);
+    await noteTooLarge(state, push);
+    // A refused push (403 forbidden, 413, 422, 507) never stops the pull: this device keeps receiving the group.
     await pullAll(o, keys, state, counts);
-    if ((await repo.listOutbox()).length) await pushAll(o, keys, counts);
+    if (!push.refused && (await repo.listOutbox()).length) {
+      await pushAll(o, keys, state, counts, push);
+      await noteTooLarge(state, push);
+    }
+    if (push.refused) {
+      await patchState(state, { lastPullAt: deps.now() }); // the pull itself succeeded
+      throw push.refused;
+    }
     const t = deps.now();
     const allSkipped = counts.skipped > 0 && counts.pulled === 0;
     await patchState(state, { lastPushAt: t, lastPullAt: t, lastError: allSkipped ? 'unknown' : null });
@@ -287,14 +325,15 @@ async function fail(e, state, counts) {
     failures = 0;
     try {
       const cur = await repo.getSyncState();
-      if (cur && cur.group === state.group && cur.token === state.token) await repo.setSyncState(null);
+      if (cur && cur.group === state.group && cur.token === state.token) await repo.setSyncState(null, { ended: 'removed' });
     } catch (_) { /* closed */ }
     setPhase('idle', 'removed');
     await refresh();
     return { ok: false, ...counts, error: code === 'no_group' ? 'no_group' : 'removed' };
   }
   let error;
-  if (code === 'unreachable' && !deps.online()) error = 'offline';
+  if (REFUSED.has(code)) error = 'unknown';
+  else if (code === 'unreachable' && !deps.online()) error = 'offline';
   else if (code === 'unreachable' || code === 'server' || (e instanceof api.SyncError && e.status >= 500)) error = 'unreachable';
   else if (code === 'rate_limited') error = 'rate_limited';
   else error = 'unknown';
@@ -309,6 +348,14 @@ async function fail(e, state, counts) {
   return { ok: false, ...counts, error };
 }
 
+// Remember (in the state, so it survives a reload) how many records were dropped as too large to send.
+async function noteTooLarge(state, push) {
+  if (!push.tooLarge) return;
+  const n = push.tooLarge;
+  push.tooLarge = 0;
+  await patchState(state, { tooLarge: (Number((await repo.getSyncState())?.tooLarge) || 0) + n });
+}
+
 // Write to the stored state only while it is still the one this run started with (a leave meanwhile wins).
 async function patchState(state, patch) {
   const cur = await repo.getSyncState();
@@ -316,26 +363,36 @@ async function patchState(state, patch) {
   await repo.setSyncState(patch);
 }
 
+// Codes of a push the server refuses for its content (not for who we are, nor for the rate): retrying the same rows
+// gets the same answer, so the run goes on (later batches, the pull) and reports the error.
+const REFUSED = new Set(['forbidden', 'too_large', 'bad_request', 'group_full']);
+
 // Push the outbox in batches bounded by rows and by body bytes; ack each batch after the server's 200. A key with
-// nothing to push is acked with its batch. A row too large for the server stays queued (sending it would make the
-// server refuse its whole batch).
-async function pushAll(o, keys, counts) {
+// nothing to push is acked with its batch, and so is a `reset:` on a member (main only: the server refuses it).
+// A row larger than the server's cap for its kind is acked without sending (it can never be accepted) and counted
+// in `push.tooLarge`. A refused batch stays queued and is remembered in `push.refused`.
+async function pushAll(o, keys, state, counts, push) {
   const entries = await repo.listOutbox();
   let rows = [], acks = [], size = ENVELOPE;
   const flush = async () => {
-    if (rows.length) {
-      await api.push(o, `{"rows":[${rows.join(',')}]}`);
-      counts.pushed += rows.length;
+    try {
+      if (rows.length) {
+        await api.push(o, `{"rows":[${rows.join(',')}]}`);
+        counts.pushed += rows.length;
+      }
+      if (acks.length) await repo.ackOutbox(acks);
+    } catch (e) {
+      if (!(e instanceof api.SyncError && REFUSED.has(e.code))) throw e;
+      push.refused = e;
     }
-    if (acks.length) await repo.ackOutbox(acks);
     rows = []; acks = []; size = ENVELOPE;
   };
   for (const e of entries) {
     const rec = await repo.readForPush(e.key);
-    if (!rec) { acks.push(e); continue; }
+    if (!rec || (rec.kind === 'reset' && state.role === 'member')) { acks.push(e); continue; }
     const updatedAt = Math.max(1, Math.ceil(Number(rec.updatedAt) || 0));
     const data = await seal(keys, { kind: rec.kind, id: rec.id, payload: rec.payload });
-    if (data.length > (api.MAX_DATA[rec.kind] ?? 0)) continue;
+    if (data.length > (api.MAX_DATA[rec.kind] ?? 0)) { push.tooLarge++; acks.push(e); continue; }
     const row = JSON.stringify({ key: await recordKey(keys, rec.kind, rec.id), kind: rec.kind, updatedAt, data });
     if (rows.length && (rows.length >= api.MAX_PUSH_ROWS || size + row.length + 1 > api.MAX_BODY)) await flush();
     rows.push(row);
@@ -388,6 +445,8 @@ async function decode(keys, row) {
 export async function needsSyncBeforeSend() {
   const st = await readState();
   if (!st) return false;
-  if ((await repo.listOutbox()).length) return true;
+  try {
+    if ((await repo.listOutbox()).length) return true;
+  } catch (_) { return false; } // repo closed
   return !(st.lastPullAt != null && deps.now() - st.lastPullAt <= STALE);
 }
