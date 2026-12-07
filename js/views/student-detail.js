@@ -9,10 +9,12 @@ import { periodPicker, calendarParts, monthTitle } from '../ui/period-picker.js'
 import { exportStudentReport } from '../ui/excel.js';
 import { waButton, shareToWhatsApp, messageParent } from '../ui/whatsapp-share.js';
 import { announceSettings } from '../ui/backup-flow.js';
+import { duplicatesNotice } from '../ui/duplicates.js';
 import { appState, navigate } from '../app.js';
 import {
-  getStudent, listAttendance, markPresent, unmarkPresent, deleteStudent, getSettings, saveSettings,
+  getStudent, listStudents, listAttendance, markPresent, unmarkPresent, deleteStudent, getSettings, saveSettings,
 } from '../data/repo.js';
+import { duplicateGroups } from '../core/names.js';
 import { studentStats, dayStatus, sessionDays, presenceIndex } from '../core/attendance.js';
 import { todayYmd, monthOf, monthRange, datesInRange, weekday, formatBoth, formatHijri, formatGreg } from '../core/dates.js';
 import { toArabicDigits, formatPercent } from '../core/format.js';
@@ -36,7 +38,7 @@ export async function render(root, params = {}) {
   const other = cal === 'hijri' ? 'greg' : 'hijri';
   const offset = Number(settings.hijriOffset) || 0;
   const calOffset = cal === 'hijri' ? offset : 0; // Gregorian months ignore the Hijri offset.
-  const [student, initialRecords] = await Promise.all([getStudent(params.id), listAttendance()]);
+  const [student, initialRecords, allStudents] = await Promise.all([getStudent(params.id), listAttendance(), listStudents()]);
 
   const page = h('section', { class: 'page detail-page' });
   root.append(page);
@@ -108,6 +110,13 @@ export async function render(root, params = {}) {
     legend,
     h('p', { class: 'field-hint cal-tip' }, 'اضغط على يوم لتسجيل الحضور أو إلغائه.'));
 
+  // Another live student has the same name: the same notice as the students list, for this pair only.
+  const twins = duplicateGroups(allStudents).filter((g) => g.some((s) => s.id === student.id))
+    .map((g) => { const i = g.findIndex((s) => s.id === student.id); return i < 2 ? g : [g[0], g[i]]; });
+  const dupNotice = duplicatesNotice(twins, {
+    onResolved: (survivor) => { if (page.isConnected) navigate(`#/student/${encodeURIComponent(survivor.id)}`); },
+  });
+  if (dupNotice) page.append(dupNotice);
   page.append(h('div', { class: 'detail-layout' }, profile, calCard));
 
   function paintCalendar() {

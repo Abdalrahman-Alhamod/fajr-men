@@ -642,6 +642,14 @@ textarea.input { min-height: 96px; resize: vertical; }
 .notice .icon { flex: none; margin-block-start: 2px; }
 .notice-warn { background: var(--c-gold-soft); border: 1px solid color-mix(in srgb, var(--c-gold) 45%, transparent); }
 .notice-warn .icon { color: var(--c-accent); }
+/* duplicates notice and resolve dialog (ui/duplicates.js) */
+.dup-notice { align-items: center; margin-block-end: 12px; }
+.dup-notice .btn-sm { flex: none; }
+.dup-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-block: 10px; }
+.dup-side { display: grid; justify-items: center; gap: 4px; padding: 12px 8px; text-align: center;
+  border: 1px solid var(--c-border); border-radius: var(--r-control); background: var(--c-surface-2); min-width: 0; overflow-wrap: anywhere; }
+.dup-groups { display: grid; gap: 8px; }
+.dup-group { justify-content: space-between; text-align: start; }
 .field-warn { display: flex; align-items: center; gap: 6px; font-size: .8125rem; font-weight: 600; color: var(--c-warn); }
 .field-warn .icon { flex: none; }
 .req { color: var(--c-absent-text); }

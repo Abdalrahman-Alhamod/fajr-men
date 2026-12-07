@@ -23,6 +23,8 @@
  * @property {number} updatedAt     epoch ms of the last change (newest wins on merge)
  * @property {boolean} deleted      tombstone flag
  * @property {string|null} deviceId the device that made the last change
+ * @property {string[]} [aliases]   ids of students merged into this one (their printed cards record this student)
+ * @property {string|null} [mergedInto] on a tombstone: the student this one was merged into (spec §5.5)
  */
 
 /**

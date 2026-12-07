@@ -1,5 +1,6 @@
 // Students list: search (debounced), halaqa filter, photo filter («بدون صورة» / «بصورة», combinable with both),
 // count and rows with this month's present count; a shortcut to the quick photo mode when photos are missing.
+// Two students sharing a name show a notice on top with the resolve dialog (ui/duplicates.js).
 
 import { h, icon, mount, emptyState } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
@@ -10,6 +11,8 @@ import { filterStudents, listHalaqat } from '../core/search.js';
 import { studentStats, sessionDays, presenceIndex } from '../core/attendance.js';
 import { todayYmd, monthOf, monthRange } from '../core/dates.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
+import { duplicateGroups } from '../core/names.js';
+import { duplicatesNotice } from '../ui/duplicates.js';
 
 // Kept for the session so returning from a student page restores the same search/filter.
 const filter = { query: '', halaqa: null, photo: 'all' }; // photo: all | none | with
@@ -87,6 +90,11 @@ export async function render(root) {
   const meta = h('div', { class: 'list-meta' }, countEl,
     h('span', { class: 'list-meta-month' }, icon('calendar', 16), 'الحضور في ', monthTitle(month)));
   const listHost = h('div');
+  // After a merge the list is drawn again (the merged student is gone, the survivor's counts change).
+  const dupNotice = duplicatesNotice(duplicateGroups(students), {
+    onResolved: () => { if (!page.isConnected) return; fab.remove(); page.remove(); render(root); },
+  });
+  if (dupNotice) page.append(dupNotice);
   page.append(controls, photosBar, meta, listHost);
 
   function row(s) {

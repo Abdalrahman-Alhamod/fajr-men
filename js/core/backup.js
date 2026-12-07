@@ -4,6 +4,7 @@ import { cleanSocialLinks, isSocialLinks } from './social.js';
 import { isValidYmd } from './dates.js';
 import { isValidCountryCode, cleanTemplates, TEMPLATE_KEYS, MAX_TEMPLATE_CHARS } from './whatsapp.js';
 import { cleanPerImage, isPerImage } from './pages.js';
+import { isStudentId } from './ids.js';
 
 const DAY = 86400000;
 // Mosque logo in a backup file: a base64 PNG/JPEG/WebP data URL (never SVG, which can carry script).
@@ -88,7 +89,7 @@ export function buildBackup({ settings = {}, students, attendance }, now = Date.
 /**
  * Validate a parsed backup file before anything is written: app id, version 1, settings types, every
  * student (id, name, registeredOn, timestamps, unique ids; optional halaqa/parentPhone/birthDate strings, photo a
- * base64 JPEG/PNG/WebP data URL) and attendance record (id = studentId_date, unique).
+ * base64 JPEG/PNG/WebP data URL; aliases an array of student ids, mergedInto a student id or null) and attendance record (id = studentId_date, unique).
  * @param {unknown} obj
  * @returns {{ok: true} | {ok: false, error: string}} error: an Arabic message for the user
  */
@@ -123,6 +124,9 @@ export function validateBackup(obj) {
   for (const s of obj.students) {
     if (!s || typeof s !== 'object' || !str(s.id) || !str(s.name) || !ymd(s.registeredOn) || !common(s) || ids.has(s.id)) return bad;
     if (!optStr(s.halaqa) || !optStr(s.parentPhone) || !optStr(s.birthDate) || !photoOk(s.photo)) return bad;
+    // A merge (spec §5.5): the survivor's old card ids, and the merged student's survivor.
+    if (s.aliases != null && !(Array.isArray(s.aliases) && s.aliases.every(isStudentId))) return bad;
+    if (s.mergedInto != null && !isStudentId(s.mergedInto)) return bad;
     ids.add(s.id);
   }
   ids.clear();

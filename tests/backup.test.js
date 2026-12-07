@@ -246,3 +246,17 @@ test('backup socialLinks: carried cleaned, optional, and type-checked on restore
   assert.equal(withLinks([]).error, corrupt);
   assert.equal(withLinks({ phone: 123 }).error, corrupt);
 });
+
+test('validateBackup: optional aliases (student ids) and mergedInto (student id or null)', () => {
+  const withStudent = (extra) => ({ ...valid(), students: [{ ...valid().students[0], ...extra }] });
+  assert.deepEqual(validateBackup(withStudent({ aliases: ['ABC234', 'XYZ789'] })), { ok: true });
+  assert.deepEqual(validateBackup(withStudent({ aliases: [] })), { ok: true });
+  assert.deepEqual(validateBackup(withStudent({ mergedInto: 'ABC234', deleted: true })), { ok: true });
+  assert.deepEqual(validateBackup(withStudent({ mergedInto: null, aliases: undefined })), { ok: true });
+  const corrupt = 'الملف تالف';
+  assert.equal(validateBackup(withStudent({ aliases: 'ABC234' })).error, corrupt);
+  assert.equal(validateBackup(withStudent({ aliases: ['abc'] })).error, corrupt);
+  assert.equal(validateBackup(withStudent({ aliases: [42] })).error, corrupt);
+  assert.equal(validateBackup(withStudent({ mergedInto: '' })).error, corrupt);
+  assert.equal(validateBackup(withStudent({ mergedInto: 7 })).error, corrupt);
+});

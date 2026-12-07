@@ -92,9 +92,12 @@ export async function render(root, params = {}) {
     value: student?.name ?? '', 'aria-required': 'true', placeholder: 'مثال: عبدالله محمد',
   });
   const nameErr = h('p', { id: nameErrId, class: 'field-error', hidden: true }, 'الاسم مطلوب');
+  // «مختلفان» in the duplicates dialog lands here (?rename=1): ask for a name that tells the two apart.
+  const renameHint = editing && params.rename ? h('p', { class: 'field-warn', 'data-rename-hint': '' }, icon('alert', 16),
+    'يوجد طالب آخر بالاسم نفسه: اكتب الاسم الثلاثي ليتميّز عنه') : null;
   const nameField = h('div', { class: 'field' },
     h('label', { class: 'field-label', for: nameId }, 'الاسم', h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')),
-    nameInput, nameErr);
+    nameInput, nameErr, renameHint);
   let lastInitial = null;
   nameInput.addEventListener('input', () => {
     if (nameInput.value.trim()) setNameError(false);
@@ -179,7 +182,7 @@ export async function render(root, params = {}) {
   page.append(form);
   paintPhoto();
   paintBirth();
-  if (!editing) setTimeout(() => { if (nameInput.isConnected) nameInput.focus({ preventScroll: true }); }, 60);
+  if (!editing || renameHint) setTimeout(() => { if (nameInput.isConnected) nameInput.focus({ preventScroll: true }); }, 60);
 
   let saving = false;
   async function submit(e) {

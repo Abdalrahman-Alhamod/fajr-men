@@ -488,6 +488,7 @@ export async function setDayAttendance(ymd, delta, { moveRegistration = false, n
 /**
  * The scan flow in one transaction: parse the QR text; an unknown student is created from the code
  * (registered today), a deleted one is restored and re-registered today; then today's attendance is recorded.
+ * The card of a merged student records its survivor (aliases, `mergedInto`), returned as `student`.
  * @param {string} text scanned QR text
  * @param {Date|number} [now]
  * @returns {Promise<{{status: 'invalid'}} | {{status: 'added'|'already'|'created'|'before-registration', student: import('../types.js').Student}}>}
@@ -509,7 +510,8 @@ export async function recordScan(text, now = new Date()) {
 function recordScanTx(t0, today, parsed, nowDate, written) {
   return tx(['students', 'attendance'], 'readwrite', async (t) => {
     const students = t.objectStore('students');
-    let student = await req(students.get(parsed.id));
+    // A card of a merged student records the survivor (spec §5.5): never revive a merged tombstone.
+    let student = await resolveIn(students, parsed.id);
     let created = false;
     if (!student) {
       student = await createIn(t, { id: parsed.id, name: parsed.name, registeredOn: today }, t0, { allowDuplicate: true });
@@ -522,12 +524,110 @@ function recordScanTx(t0, today, parsed, nowDate, written) {
         updatedAt: t0,
         deviceId,
       };
+      // Only a merged tombstone whose survivor is missing (a broken file) gets here: keep the card working.
+      if (student.mergedInto) student.mergedInto = null;
       await req(students.put(student));
       created = true;
     }
     const status = await markIn(t, student, today, 'scan', nowDate, written);
     return { status: created ? 'created' : status, student };
   });
+}
+
+// ---------- duplicates: aliases and merging (spec §5.5) ----------
+
+// The student a card id stands for: the live student with that id; else the live student holding it as an alias;
+// else the end of the record's `mergedInto` chain (a tombstone without `mergedInto` is returned as is; null when
+// nothing is known).
+async function resolveIn(store, id) {
+  const own = await req(store.get(String(id)));
+  if (own && !own.deleted) return own;
+  const all = await req(store.getAll());
+  const holder = all.find((s) => !s.deleted && Array.isArray(s.aliases) && s.aliases.includes(id));
+  if (holder) return holder;
+  const byId = new Map(all.map((s) => [s.id, s]));
+  let cur = own;
+  const seen = new Set();
+  while (cur && cur.deleted && cur.mergedInto && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    const next = byId.get(cur.mergedInto);
+    if (!next) break;
+    cur = next;
+  }
+  return cur || null;
+}
+
+/**
+ * The live student id a (possibly old) card id stands for: follows aliases and `mergedInto`.
+ * @param {string} id
+ * @returns {Promise<string|null>}
+ */
+export function resolveStudentId(id) {
+  return tx(['students'], 'readonly', async (t) => {
+    const s = await resolveIn(t.objectStore('students'), String(id));
+    return s && !s.deleted ? s.id : null;
+  });
+}
+
+const earlierTime = (a, b) => (!a ? b : !b ? a : a <= b ? a : b);
+
+// One day of the merged student joined into the survivor's record of that day (null: nothing to write). Both
+// present: one record with the earliest non-empty time. Replaced by the sync join of attendance entries later.
+function joinMovedRecord(cur, moved, survivorId, now) {
+  if (cur && !cur.deleted) {
+    const time = earlierTime(cur.time, moved.time);
+    return time === cur.time ? null : { ...cur, time, updatedAt: now, deviceId };
+  }
+  return { ...moved, id: `${survivorId}_${moved.date}`, studentId: survivorId, deleted: false, updatedAt: now, deviceId };
+}
+
+/**
+ * «دمج»: two live students are the same person. The survivor is the earlier `createdAt` (tie: the smaller id).
+ * The other becomes a tombstone with `mergedInto`; its id and aliases join the survivor's `aliases` (both cards
+ * keep working); its attendance moves to the survivor (one record per date, the earliest time) and its old records
+ * become tombstones; the survivor's empty phone, birth date, halaqa and photo are filled from it; the earliest
+ * `registeredOn` is kept. One transaction; the attendance cache is updated.
+ * @param {string} aId
+ * @param {string} bId
+ * @returns {Promise<{survivor: import('../types.js').Student, merged: import('../types.js').Student}>}
+ * @throws {Error} «الطالب غير موجود», «لا يمكن دمج الطالب مع نفسه»
+ */
+export async function mergeStudents(aId, bId) {
+  const written = [];
+  beginWrite();
+  try {
+    const result = await tx(['students', 'attendance'], 'readwrite', async (t) => {
+      const students = t.objectStore('students');
+      const a = await req(students.get(String(aId)));
+      const b = await req(students.get(String(bId)));
+      if (!a || a.deleted || !b || b.deleted) throw new Error(NOT_FOUND);
+      if (a.id === b.id) throw new Error('لا يمكن دمج الطالب مع نفسه');
+      const [keep, gone] = (a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)) <= 0 ? [a, b] : [b, a];
+      const now = Date.now();
+      const aliases = [...new Set([...(keep.aliases || []), gone.id, ...(gone.aliases || [])])]
+        .filter((x) => x !== keep.id).sort();
+      const survivor = { ...keep, aliases, updatedAt: now, deviceId };
+      for (const k of ['parentPhone', 'birthDate', 'halaqa']) if (!survivor[k] && gone[k]) survivor[k] = gone[k];
+      if (!(survivor.photo instanceof Blob) && gone.photo instanceof Blob) survivor.photo = gone.photo;
+      if (compareYmd(gone.registeredOn, survivor.registeredOn) < 0) survivor.registeredOn = gone.registeredOn;
+      const merged = { ...gone, deleted: true, mergedInto: keep.id, updatedAt: now, deviceId };
+      await req(students.put(survivor));
+      await req(students.put(merged));
+
+      const att = t.objectStore('attendance');
+      for (const r of await req(att.index('studentId').getAll(gone.id))) {
+        if (r.deleted) continue;
+        const rec = joinMovedRecord(await req(att.get(`${keep.id}_${r.date}`)), r, keep.id, now);
+        if (rec) { await req(att.put(rec)); written.push(rec); }
+        const dead = { ...r, deleted: true, updatedAt: now, deviceId };
+        await req(att.put(dead));
+        written.push(dead);
+      }
+      return { survivor, merged };
+    });
+    endWrite(written);
+    return result;
+  } catch (err) { endWrite(); throw err; }
 }
 
 /**
