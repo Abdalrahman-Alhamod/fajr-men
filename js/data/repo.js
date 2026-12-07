@@ -4,6 +4,7 @@
 import { cleanSocialLinks } from '../core/social.js';
 import { openDb, req, withTx } from './db.js';
 import { todayYmd, compareYmd, isValidYmd } from '../core/dates.js';
+import { nameKey, DUPLICATE_NAME } from '../core/names.js';
 import { newStudentId, isStudentId } from '../core/ids.js';
 import { parseStudentQr } from '../core/qr-payload.js';
 import { buildBackup, validateBackup, isLogoDataUrl, isPhotoDataUrl, MAX_LOGO_CHARS, cleanPhotoDisplay } from '../core/backup.js';
@@ -208,7 +209,14 @@ export async function getStudent(id, { includeDeleted = false } = {}) {
   return s;
 }
 
-async function createIn(t, { name, photo, parentPhone, birthDate, halaqa, id, registeredOn } = {}, now) {
+// Throws when another live student already has this name (Arabic-folded). `exceptId` is the student being renamed.
+async function checkUniqueName(store, name, exceptId) {
+  const key = nameKey(name);
+  const all = await req(store.getAll());
+  if (all.some((s) => !s.deleted && s.id !== exceptId && nameKey(s.name) === key)) throw new Error(DUPLICATE_NAME);
+}
+
+async function createIn(t, { name, photo, parentPhone, birthDate, halaqa, id, registeredOn } = {}, now, { allowDuplicate = false } = {}) {
   const store = t.objectStore('students');
   if (id != null) {
     if (!isStudentId(id)) throw new Error('رقم الطالب غير صالح');
@@ -216,9 +224,11 @@ async function createIn(t, { name, photo, parentPhone, birthDate, halaqa, id, re
   } else {
     id = newStudentId(new Set(await req(store.getAllKeys())));
   }
+  const checked = checkName(name);
+  if (!allowDuplicate) await checkUniqueName(store, checked, id);
   const student = {
     id,
-    name: checkName(name),
+    name: checked,
     photo: photoOf(photo),
     parentPhone: str(parentPhone),
     birthDate: str(birthDate),
@@ -238,7 +248,7 @@ async function createIn(t, { name, photo, parentPhone, birthDate, halaqa, id, re
  * Add a student. `id` is generated unless given (scan of an unknown card); `registeredOn` defaults to today.
  * @param {{name: string, photo?: Blob|null, parentPhone?: string, birthDate?: string, halaqa?: string, id?: string, registeredOn?: string}} [fields]
  * @returns {Promise<import('../types.js').Student>}
- * @throws {Error} «الاسم مطلوب», «رقم الطالب مستخدم», «رقم الطالب غير صالح», «تاريخ غير صالح»
+ * @throws {Error} «الاسم مطلوب», «يوجد طالب بهذا الاسم — اكتب الاسم الثلاثي», «رقم الطالب مستخدم», «رقم الطالب غير صالح», «تاريخ غير صالح»
  */
 export function createStudent(fields = {}) {
   const now = Date.now();
@@ -258,7 +268,10 @@ export function updateStudent(id, patch = {}) {
     const cur = await req(store.get(String(id)));
     if (!cur || cur.deleted) throw new Error(NOT_FOUND);
     const next = { ...cur };
-    if ('name' in patch) next.name = checkName(patch.name);
+    if ('name' in patch) {
+      next.name = checkName(patch.name);
+      await checkUniqueName(store, next.name, cur.id);
+    }
     if ('photo' in patch) next.photo = photoOf(patch.photo);
     for (const k of ['parentPhone', 'birthDate', 'halaqa']) if (k in patch) next[k] = str(patch[k]);
     if ('registeredOn' in patch) { checkYmd(patch.registeredOn); next.registeredOn = patch.registeredOn; }
@@ -499,7 +512,7 @@ function recordScanTx(t0, today, parsed, nowDate, written) {
     let student = await req(students.get(parsed.id));
     let created = false;
     if (!student) {
-      student = await createIn(t, { id: parsed.id, name: parsed.name, registeredOn: today }, t0);
+      student = await createIn(t, { id: parsed.id, name: parsed.name, registeredOn: today }, t0, { allowDuplicate: true });
       created = true;
     } else if (student.deleted) {
       student = {

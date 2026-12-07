@@ -593,3 +593,42 @@ test('index.html: feature check needs crypto.randomUUID and structuredClone (iOS
   assertEqual(fajrSupports({ crypto: { randomUUID() {} } }), false, 'no structuredClone');
   assert(html.includes('حدّث نظام الجهاز أو المتصفح'), 'friendly Arabic page');
 });
+
+test('repo: createStudent rejects a duplicate name (Arabic-folded)', async () => {
+  try {
+    await fresh();
+    await repo.createStudent({ name: 'أحمد علي' });
+    await rejects(() => repo.createStudent({ name: 'احمد علي' }), 'يوجد طالب بهذا الاسم — اكتب الاسم الثلاثي');
+    assertEqual((await repo.listStudents()).length, 1);
+  } finally { await cleanup(); }
+});
+
+test('repo: a deleted student does not block its name', async () => {
+  try {
+    await fresh();
+    const a = await repo.createStudent({ name: 'أحمد علي' });
+    await repo.deleteStudent(a.id);
+    await repo.createStudent({ name: 'احمد علي' });
+  } finally { await cleanup(); }
+});
+
+test('repo: updateStudent rejects a name taken by another student, allows own name with harakat', async () => {
+  try {
+    await fresh();
+    const a = await repo.createStudent({ name: 'أحمد علي' });
+    const b = await repo.createStudent({ name: 'سالم خالد' });
+    await rejects(() => repo.updateStudent(b.id, { name: a.name }), 'يوجد طالب بهذا الاسم — اكتب الاسم الثلاثي');
+    const r = await repo.updateStudent(a.id, { name: 'أَحمد علي' });
+    assertEqual(r.name, 'أَحمد علي');
+  } finally { await cleanup(); }
+});
+
+test('repo: recordScan allows a duplicate name from a card', async () => {
+  try {
+    await fresh();
+    const a = await repo.createStudent({ name: 'أحمد علي' });
+    const r = await repo.recordScan(`FAJR1|ABCDEF|${a.name}`);
+    assertEqual(r.status, 'created');
+    assertEqual((await repo.listStudents()).length, 2);
+  } finally { await cleanup(); }
+});
