@@ -9,6 +9,7 @@ import { newStudentId, isStudentId } from '../core/ids.js';
 import { parseStudentQr } from '../core/qr-payload.js';
 import { buildBackup, validateBackup, isLogoDataUrl, isPhotoDataUrl, MAX_LOGO_CHARS, cleanPhotoDisplay } from '../core/backup.js';
 import { mergeData } from '../core/merge.js';
+import { canonical, joinAttendance } from '../core/sync-join.js';
 import { planDayAttendance } from '../core/attendance.js';
 import { isValidCountryCode, cleanTemplates } from '../core/whatsapp.js';
 import { PER_IMAGE, cleanPerImage } from '../core/pages.js';
@@ -569,16 +570,16 @@ export function resolveStudentId(id) {
   });
 }
 
-const earlierTime = (a, b) => (!a ? b : !b ? a : a <= b ? a : b);
-
 // One day of the merged student joined into the survivor's record of that day (null: nothing to write). Both
-// present: one record with the earliest non-empty time. Replaced by the sync join of attendance entries later.
+// live: the sync join of the two (the newer record's fields, the earliest non-empty time). Otherwise the moved
+// record takes the place, even over a newer tombstone: the student did attend that day.
 function joinMovedRecord(cur, moved, survivorId, now) {
+  const rekeyed = { ...moved, id: `${survivorId}_${moved.date}`, studentId: survivorId, deleted: false };
   if (cur && !cur.deleted) {
-    const time = earlierTime(cur.time, moved.time);
-    return time === cur.time ? null : { ...cur, time, updatedAt: now, deviceId };
+    const joined = joinAttendance(cur, rekeyed);
+    return canonical(joined) === canonical(cur) ? null : { ...joined, updatedAt: now, deviceId };
   }
-  return { ...moved, id: `${survivorId}_${moved.date}`, studentId: survivorId, deleted: false, updatedAt: now, deviceId };
+  return { ...rekeyed, updatedAt: now, deviceId };
 }
 
 /**

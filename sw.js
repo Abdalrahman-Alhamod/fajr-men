@@ -43,6 +43,7 @@ const ASSETS = [
   './js/core/search.js',
   './js/core/names.js',
   './js/core/social.js',
+  './js/core/sync-join.js',
   './js/core/whatsapp.js',
   './js/core/zip.js',
   './js/data/db.js',
