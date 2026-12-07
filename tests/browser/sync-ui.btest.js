@@ -2,7 +2,7 @@
 // the header dot, sync codes on the attendance camera, and the role-aware duplicates gate.
 import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
-import { syncPanel, _setSyncApi, TEXT, countdownText } from '../../js/views/settings-sync.js';
+import { syncPanel, _setSyncApi, TEXT, countdownText, uploadOutcome, UPLOAD_INCOMPLETE } from '../../js/views/settings-sync.js';
 import { render as renderSettings } from '../../js/views/settings.js';
 import { createSyncIndicator, syncStatusText, pendingText, syncTone } from '../../js/ui/sync-status.js';
 import { canResolveDuplicates, setSyncRole } from '../../js/ui/sync-gate.js';
@@ -137,6 +137,7 @@ test('sync tab (off): the exact copy, the privacy note; create without a server 
     assert(adv.open, 'opened to ask for the server');
     assert(!panel.querySelector('[data-server-hint]').hidden, 'hint shown');
     assertEqual(panel.querySelector('[data-server-hint]').textContent, 'أدخل عنوان خادم المزامنة');
+    assertEqual(panel.querySelector('[data-sync-server]').getAttribute('aria-describedby'), panel.querySelector('[data-server-hint]').id, 'the hint is announced with the field');
     assert(!openModal(), 'no dialog without a server');
     // The server entered is remembered on this device (never in backups).
     const input = panel.querySelector('[data-sync-server]');
@@ -196,7 +197,11 @@ test('sync tab (creating): name required; the recovery sheet comes as soon as th
     assertEqual(seen.length, 0);
     field.value = 'جوال الإمام';
     dlg.querySelector('[data-action="create"]').click();
+    await sleep(5);
     await waitFor(() => dlg.querySelector('[data-recovery]'), 'recovery sheet before the upload ends');
+    await sleep(80);
+    assert(dlg.contains(document.activeElement) && document.activeElement !== document.body, 'focus stays in the dialog across steps');
+    assertEqual(document.activeElement.dataset.action, 'saved', 'focus on «تم الحفظ»');
     assertEqual(seen[0], [SERVER, 'جوال الإمام']);
     assertEqual(dlg.querySelector('.modal-title').textContent, 'احفظ رمز الاسترداد');
     assert(dlg.textContent.includes('إن ضاع هذا الجوال، هذا الرمز يعيد لك التحكم في مزامنة المسجد. من يملكه يتحكم فيها — احفظه في مكان آمن.'), 'sheet text');
@@ -500,6 +505,110 @@ test('scan view: a sync code shown to the attendance camera records nothing and 
     assert(banner.classList.contains('is-info') && !banner.classList.contains('is-error'), 'an info banner, not an error');
     assertEqual(banner.querySelector('.scan-banner-text').textContent, 'هذا رمز انضمام للمزامنة — افتحه من الإعدادات ← المزامنة');
     assertEqual(SYNC_CODE_TEXT, 'هذا رمز انضمام للمزامنة — افتحه من الإعدادات ← المزامنة');
+  } finally {
+    for (const f of takeCleanups().reverse()) await f();
+    root.remove();
+    repo.closeRepo();
+    await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
+  }
+});
+
+// ---------- fix round 1 ----------
+
+test('sync dot (r1 #1): the role is read from the stored state before sync starts (status still off)', async () => {
+  const api = stubApi({ state: MEMBER }); // status 'off': startSync has not published yet
+  setSyncRole(null);
+  const ind = createSyncIndicator({ api, now: () => NOW });
+  try {
+    await ind.ready;
+    assert(!canResolveDuplicates(), 'a member at launch cannot resolve duplicates');
+    api.state = null;
+    api.emit({ state: 'off' });
+    await waitFor(() => canResolveDuplicates(), 'sync off again');
+  } finally { ind.destroy(); setSyncRole(null); }
+});
+
+test('sync tab (r1 #2): an upload that did not finish never says «تم رفع البيانات»', async () => {
+  assertEqual(uploadOutcome({ error: null, pending: 0 }), '');
+  assertEqual(uploadOutcome({ error: 'offline', pending: 4 }), 'لا يوجد إنترنت — ستتم المزامنة تلقائياً لاحقاً');
+  assertEqual(uploadOutcome({ error: 'unreachable', pending: 4 }), 'لا يوجد إنترنت — ستتم المزامنة تلقائياً لاحقاً');
+  assertEqual(uploadOutcome({ error: 'rate_limited', pending: 4 }), UPLOAD_INCOMPLETE);
+  assertEqual(uploadOutcome({ error: null, pending: 2 }), UPLOAD_INCOMPLETE);
+  assertEqual(UPLOAD_INCOMPLETE, 'لم يكتمل الرفع — ستتم المحاولة تلقائياً');
+  const api = stubApi({
+    defaultServer: SERVER,
+    async createGroup({ deviceName, onProgress }) {
+      api.state = { ...MAIN, deviceName };
+      onProgress({ phase: 'ready', recoveryCode: RECOVERY });
+      onProgress({ phase: 'upload', done: 0, total: 10 });
+      api.emit({ state: 'error', error: 'offline', pending: 10 });
+      return { recoveryCode: RECOVERY };
+    },
+  });
+  await withPanel(api, async (panel) => {
+    document.getElementById('toasts')?.replaceChildren();
+    panel.querySelector('[data-act="sync-create"]').click();
+    const dlg = await waitFor(openModal, 'create dialog');
+    dlg.querySelector('[data-sync-name]').value = 'جوال الإمام';
+    dlg.querySelector('[data-action="create"]').click();
+    const prog = await waitFor(() => dlg.querySelector('[data-sync-progress].is-incomplete'), 'incomplete upload');
+    assertEqual(prog.querySelector('.sync-progress-label').textContent, 'لا يوجد إنترنت — ستتم المزامنة تلقائياً لاحقاً');
+    assert(!prog.classList.contains('is-done'), 'not done');
+    assert(!dlg.textContent.includes('تم رفع البيانات'), 'no success line');
+    const toasts = document.getElementById('toasts').textContent;
+    assert(toasts.includes('لا يوجد إنترنت') && !toasts.includes('تم إنشاء مزامنة المسجد'), `no success toast: ${toasts}`);
+  });
+});
+
+test('sync tab (r1 #4): a camera that starts after the switch to manual entry is stopped, and its codes ignored', async () => {
+  let onText = null, stopped = 0, release;
+  const late = new Promise((r) => { release = r; });
+  const api = stubApi({
+    startScanner: async (video, fn) => { onText = fn; await late; return { stop() { stopped++; } }; },
+  });
+  await withPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-join"]').click();
+    const dlg = await waitFor(openModal, 'scanner dialog');
+    await waitFor(() => onText, 'camera asked');
+    dlg.querySelector('[data-action="paste"]').click();
+    await waitFor(() => dlg.querySelector('[data-sync-paste]'), 'paste step');
+    release();
+    await waitFor(() => stopped === 1, 'the late camera is stopped');
+    onText(invite(NOW + 600_000));
+    await sleep(30);
+    assert(dlg.querySelector('[data-sync-paste]') && !dlg.querySelector('[data-sync-name]'), 'a late decode does not leave the paste step');
+  });
+});
+
+test('sync tab (r1 #7): a server refused as invalid is shown under the server field, not the name', async () => {
+  const api = stubApi({
+    async createGroup() { throw Object.assign(new Error(LIFECYCLE_TEXT.bad_server), { code: 'bad_server' }); },
+  });
+  await withPanel(api, async (panel) => {
+    const input = panel.querySelector('[data-sync-server]');
+    input.value = 'https://x';
+    panel.querySelector('[data-act="sync-create"]').click();
+    const dlg = await waitFor(openModal, 'create dialog');
+    dlg.querySelector('[data-sync-name]').value = 'أ';
+    dlg.querySelector('[data-action="create"]').click();
+    await waitFor(() => !openModal(), 'dialog closed');
+    const err = panel.querySelector(`#${input.getAttribute('aria-describedby')}`);
+    assert(err && !err.hidden && err.textContent === LIFECYCLE_TEXT.bad_server, 'error under the server field');
+    assert(panel.querySelector('details.sync-advanced').open, 'advanced options open');
+    assertEqual(input.getAttribute('aria-invalid'), '');
+  });
+});
+
+test('settings tabs (r1 #3): «المنشورات» keeps its name (no short label)', async () => {
+  const name = 'sync-ui-tabs-' + crypto.randomUUID();
+  await repo.initRepo(name);
+  const root = document.createElement('div');
+  document.body.append(root);
+  try {
+    await renderSettings(root, {});
+    const posts = root.querySelector('[data-settings-tab="posts"]');
+    assertEqual(posts.textContent.trim(), 'المنشورات');
+    assert(!posts.querySelector('.tab-short'), 'no short form');
   } finally {
     for (const f of takeCleanups().reverse()) await f();
     root.remove();

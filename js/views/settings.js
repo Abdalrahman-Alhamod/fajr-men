@@ -117,7 +117,7 @@ function cardTitle(iconName, text) {
 // Settings tabs: general, posts (shared images and WhatsApp), photos and cards, data, sync (views/settings-sync.js).
 const SETTINGS_TABS = [
   { id: 'general', label: 'عام', icon: 'settings' },
-  { id: 'posts', label: 'المنشورات', short: 'النشر', icon: 'share' },
+  { id: 'posts', label: 'المنشورات', icon: 'share' },
   { id: 'cards', label: 'الصور والبطاقات', short: 'البطاقات', icon: 'qr' },
   { id: 'data', label: 'البيانات', icon: 'database' },
   { id: 'sync', label: 'المزامنة', icon: 'sync' },

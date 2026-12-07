@@ -1491,7 +1491,14 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .settings-panel[hidden] { display: none; }
 .settings-tabs .tab-short { display: none; }
 @media (max-width: 520px) { .settings-tabs .tab-long { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); } .settings-tabs .tab-short { display: inline; } }
-@media (max-width: 420px) { .settings-tabs > button .icon { display: none; } .settings-tabs > button { font-size: .875rem; padding-inline: 4px; } }
+/* Five tabs on a phone: no icons, buttons sized by their labels, never cut («المنشورات» stays whole, down to 320 px). */
+@media (max-width: 600px) {
+  .settings-tabs > button .icon { display: none; }
+  .settings-tabs > button { flex: 1 0 auto; min-width: 44px; padding-inline: 6px; }
+  .settings-tabs > button > span:not(.tab-long) { overflow: visible; }
+}
+@media (max-width: 420px) { .settings-tabs > button { font-size: .875rem; padding-inline: 4px; } }
+@media (max-width: 340px) { .settings-tabs > button { font-size: .8125rem; padding-inline: 2px; } }
 @media (min-width: 900px) { .settings-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; } .settings-tabs { max-width: 720px; } }
 .settings-title { display: flex; align-items: center; gap: 10px; }
 .settings-hint { margin-block-start: -10px; }

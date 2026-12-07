@@ -228,6 +228,7 @@ async function boot() {
   await maybeSeed();
   // The header dot (hidden while sync is off); sync itself starts once the first view is on screen.
   syncIndicator = createSyncIndicator();
+  await syncIndicator.ready; // the duplicates gate knows this device's role before the first view reads it
   applyTheme();
   await renderBrand();
   renderNav();

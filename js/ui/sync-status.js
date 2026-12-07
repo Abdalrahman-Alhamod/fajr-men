@@ -74,7 +74,8 @@ const realApi = { syncStatus: sync.syncStatus, onSyncStatus: sync.onSyncStatus, 
  * keeps the duplicates gate's role current.
  * @param {{api?: {syncStatus: () => SyncStatus, onSyncStatus: (fn: (s: SyncStatus) => void) => () => void,
  *   getSyncState: () => Promise<any>}, now?: () => number}} [opts]
- * @returns {{el: HTMLElement, paint: () => void, destroy: () => void}}
+ * @returns {{el: HTMLElement, paint: () => void, ready: Promise<void>, destroy: () => void}} `ready`: the role is
+ *   known (await it before the first view, which reads the duplicates gate once)
  */
 export function createSyncIndicator({ api = realApi, now = () => Date.now() } = {}) {
   const dot = h('span', { class: 'sync-dot', 'aria-hidden': 'true' });
@@ -93,8 +94,9 @@ export function createSyncIndicator({ api = realApi, now = () => Date.now() } = 
   };
   const learnRole = async () => {
     const seq = ++roleSeq;
+    // Always the stored state (null = off): before startSync's first status the status still says 'off'.
     let role = null;
-    if (status.state !== 'off') { try { role = (await api.getSyncState())?.role ?? null; } catch (_) { /* closed */ } }
+    try { role = (await api.getSyncState())?.role ?? null; } catch (_) { /* closed */ }
     if (seq === roleSeq) setSyncRole(role);
   };
   const off = api.onSyncStatus((s) => {
@@ -105,6 +107,6 @@ export function createSyncIndicator({ api = realApi, now = () => Date.now() } = 
   });
   const timer = setInterval(paint, 30_000);
   paint();
-  learnRole();
-  return { el, paint, destroy: () => { off(); clearInterval(timer); } };
+  const ready = learnRole();
+  return { el, paint, ready, destroy: () => { off(); clearInterval(timer); } };
 }

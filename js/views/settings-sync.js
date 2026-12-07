@@ -70,6 +70,21 @@ export const TEXT = Object.freeze({
   uploading: 'جارٍ رفع البيانات…',
 });
 
+export const UPLOAD_INCOMPLETE = 'لم يكتمل الرفع — ستتم المحاولة تلقائياً';
+
+/**
+ * After a create or join: '' when this phone's data is all sent, else what to say (the engine retries by itself).
+ * @param {{error: string|null, pending: number}} s the sync status after the first upload
+ * @returns {string}
+ */
+export function uploadOutcome(s) {
+  if (!s) return '';
+  if (s.error === 'offline' || s.error === 'unreachable') return SYNC_TEXT.offline;
+  if (s.error === 'too_large') return SYNC_TEXT.tooLarge;
+  if (s.error || s.pending > 0) return UPLOAD_INCOMPLETE;
+  return '';
+}
+
 const pad2 = (n) => String(n).padStart(2, '0');
 /** «٩:٣٢» from milliseconds left. */
 export function countdownText(ms) {
@@ -120,7 +135,13 @@ function uploadProgress() {
       label.textContent = `${TEXT.uploading} ${toArabicDigits(pct)}٪`;
       bar.style.inlineSize = `${pct}%`;
     },
-    finish() {
+    /** The upload is over: «تم رفع البيانات», or why it is not complete (`incomplete`: the message). */
+    finish(incomplete = '') {
+      if (incomplete) {
+        label.textContent = incomplete;
+        el.classList.add('is-incomplete');
+        return;
+      }
       label.textContent = 'تم رفع البيانات';
       bar.style.inlineSize = '100%';
       el.classList.add('is-done');
@@ -156,9 +177,12 @@ p{max-width:150mm;margin:12px auto;line-height:1.7}.code{direction:ltr;font-fami
   doc.close();
   doc.querySelector('.code').textContent = groups;
   const win = frame.contentWindow;
-  const cleanup = () => setTimeout(() => frame.remove(), 1000);
-  win.addEventListener('afterprint', cleanup);
-  setTimeout(() => { try { win.focus(); win.print(); } catch (_) { /* blocked */ } cleanup(); }, 50);
+  // The frame stays until the print dialog is done ('afterprint'), or a minute at most.
+  let gone = false;
+  const cleanup = () => { if (!gone) { gone = true; frame.remove(); } };
+  win.addEventListener('afterprint', () => setTimeout(cleanup, 500));
+  setTimeout(cleanup, 60_000);
+  setTimeout(() => { try { win.focus(); win.print(); } catch (_) { cleanup(); } }, 50);
 }
 
 /**
@@ -211,7 +235,7 @@ function progressHandlers(dlg) {
       }
     },
     get sheet() { return sheet; },
-    finish() { prog.finish(); },
+    finish(incomplete) { prog.finish(incomplete); },
   };
 }
 
@@ -229,8 +253,11 @@ function stepDialog(title, onClose) {
     step(newTitle, ...nodes) {
       if (newTitle && dialog) dialog.querySelector('.modal-title').textContent = newTitle;
       mount(body, ...nodes);
-      const first = body.querySelector('input, textarea, [data-action="saved"], .modal-actions .btn-primary');
-      if (first) setTimeout(() => first.focus(), 30);
+      // Focus never stays on a node the step removed: the first field, else the main button, else any button, else
+      // the dialog itself.
+      const first = body.querySelector('input, textarea, [data-action="saved"], .modal-actions .btn-primary')
+        || body.querySelector('.modal-actions .btn') || dialog;
+      if (first) setTimeout(() => { if (first.isConnected) first.focus(); }, 30);
     },
     close(v) { closeFn?.(v); },
     get open() { return !!dialog && dialog.isConnected && !dialog.closest('.is-leaving'); },
@@ -309,8 +336,14 @@ export function syncPanel() {
       id: serverId, class: 'input input-ltr', type: 'url', dir: 'ltr', inputmode: 'url', autocomplete: 'off',
       spellcheck: 'false', value: saved || api.defaultServer || '', placeholder: 'https://', 'data-sync-server': '',
     });
-    const serverHint = h('span', { class: 'field-hint', hidden: true, 'data-server-hint': '' }, TEXT.serverHint);
-    const serverError = h('span', { class: 'field-error', role: 'alert', hidden: true });
+    const serverHint = h('span', { class: 'field-hint', id: `${serverId}-hint`, hidden: true, 'data-server-hint': '' }, TEXT.serverHint);
+    const serverError = h('span', { class: 'field-error', id: `${serverId}-err`, role: 'alert', hidden: true });
+    // The input is described by whichever of the hint and the error is shown.
+    const describe = () => {
+      const ids = [!serverHint.hidden && serverHint.id, !serverError.hidden && serverError.id].filter(Boolean).join(' ');
+      if (ids) serverInput.setAttribute('aria-describedby', ids); else serverInput.removeAttribute('aria-describedby');
+      serverInput.toggleAttribute('aria-invalid', !serverError.hidden);
+    };
     const serverField = h('div', { class: 'field' }, h('label', { class: 'field-label', for: serverId }, TEXT.server), serverInput, serverHint, serverError);
     const advanced = h('details', { class: 'sync-advanced' },
       h('summary', { class: 'tpl-summary' }, h('span', { class: 'tpl-title' }, TEXT.advanced), h('span', { class: 'row-chevron tpl-chevron', 'aria-hidden': 'true' }, icon('forward', 18))),
@@ -318,12 +351,13 @@ export function syncPanel() {
     const saveServer = () => {
       const v = serverInput.value.trim();
       serverError.hidden = true;
+      describe();
       if (v === saved) return;
       saved = v;
       saveSettings({ syncServer: v }).catch(() => {});
     };
     serverInput.addEventListener('change', saveServer);
-    serverInput.addEventListener('input', () => { serverHint.hidden = true; serverError.hidden = true; });
+    serverInput.addEventListener('input', () => { serverHint.hidden = true; serverError.hidden = true; describe(); });
 
     const removed = status.error === 'removed'
       ? h('div', { class: 'notice notice-warn sync-note', role: 'status', 'data-sync-removed': '' },
@@ -336,6 +370,7 @@ export function syncPanel() {
       if (!server) {
         advanced.open = true;
         serverHint.hidden = false;
+        describe();
         serverInput.focus();
         return;
       }
@@ -343,11 +378,18 @@ export function syncPanel() {
         advanced.open = true;
         serverError.textContent = sync.LIFECYCLE_TEXT.bad_server;
         serverError.hidden = false;
+        describe();
         serverInput.focus();
         return;
       }
       saveServer();
-      createFlow(server);
+      createFlow(server, (msg) => {
+        advanced.open = true;
+        serverError.textContent = msg;
+        serverError.hidden = false;
+        describe();
+        serverInput.focus();
+      });
     }
 
     return [h('div', { class: 'card sync-card' },
@@ -362,7 +404,8 @@ export function syncPanel() {
       privacyNote())];
   }
 
-  function createFlow(server) {
+  /** @param {string} server @param {(msg: string) => void} onBadServer the server refused (shown under its field) */
+  function createFlow(server, onBadServer) {
     const ctl = new AbortController();
     let running = false;
     const dlg = stepDialog(TEXT.create, () => { if (running) ctl.abort(); });
@@ -388,14 +431,16 @@ export function syncPanel() {
           },
         });
         running = false;
-        handlers.finish();
+        const incomplete = uploadOutcome(api.syncStatus());
+        handlers.finish(incomplete);
         if (!handlers.sheet && dlg.open) dlg.close('done');
-        toast('تم إنشاء مزامنة المسجد', 'success');
+        if (incomplete) toast(incomplete, 'warn'); else toast('تم إنشاء مزامنة المسجد', 'success');
       } catch (err) {
         running = false;
         if (err?.code === 'aborted') return;
         if (!dlg.open) { toast(err?.message || sync.LIFECYCLE_TEXT.other, 'error'); return; }
         if (err?.code === 'duplicates' || err?.code === 'already_synced') { dlg.close(null); toast(err.message, 'error'); return; }
+        if (err?.code === 'bad_server') { dlg.close(null); onBadServer(err.message); return; }
         askName(err?.message || sync.LIFECYCLE_TEXT.other);
       }
       draw();
@@ -405,7 +450,10 @@ export function syncPanel() {
 
   function joinFlow(mode) {
     let scanner = null;
-    const stopScan = () => { if (scanner) { scanner.stop(); scanner = null; } };
+    // Each scan step gets a token; leaving the step (paste, name, close) clears it, so a camera that starts late, or
+    // a code decoded after the switch, is stopped or ignored.
+    let scanToken = 0;
+    const stopScan = () => { scanToken++; if (scanner) { scanner.stop(); scanner = null; } };
     const dlg = stepDialog(TEXT.joinScan, stopScan);
     let alive = true;
     dlg.promise.then(() => { alive = false; stopScan(); });
@@ -419,23 +467,24 @@ export function syncPanel() {
         msg,
         actions(btn('إلغاء', 'cancel', 'ghost', () => dlg.close(null)), btn(TEXT.joinPaste, 'paste', null, () => { stopScan(); pasteStep(); })));
       let last = '';
-      let found = false; // a code was accepted (maybe before the camera promise settled)
-      Promise.resolve().then(() => api.startScanner(video, (text) => {
-        if (!alive || found || text === last) return;
+      const token = ++scanToken;
+      const current = () => alive && token === scanToken;
+      Promise.resolve().then(() => (current() ? api.startScanner(video, (text) => {
+        if (!current() || text === last) return;
         last = text;
         const code = isSyncCodeText(text) ? parseSyncCode(text) : null;
         if (!code) { msg.textContent = isSyncCodeText(text) ? sync.LIFECYCLE_TEXT.invalid_code : TEXT.notJoinCode; msg.classList.add('is-error'); return; }
-        found = true;
         stopScan();
         nameStep(text);
-      })).then((s) => { if (alive && !found) scanner = s; else s?.stop(); }, () => {
-        if (!alive) return;
+      }) : null)).then((s) => { if (current()) scanner = s; else s?.stop(); }, () => {
+        if (!current()) return;
         msg.textContent = 'تعذّر تشغيل الكاميرا — يمكنك إدخال الرمز يدوياً';
         msg.classList.add('is-error');
       });
     }
 
     function pasteStep(err) {
+      stopScan();
       const id = `sync-paste-${++uid}`;
       const area = h('textarea', { id, class: 'input input-ltr sync-paste', dir: 'ltr', rows: '4', autocomplete: 'off', spellcheck: 'false', 'data-sync-paste': '' });
       const error = h('span', { class: 'field-error', role: 'alert', hidden: !err }, err || '');
@@ -454,6 +503,7 @@ export function syncPanel() {
     }
 
     function nameStep(text, err) {
+      stopScan();
       const name = nameField();
       dlg.step('انضمام إلى مزامنة المسجد', h('form', {
         class: 'sync-form',
@@ -471,9 +521,10 @@ export function syncPanel() {
       dlg.step('انضمام إلى مزامنة المسجد', h('p', { class: 'sync-wait', role: 'status' }, h('span', { class: 'scan-spinner', 'aria-hidden': 'true' }), 'جارٍ الانضمام…'));
       try {
         await api.joinWithCode(text, { deviceName, onProgress: (p) => { if (dlg.open) handlers.onProgress(p); } });
-        handlers.finish();
+        const incomplete = uploadOutcome(api.syncStatus());
+        handlers.finish(incomplete);
         if (!handlers.sheet && dlg.open) dlg.close('done');
-        toast('تم الانضمام إلى مزامنة المسجد', 'success');
+        if (incomplete) toast(incomplete, 'warn'); else toast('تم الانضمام إلى مزامنة المسجد', 'success');
       } catch (err) {
         const msg = err?.message || sync.LIFECYCLE_TEXT.other;
         if (!dlg.open) toast(msg, 'error');
