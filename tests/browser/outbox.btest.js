@@ -490,3 +490,87 @@ test('outbox: with sync off, a merged tombstone whose survivor is missing is sti
     assertEqual([st.deleted, st.mergedInto], [false, null]);
   } finally { await cleanup(); }
 });
+
+test('outbox: a merge restore re-stamps what it added or changed, so the pushed day and student beat the server rows (r1 #1)', async () => {
+  try {
+    await fresh();
+    await syncOn();
+    const a = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    const d = addDays(todayYmd(), -1);
+    await repo.markPresent(a.id, d, 'manual');
+    const prevDay = await repo.readForPush(`day:${d}`);
+    const prevStudent = await repo.readForPush(`student:${a.id}`);
+    await repo.ackOutbox(await repo.listOutbox());
+    // An old backup: another student present on the same date, and a newer edit of A — both with old stamps.
+    const file = await repo.exportBackup();
+    const b = { ...file.students[0], id: 'BBBBBB', name: 'بلال', createdAt: 3, updatedAt: 5 };
+    file.students = [{ ...file.students[0], name: 'أحمد علي', updatedAt: prevStudent.updatedAt + 1 }, b];
+    file.attendance = [...file.attendance, { id: `BBBBBB_${d}`, studentId: 'BBBBBB', date: d, time: '', method: 'manual',
+      deviceId: 'old', createdAt: 6, updatedAt: 6, deleted: false }];
+    await repo.importBackup(file, 'merge');
+    const day = await repo.readForPush(`day:${d}`);
+    assert(day.updatedAt > prevDay.updatedAt, 'the day beats its previous server row');
+    assert(day.payload.entries.BBBBBB.updatedAt > prevDay.updatedAt, 'the restored entry is re-stamped');
+    assertEqual(day.payload.entries[a.id].updatedAt, prevDay.updatedAt, 'an unchanged entry keeps its stamp');
+    const st = await repo.readForPush(`student:${a.id}`);
+    assertEqual(st.payload.name, 'أحمد علي');
+    assert(st.updatedAt > prevStudent.updatedAt + 1, 'the file-winning student is re-stamped');
+    assert((await repo.readForPush('student:BBBBBB')).updatedAt > 5, 'an added student too');
+    const keys = await keysOf();
+    for (const k of [`day:${d}`, `student:${a.id}`, 'student:BBBBBB']) assert(keys.includes(k), k);
+  } finally { await cleanup(); }
+});
+
+test('outbox: a photo stored before photoAt existed is versioned by the student updatedAt (r1 #2)', async () => {
+  try {
+    const name = await fresh();
+    const st = await repo.createStudent({ name: 'أحمد', photo: photoBlob() });
+    repo.closeRepo();
+    const d = await openDb(name);
+    await withTx(d, ['students'], 'readwrite', (t) => {
+      const { photoAt: _a, ...legacy } = st;
+      return req(t.objectStore('students').put({ ...legacy, updatedAt: st.updatedAt + 50 }));
+    });
+    d.close();
+    await repo.initRepo(name);
+    await syncOn();
+    const p = await repo.readForPush(`photo:${st.id}`);
+    assertEqual([p.updatedAt, p.payload.photoAt], [st.updatedAt + 50, st.updatedAt + 50]);
+    // An older pulled photo loses to it (and the local one is sent back).
+    await repo.applyRemote([{ kind: 'photo', id: st.id, payload: { id: st.id, photoAt: st.updatedAt, dataUrl: null } }]);
+    assert((await repo.getStudent(st.id)).photo instanceof Blob, 'local photo kept');
+    assertEqual(await keysOf(), [`photo:${st.id}`]);
+  } finally { await cleanup(); }
+});
+
+test('outbox: leaving a group clears the settings stamps and the photos waiting for their student (r1 #3)', async () => {
+  try {
+    const name = await fresh();
+    await syncOn();
+    await repo.saveSettings({ mosqueName: 'مسجد' });
+    await repo.applyRemote([{ kind: 'photo', id: 'CCCCCC', payload: { id: 'CCCCCC', photoAt: 50, dataUrl: JPG_URL } }]);
+    await repo.setSyncState(null);
+    const keys = (await rawAll(name, 'meta')).map((r) => r.key);
+    assert(!keys.includes('stamps'), 'stamps cleared');
+    assert(!keys.some((k) => k.startsWith('pending-photo:')), 'pending photos cleared');
+    await syncOn({ group: 'G2' });
+    assertEqual((await repo.readForPush('setting:mosqueName')).updatedAt, 1, 'the next group\'s value wins');
+    assertEqual((await repo.getSettings()).mosqueName, 'مسجد', 'local data kept');
+  } finally { await cleanup(); }
+});
+
+test('outbox: a member merge restore keeps the local resetAt; an unchanged restore stamps no setting (r1 #4)', async () => {
+  try {
+    const name = await fresh();
+    const st = await repo.createStudent({ name: 'أحمد', registeredOn: '2026-01-01' });
+    await repo.markPresent(st.id, addDays(todayYmd(), -1), 'manual');
+    const file = await repo.exportBackup();
+    await syncOn({ role: 'member' });
+    await repo.importBackup({ ...file, settings: { ...file.settings, resetAt: Date.now() + 1000 } }, 'merge');
+    assertEqual((await repo.getSettings()).resetAt, null, 'the file\'s reset is ignored on a member');
+    assertEqual((await repo.listAttendance()).length, 1, 'attendance kept');
+    assert(!(await keysOf()).includes('reset:'), 'no reset pushed');
+    const stamps = (await rawAll(name, 'meta')).find((r) => r.key === 'stamps');
+    assertEqual(Object.keys(stamps?.settings || {}), [], 'nothing changed: no setting stamped');
+  } finally { await cleanup(); }
+});

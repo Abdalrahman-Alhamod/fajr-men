@@ -51,6 +51,9 @@ const parseKey = (key) => {
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v) => (Number.isFinite(v) ? v : 0);
 const stripPhoto = ({ photo: _p, photoAt: _a, ...rest }) => rest;
+// The version of a student's photo: `photoAt`, or for a photo stored before v2 (no photoAt) the student's
+// updatedAt, the latest the photo can have changed. 0: never had a photo.
+const photoStamp = (st) => (st.photoAt != null ? num(st.photoAt) : st.photo instanceof Blob ? num(st.updatedAt) : 0);
 const same = (a, b) => canonical(a) === canonical(b);
 
 // ---------- state and outbox ----------
@@ -67,8 +70,8 @@ export async function getSyncState() {
 }
 
 /**
- * Change the sync state (a patch merged into the stored one), or remove it with null: sync stops and the outbox is
- * cleared (local data, clock and settings stamps are kept).
+ * Change the sync state (a patch merged into the stored one), or remove it with null: sync stops, the outbox, the
+ * settings stamps and the photos waiting for their student are cleared (local data and the clock are kept).
  * @param {Partial<import('../types.js').SyncState>|null} patch
  * @returns {Promise<void>}
  */
@@ -78,6 +81,9 @@ export async function setSyncState(patch) {
     if (patch === null) {
       await req(meta.delete('sync'));
       await req(t.objectStore('outbox').clear());
+      // Settings stamps and waiting photos belong to the group left: kept, they would beat a new group's values.
+      await req(meta.delete('stamps'));
+      await req(meta.delete(IDBKeyRange.bound(PENDING_PHOTO, PENDING_PHOTO + '\uffff')));
       return false;
     }
     const cur = await req(meta.get('sync'));
@@ -147,7 +153,7 @@ export async function readForPush(key) {
       if (!st) return null;
       if (kind === 'student') return { kind, id, updatedAt: st.updatedAt, payload: stripPhoto(st) };
       if (!(st.photo instanceof Blob) && st.photoAt == null) return null;
-      const photoAt = Math.max(1, num(st.photoAt));
+      const photoAt = Math.max(1, photoStamp(st));
       return { kind, id, updatedAt: photoAt, payload: { id, photoAt, dataUrl: st.photo instanceof Blob ? st.photo : null } };
     }
     if (kind === 'day') {
@@ -248,7 +254,7 @@ async function tieUrls(items) {
     const out = [];
     for (const it of photos) {
       const st = await req(t.objectStore('students').get(it.id));
-      if (st && st.photo instanceof Blob && num(st.photoAt) === it.rec.photoAt) out.push([it.key, st.photoAt, st.photo]);
+      if (st && st.photo instanceof Blob && photoStamp(st) === it.rec.photoAt) out.push([it.key, photoStamp(st), st.photo]);
     }
     if (logo) {
       const at = (await I.stampsIn(t)).settings.mosqueLogo;
@@ -399,7 +405,7 @@ export async function applyRemote(items) {
         const has = cur.photo instanceof Blob;
         const tie = urls.get(it.key);
         const local = has || cur.photoAt != null
-          ? { id: it.id, photoAt: num(cur.photoAt), dataUrl: !has ? null : tie && tie.at === cur.photoAt ? tie.url : '' }
+          ? { id: it.id, photoAt: photoStamp(cur), dataUrl: !has ? null : tie && tie.at === photoStamp(cur) ? tie.url : '' }
           : null;
         if (joinPhoto(it.rec, local) === it.rec) {
           if (local && same(local, it.rec)) continue;

@@ -182,9 +182,10 @@ async function stampsIn(t) {
 // a Blob is replaced, never edited). Nothing happens with sync off.
 async function stampSettingsIn(t, s, before, after) {
   if (!s.on) return;
+  const norm = (k, v) => (k === 'messageTemplates' ? cleanTemplates(v) : k === 'socialLinks' ? cleanSocialLinks(v) : v);
   const changed = SYNC_SETTING_KEYS.filter((k) => (k === 'mosqueLogo'
     ? (before[k] ?? null) !== (after[k] ?? null)
-    : canonical(before[k]) !== canonical(after[k])));
+    : canonical(norm(k, before[k])) !== canonical(norm(k, after[k]))));
   if (!changed.length) return;
   const stamps = await stampsIn(t);
   const at = s.stamp(Date.now());
@@ -954,7 +955,7 @@ function importTx(mode, incomingStudents, incomingAttendance, fileSettings, file
     const local = await readSettingsIn(t);
     const studentsStore = t.objectStore('students');
     const attStore = t.objectStore('attendance');
-    let students, attendance, settings, stats;
+    let students, attendance, settings, stats, before = null;
 
     if (mode === 'replace') {
       students = incomingStudents;
@@ -967,15 +968,15 @@ function importTx(mode, incomingStudents, incomingAttendance, fileSettings, file
       settings.socialLinks = cleanSocialLinks(settings.socialLinks);
       stats = { studentsAdded: students.length, studentsUpdated: 0, attendanceAdded: attendance.length, attendanceUpdated: 0 };
     } else {
+      before = { students: await req(studentsStore.getAll()), attendance: await req(attStore.getAll()) };
+      // A member device never resets the group (main only): the file's resetAt is ignored there.
+      const member = sync.on && sync.state.role === 'member';
       const merged = mergeData(
-        {
-          students: await req(studentsStore.getAll()),
-          attendance: await req(attStore.getAll()),
-          resetAt: local.resetAt,
-        },
-        { students: incomingStudents, attendance: incomingAttendance, resetAt: fileSettings.resetAt ?? null },
+        { ...before, resetAt: local.resetAt },
+        { students: incomingStudents, attendance: incomingAttendance, resetAt: member ? local.resetAt : fileSettings.resetAt ?? null },
       );
       ({ students, attendance, stats } = merged);
+      if (sync.on) restampMerged(sync, before, students, attendance);
       // Merge keeps this device's identity; the file's logo only fills in a missing one.
       settings = { ...local, resetAt: merged.resetAt, mosqueLogo: local.mosqueLogo instanceof Blob ? local.mosqueLogo : fileLogo };
       // WhatsApp settings: this device's choices win; the file fills in what is not set here.
@@ -1003,6 +1004,29 @@ function importTx(mode, incomingStudents, incomingAttendance, fileSettings, file
     await sync.done();
     return stats;
   });
+}
+
+// A merge restore keeps the file's stamps, which are older than what the group has seen: pushed as they are, the
+// server would keep its rows and the other devices would never get what the file brought. So every student,
+// photo and attendance record the merge added or changed (relative to this device) takes one new clock stamp.
+// Photos are compared by presence and size (a Blob cannot be read inside the transaction).
+function restampMerged(sync, before, students, attendance) {
+  const strip = ({ photo: _p, photoAt: _a, ...rest }) => rest;
+  const size = (st) => (st && st.photo instanceof Blob ? st.photo.size : -1);
+  let at = 0;
+  const stamp = () => (at ||= sync.stamp(Date.now()));
+  const oldStudents = new Map(before.students.map((x) => [x.id, x]));
+  for (const st of students) {
+    const old = oldStudents.get(st.id);
+    if (!old || canonical(strip(old)) !== canonical(strip(st))) st.updatedAt = stamp();
+    if (size(old) !== size(st)) st.photoAt = stamp();
+    else if (old && old.photoAt != null) st.photoAt = old.photoAt;
+  }
+  const oldAtt = new Map(before.attendance.map((r) => [r.id, r]));
+  for (const r of attendance) {
+    const old = oldAtt.get(r.id);
+    if (!old || canonical(old) !== canonical(r)) r.updatedAt = stamp();
+  }
 }
 
 // ---------- storage ----------
