@@ -121,6 +121,9 @@ async function launch({ flags = [] } = {}) {
   ]);
   await send('Runtime.enable');
   await send('Page.enable');
+  // The page always counts as focused: a headless window can lose OS focus (e.g. after a download), and then
+  // :focus styles stop applying although document.activeElement is right.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await send('Log.enable');
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
 
@@ -1488,10 +1491,15 @@ async function phaseA11y() {
           await b.settled();
           check(`a11y ${conf.name} keyboard ${hash}: focus moves to the view after navigation`, await b.evaluate(`document.activeElement?.id === 'view'`));
           await b.evaluate(`document.querySelector('.skip-link').focus(); true`);
-          await sleep(400); // it slides in
-          const skip = await b.evaluate(`(() => { const a = document.querySelector('.skip-link'); const r = a.getBoundingClientRect(); const s = getComputedStyle(a);
-            const out = { visible: r.top >= 0 && r.bottom <= innerHeight && r.width > 0, ring: s.outlineStyle !== 'none' || s.boxShadow !== 'none', target: a.getAttribute('href') };
-            document.getElementById('view').focus(); return out; })()`);
+          // It slides in; on a busy page (the honor board drawing) the slide can take longer, so wait up to 3 s.
+          let skip = null;
+          for (let i = 0; i < 15; i++) {
+            await sleep(200);
+            skip = await b.evaluate(`(() => { const a = document.querySelector('.skip-link'); const r = a.getBoundingClientRect(); const s = getComputedStyle(a);
+              return { visible: r.top >= 0 && r.bottom <= innerHeight && r.width > 0, ring: s.outlineStyle !== 'none' || s.boxShadow !== 'none', target: a.getAttribute('href'), focused: document.activeElement === a, top: Math.round(r.top) }; })()`);
+            if (skip.visible || !skip.focused) break;
+          }
+          await b.evaluate(`document.getElementById('view').focus(); true`);
           check(`a11y ${conf.name} keyboard ${hash}: skip link visible when focused`, skip.visible && skip.target === '#view', JSON.stringify(skip));
           const stops = [];
           for (let i = 0; i < 20; i++) {
