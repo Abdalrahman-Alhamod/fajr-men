@@ -47,6 +47,7 @@ export function newDataKey() {
  * @returns {Promise<{aes: CryptoKey, hmac: CryptoKey}>}
  */
 export async function importKeys(raw) {
+  if (!(raw instanceof Uint8Array) || raw.length !== 32) throw new Error('bad key');
   const subtle = globalThis.crypto.subtle;
   const base = await subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey']);
   const derive = (info, algo, usages) =>

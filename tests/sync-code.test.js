@@ -44,3 +44,12 @@ test('isSyncCodeText; student QR parser ignores sync codes', () => {
   assert.equal(isSyncCodeText(null), false);
   assert.equal(parseStudentQr(code), null);
 });
+
+test('parse tolerates line wraps in the full form; recoveryGroups only takes recovery codes', () => {
+  const p = base();
+  const code = encodeRecovery(p);
+  const wrapped = code.slice(0, 20) + '\n  ' + code.slice(20, 40) + ' \r\n' + code.slice(40);
+  assert.deepEqual(parseSyncCode(wrapped), { type: 'recovery', ...p });
+  assert.throws(() => recoveryGroups(encodeInvite({ ...p, expiresAt: 1 })));
+  assert.throws(() => recoveryGroups('hello'));
+});

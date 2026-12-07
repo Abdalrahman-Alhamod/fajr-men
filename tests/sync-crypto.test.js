@@ -45,3 +45,8 @@ test('keys are non-extractable; helpers behave', async () => {
   assert.deepEqual(b64urlDecode(b64urlEncode(b)), b);
   assert.throws(() => b64urlDecode('a+b'));
 });
+
+test('importKeys requires exactly 32 bytes', async () => {
+  await assert.rejects(importKeys(new Uint8Array(16)), { message: 'bad key' });
+  await assert.rejects(importKeys(new Uint8Array(33)), { message: 'bad key' });
+});

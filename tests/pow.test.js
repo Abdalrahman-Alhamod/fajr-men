@@ -14,3 +14,7 @@ test('solvePow honours an aborted signal', async () => {
   c.abort();
   await assert.rejects(solvePow('x', 30, { signal: c.signal }), { message: 'aborted' });
 });
+
+test('solvePow rejects bad bits', async () => {
+  for (const b of [-1, 33, 1.5, NaN, '8']) await assert.rejects(solvePow('x', b), { message: 'bad bits' });
+});

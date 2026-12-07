@@ -148,10 +148,12 @@ path.
 
 ### 5.2 Encryption
 
-- The data key is AES-GCM 256, raw, generated on the creating device.
+- The data key is 32 random bytes, generated on the creating device.
 - Every synced record is serialised as JSON, then encrypted with a random 96-bit IV. The server stores `iv ||
   ciphertext`.
-- The record key the server sees is `HMAC-SHA256(dataKey, kind + ':' + id)`, base64url. This hides student ids and
+- The AES and HMAC keys are derived from the data key with HKDF-SHA256, an empty salt and info `'fajr-sync aes'`
+  / `'fajr-sync hmac'`. These labels are part of the format and must never change.
+- The record key the server sees is `HMAC-SHA256(hmacKey, kind + ':' + id)`, base64url. This hides student ids and
   dates.
 - **Plaintext metadata the server sees:** group id, the opaque record key, `kind`, `updatedAt` (epoch ms) and the
   byte size. This is accepted. `updatedAt` lets the server keep only the newest version of a record. `kind` lets it

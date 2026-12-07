@@ -35,6 +35,7 @@ export async function checkPow(challenge, nonce, bits) {
  * @throws Error('aborted') when the signal fires
  */
 export async function solvePow(challenge, bits, { signal } = {}) {
+  if (!Number.isInteger(bits) || bits < 0 || bits > 32) throw new Error('bad bits');
   for (let i = 0; ; i++) {
     if (signal?.aborted) throw new Error('aborted');
     const nonce = i.toString(36);

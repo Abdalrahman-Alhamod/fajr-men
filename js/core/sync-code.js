@@ -34,6 +34,7 @@ function serverOk(u) {
  * @returns {string}
  */
 export function recoveryGroups(code) {
+  if (typeof code !== 'string' || !code.startsWith(`${PREFIX}R|`)) throw new Error('not a recovery code');
   const payload = code.slice(PREFIX.length + 2).replace(/-/g, '+').replace(/_/g, '/');
   return payload.match(/.{1,4}/g)?.join('-') ?? '';
 }
@@ -50,7 +51,7 @@ export function parseSyncCode(text) {
   if (t.startsWith(PREFIX)) {
     type = t[PREFIX.length];
     if (t[PREFIX.length + 1] !== '|') return null;
-    payload = t.slice(PREFIX.length + 2);
+    payload = t.slice(PREFIX.length + 2).replace(/\s+/g, '');
   } else {
     // printable recovery form (see recoveryGroups): spaces and dashes are ignored
     if (t.includes('|')) return null;
