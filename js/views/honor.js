@@ -11,6 +11,7 @@ import { fileSafe } from '../ui/share.js';
 import { openSharePages } from '../ui/share-pages.js';
 import { logoUrl, plateClass } from '../ui/brand.js';
 import { waButton } from '../ui/whatsapp-share.js';
+import { ensureSyncedBeforeSend } from '../ui/sync-status.js';
 import { listStudents, listAttendance, getSettings } from '../data/repo.js';
 import { participants, topAttendees } from '../core/honor.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
@@ -59,7 +60,7 @@ export async function render(root, params = {}) {
   const offset = Number(settings.hijriOffset) || 0;
   const calOffset = cal === 'hijri' ? offset : 0;
   const logo = settings.mosqueLogo instanceof Blob ? settings.mosqueLogo : null;
-  const [students, records, logoSrc] = await Promise.all([listStudents(), listAttendance(), logoUrl(logo)]);
+  let [students, records, logoSrc] = await Promise.all([listStudents(), listAttendance(), logoUrl(logo)]);
   const today = todayYmd();
 
   if (TABS.some((t) => t.id === params.tab)) state.tab = params.tab; // deep link: #/honor?tab=top
@@ -72,7 +73,17 @@ export async function render(root, params = {}) {
   if (state.halaqa && !listHalaqat(students).includes(state.halaqa)) state.halaqa = null;
 
   let shareSpec = null; // the shown board, for the «مشاركة» dialog
-  const share = (initial) => { if (shareSpec) openSharePages({ ...shareSpec, perPage: settings.studentsPerImage, initial }); };
+  // With sync on, «لم تكتمل المزامنة» may come first; a sync from there reloads the board before it is shared.
+  const share = async (initial) => {
+    if (!shareSpec) return;
+    const go = await ensureSyncedBeforeSend({
+      onSynced: async () => {
+        [students, records] = await Promise.all([listStudents(), listAttendance()]);
+        if (page.isConnected) paint();
+      },
+    });
+    if (go && shareSpec && page.isConnected) openSharePages({ ...shareSpec, perPage: settings.studentsPerImage, initial });
+  };
 
   const page = h('section', { class: 'page honor-page' });
   root.append(page);

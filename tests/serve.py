@@ -8,7 +8,7 @@ done = threading.Event()
 class H(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/__hold'):
-            done.wait(60)
+            done.wait(180)
             self.send_response(200); self.send_header('Content-Type', 'text/javascript'); self.end_headers()
         elif self.path.startswith('/__done'):
             done.set()

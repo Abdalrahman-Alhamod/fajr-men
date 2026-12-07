@@ -274,7 +274,13 @@ const btn = (label, value, kind, onClick, extra = {}) =>
  * The tab's content; it follows the sync status until the view is left.
  * @returns {HTMLElement}
  */
-export function syncPanel() {
+/**
+ * The «المزامنة» tab.
+ * @param {{onRole?: (role: 'main'|'member'|null) => void}} [opts] onRole: called after every draw with this device's
+ *   role (null: sync off), so the rest of the settings can follow a join, a leave or a promotion without a reload
+ * @returns {HTMLElement}
+ */
+export function syncPanel({ onRole } = {}) {
   const host = h('div', { class: 'sync-panel', 'data-sync-panel': '' });
   let status = api.syncStatus();
   let st = null;          // the stored sync state (null: off)
@@ -301,6 +307,7 @@ export function syncPanel() {
       mount(host, ...nodes);
     }
     host.dataset.state = st ? st.role : 'off';
+    try { onRole?.(st?.role ?? null); } catch (err) { console.error(err); }
   }
 
   async function check() {

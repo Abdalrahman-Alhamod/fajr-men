@@ -24,6 +24,14 @@ export function setSyncRole(r) {
 }
 
 /**
+ * This device's sync role as last pushed in (null: sync off, or not known yet).
+ * @returns {'main'|'member'|null}
+ */
+export function syncRole() {
+  return role;
+}
+
+/**
  * Replace the rule behind canResolveDuplicates (null restores the default; tests).
  * @param {(() => boolean)|null} fn
  * @returns {void}

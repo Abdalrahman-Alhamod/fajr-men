@@ -2,8 +2,8 @@
 // the «المزامنة» tab. Hidden while sync is off. Green: synced in the last 10 minutes; amber: changes waiting, offline
 // or not synced lately; red: the last run failed (it is retried on its own).
 
-import { h } from './dom.js';
-import { setSyncRole } from './sync-gate.js';
+import { h, modal, toast } from './dom.js';
+import { setSyncRole, syncRole } from './sync-gate.js';
 import { timeAgo, countLabel } from '../core/format.js';
 import * as sync from '../data/sync.js';
 import { getSyncState } from '../data/repo.js';
@@ -109,4 +109,93 @@ export function createSyncIndicator({ api = realApi, now = () => Date.now() } = 
   paint();
   const ready = learnRole();
   return { el, paint, ready, destroy: () => { off(); clearInterval(timer); } };
+}
+
+// ---------- the pre-send check (spec §5.7) ----------
+
+export const PRESEND_TEXT = Object.freeze({
+  title: 'لم تكتمل المزامنة',
+  text: 'قد لا يتضمّن التقرير ما سجّله المشرفون الآخرون.',
+  syncSend: 'مزامنة الآن ثم الإرسال',
+  sendAnyway: 'إرسال على أي حال',
+  failed: 'تعذّرت المزامنة — يمكنك الإرسال على أي حال',
+  synced: 'تمت المزامنة — اضغط للإرسال',
+  send: 'إرسال',
+});
+
+const SEND_REAL = Object.freeze({ syncStatus: sync.syncStatus, needsSyncBeforeSend: sync.needsSyncBeforeSend, syncNow: sync.syncNow });
+let sendApi = SEND_REAL;
+
+/**
+ * Test hook: replace some of the calls behind ensureSyncedBeforeSend (merged over the real ones); null restores them.
+ * @param {Partial<typeof SEND_REAL>|null} stub
+ * @returns {void}
+ */
+export function _setSendApi(stub) {
+  sendApi = stub ? { ...SEND_REAL, ...stub } : SEND_REAL;
+}
+
+let asking = null; // the check in progress: a second tap meanwhile starts nothing
+
+/**
+ * Before a report leaves the device: when changes are waiting or the last pull is not fresh, ask «لم تكتمل المزامنة»
+ * with «مزامنة الآن ثم الإرسال» (sync, then `onSynced` so the view reloads what the sync brought) and «إرسال على أي
+ * حال». A failed sync says so and leaves the choice open. Resolves true to go on; false when the user closed the
+ * question or another check is already open. With sync off it resolves true at once, reading nothing.
+ * Callers that share straight from the tap (no dialog of their own) pass `gesture: true`: when the sync took so long
+ * that the tap no longer counts as a user gesture, the dialog asks for one more tap («إرسال») before resolving.
+ * @param {{onSynced?: () => (void|Promise<void>), gesture?: boolean}} [opts]
+ * @returns {Promise<boolean>}
+ */
+export function ensureSyncedBeforeSend(opts = {}) {
+  if (sendApi.syncStatus().state === 'off' && syncRole() === null) return Promise.resolve(true);
+  if (asking) return Promise.resolve(false);
+  const p = askBeforeSend(opts).finally(() => { if (asking === p) asking = null; });
+  asking = p;
+  return p;
+}
+
+async function askBeforeSend({ onSynced, gesture = false }) {
+  let needed = false;
+  try { needed = await sendApi.needsSyncBeforeSend(); } catch (_) { needed = false; }
+  if (!needed) return true;
+  const text = h('p', { class: 'presend-text' }, PRESEND_TEXT.text);
+  const syncBtn = h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'sync-send' }, PRESEND_TEXT.syncSend);
+  const anyBtn = h('button', { type: 'button', class: 'btn btn-ghost', 'data-action': 'send-anyway' }, PRESEND_TEXT.sendAnyway);
+  const body = h('div', { class: 'presend', 'data-presend': '' }, text, h('div', { class: 'modal-actions' }, syncBtn, anyBtn));
+  let ready = false; // synced, waiting for the tap that shares
+  const v = await modal({
+    title: PRESEND_TEXT.title,
+    body,
+    onOpen(dialog, close) {
+      anyBtn.addEventListener('click', () => close(true));
+      syncBtn.addEventListener('click', async () => {
+        if (ready) { close(true); return; }
+        if (syncBtn.getAttribute('aria-busy') === 'true') return;
+        syncBtn.setAttribute('aria-busy', 'true');
+        syncBtn.disabled = anyBtn.disabled = true;
+        syncBtn.textContent = SYNC_TEXT.running;
+        let ok = false;
+        try { ok = !!(await sendApi.syncNow({ reason: 'manual' }))?.ok; } catch (_) { ok = false; }
+        if (ok) { try { await onSynced?.(); } catch (err) { console.error(err); } }
+        syncBtn.removeAttribute('aria-busy');
+        syncBtn.disabled = anyBtn.disabled = false;
+        if (!dialog.isConnected) return;
+        if (!ok) {
+          syncBtn.textContent = PRESEND_TEXT.syncSend;
+          toast(PRESEND_TEXT.failed, 'error');
+          anyBtn.focus();
+          return;
+        }
+        if (!gesture || navigator.userActivation?.isActive) { close(true); return; }
+        // The tap's activation has expired during the sync: the share sheet needs a fresh one.
+        ready = true;
+        text.textContent = PRESEND_TEXT.synced;
+        syncBtn.textContent = PRESEND_TEXT.send;
+        anyBtn.hidden = true;
+        syncBtn.focus();
+      });
+    },
+  });
+  return v === true;
 }

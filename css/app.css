@@ -602,6 +602,7 @@ textarea.input { min-height: 96px; resize: vertical; }
 .modal-body strong { color: var(--c-text); }
 .modal-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap-reverse; margin-block-start: 4px; }
 .modal-actions .btn { flex: 1; }
+.presend { display: grid; gap: 12px; } /* «لم تكتمل المزامنة»: its buttons sit in the body (the sync one does not close it) */
 .modal-overlay.is-leaving { animation: fade-out .2s var(--ease) both; }
 .modal-overlay.is-leaving .modal { animation: sheet-out .2s var(--ease) both; }
 @media (min-width: 600px) {
@@ -1588,6 +1589,7 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .restore-option.is-danger:hover { border-color: var(--c-absent); }
 .restore-option-text { display: grid; gap: 2px; font-size: .875rem; color: var(--c-muted); line-height: 1.5; }
 .restore-option-text strong { font-size: 1rem; color: var(--c-text); }
+.restore-option-hint { color: var(--c-text); font-weight: 600; }
 .restore-option:disabled { opacity: .5; cursor: not-allowed; }
 .restore-option:disabled:hover { border-color: var(--c-border-strong); background: var(--c-surface); }
 .restore-option.is-wa .restore-option-icon { background: var(--c-wa-soft); color: var(--c-wa-text); }

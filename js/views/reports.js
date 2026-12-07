@@ -6,6 +6,7 @@ import { h, icon, mount, emptyState, toast } from '../ui/dom.js';
 import { periodPicker, halaqaFilter, monthTitle, spanLabel } from '../ui/period-picker.js';
 import { exportFullReport, fullReportFile } from '../ui/excel.js';
 import { waButton, shareToWhatsApp } from '../ui/whatsapp-share.js';
+import { ensureSyncedBeforeSend } from '../ui/sync-status.js';
 import { logoUrl, plateClass } from '../ui/brand.js';
 import { listStudents, listAttendance, getSettings } from '../data/repo.js';
 import { studentStats, sessionDays, presenceIndex } from '../core/attendance.js';
@@ -65,7 +66,7 @@ export async function render(root) {
   const offset = Number(settings.hijriOffset) || 0;
   const calOffset = cal === 'hijri' ? offset : 0;
   const mosqueName = settings.mosqueName || '';
-  const [students, records, logoSrc] = await Promise.all([
+  let [students, records, logoSrc] = await Promise.all([
     listStudents(), listAttendance(), logoUrl(settings.mosqueLogo instanceof Blob ? settings.mosqueLogo : null),
   ]);
   const today = todayYmd();
@@ -90,7 +91,7 @@ export async function render(root) {
     return;
   }
 
-  const pre = { sess: sessionDays(records), idx: presenceIndex(records) };
+  let pre = { sess: sessionDays(records), idx: presenceIndex(records) };
 
   // ---------- header: the mosque identity (only once a name or logo is set) ----------
   const brandSub = h('span', { class: 'report-brand-sub' });
@@ -155,9 +156,21 @@ export async function render(root) {
     return state.halaqa === null ? students : filterStudents(students, { halaqa: state.halaqa });
   }
 
+  // With sync on, «لم تكتمل المزامنة» may come first; a sync from there reloads the report before it is built.
+  // Both buttons share straight from the tap, so the question asks for a fresh tap when the sync outlasted it.
+  const readyToSend = () => ensureSyncedBeforeSend({
+    gesture: true,
+    onSynced: async () => {
+      [students, records] = await Promise.all([listStudents(), listAttendance()]);
+      pre = { sess: sessionDays(records), idx: presenceIndex(records) };
+      if (page.isConnected) paint();
+    },
+  });
+
   async function onExport(e) {
     const btn = e.currentTarget;
     if (btn.getAttribute('aria-busy') === 'true') return;
+    if (!(await readyToSend()) || !page.isConnected) return;
     const { range, label } = current();
     const suffix = state.halaqa === null ? '' : ` ${filterLabelOf(state.halaqa)}`;
     btn.setAttribute('aria-busy', 'true');
@@ -170,12 +183,13 @@ export async function render(root) {
     }
   }
 
-  // Excel file + summary text to WhatsApp. The workbook is built synchronously inside the tap, so the share
-  // sheet still counts as user-initiated.
+  // Excel file + summary text to WhatsApp. The workbook is built synchronously inside the tap (or the pre-send
+  // question's tap), so the share sheet still counts as user-initiated.
   let summary = null; // figures of the last paint (reportSummaryText input)
   async function onWhatsApp(e) {
     const btn = e.currentTarget;
     if (btn.getAttribute('aria-busy') === 'true' || !summary) return;
+    if (!(await readyToSend()) || !summary || !page.isConnected) return;
     const { range, label } = current();
     const suffix = state.halaqa === null ? '' : ` ${filterLabelOf(state.halaqa)}`;
     btn.setAttribute('aria-busy', 'true');

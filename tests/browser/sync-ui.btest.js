@@ -4,13 +4,17 @@ import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
 import { syncPanel, _setSyncApi, TEXT, countdownText, uploadOutcome, UPLOAD_INCOMPLETE } from '../../js/views/settings-sync.js';
 import { render as renderSettings } from '../../js/views/settings.js';
-import { createSyncIndicator, syncStatusText, pendingText, syncTone } from '../../js/ui/sync-status.js';
+import { createSyncIndicator, syncStatusText, pendingText, syncTone, ensureSyncedBeforeSend, _setSendApi } from '../../js/ui/sync-status.js';
+import { render as renderToday } from '../../js/views/today.js';
+import { render as renderHonor } from '../../js/views/honor.js';
+import { render as renderReports } from '../../js/views/reports.js';
+import { todayYmd, addDays } from '../../js/core/dates.js';
 import { canResolveDuplicates, setSyncRole } from '../../js/ui/sync-gate.js';
 import { handleScanText, _resetScanGate, render as renderScan, SYNC_CODE_TEXT } from '../../js/views/scan.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
 import { encodeInvite, encodeRecovery, parseSyncCode, recoveryGroups } from '../../js/core/sync-code.js';
-import { LIFECYCLE_TEXT } from '../../js/data/sync.js';
+import { LIFECYCLE_TEXT, needsSyncBeforeSend as realNeeds } from '../../js/data/sync.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, what = 'condition', timeout = 4000) {
@@ -615,4 +619,202 @@ test('settings tabs (r1 #3): «المنشورات» keeps its name (no short lab
     repo.closeRepo();
     await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
   }
+});
+
+// ---------- Task 10: the pre-send check, and the restore and reset guards ----------
+
+const STORED = (st) => ({ ...st, lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
+const topModal = () => [...document.querySelectorAll('.modal-overlay:not(.is-leaving) .modal')].pop();
+const presendModal = () => { const m = topModal(); return m && m.querySelector('[data-presend]') ? m : null; };
+const sharePagesModal = () => { const m = topModal(); return m && m.querySelector('[data-share-pages]') ? m : null; };
+
+function shareStubs() {
+  const saved = { canShare: navigator.canShare, share: navigator.share };
+  const out = { shares: [] };
+  Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
+  Object.defineProperty(navigator, 'share', { value: (d) => { out.shares.push(d); return Promise.resolve(); }, configurable: true });
+  out.restore = () => {
+    for (const k of ['canShare', 'share']) {
+      if (saved[k]) Object.defineProperty(navigator, k, { value: saved[k], configurable: true });
+      else delete navigator[k];
+    }
+  };
+  return out;
+}
+
+/** A fresh database with `n` students present today; `synced`: the stored state of a main, and changes waiting. */
+async function withSendDb({ n = 2, synced = true, send = {} } = {}, fn) {
+  const name = 'sync-send-' + crypto.randomUUID();
+  await repo.initRepo(name);
+  const root = document.createElement('div');
+  document.body.append(root);
+  const calls = [];
+  _setSendApi({
+    syncStatus: () => ({ state: synced ? 'idle' : 'off', lastSyncAt: null, pending: 0, error: null }),
+    syncNow: async () => { calls.push('syncNow'); return { ok: true }; },
+    ...send,
+    needsSyncBeforeSend: async () => { calls.push('needs'); return (send.needsSyncBeforeSend || realNeeds)(); },
+  });
+  try {
+    if (synced) {
+      await repo.setSyncState(STORED(MAIN));
+      setSyncRole('main');
+    }
+    const t = todayYmd();
+    for (let i = 0; i < n; i++) {
+      const s = await repo.createStudent({ name: `طالب ${i + 1}`, registeredOn: addDays(t, -3) });
+      await repo.markPresent(s.id, t, 'scan', new Date());
+    }
+    await fn(root, calls);
+  } finally {
+    closeAllModals();
+    for (const f of takeCleanups().reverse()) await f();
+    root.remove();
+    _setSendApi(null);
+    setSyncRole(null);
+    repo.closeRepo();
+    await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
+  }
+}
+
+test('pre-send: with changes waiting, «مشاركة» on the today view asks first, with the exact copy', async () => {
+  await withSendDb({}, async (root) => {
+    assert((await repo.listOutbox()).length > 0, 'changes waiting');
+    await renderToday(root);
+    root.querySelector('.share-btn').click();
+    const dlg = await waitFor(presendModal, 'pre-send dialog');
+    assertEqual(dlg.querySelector('.modal-title').textContent, 'لم تكتمل المزامنة');
+    assert(dlg.textContent.includes('قد لا يتضمّن التقرير ما سجّله المشرفون الآخرون.'));
+    assertEqual(dlg.querySelector('[data-action="sync-send"]').textContent.trim(), 'مزامنة الآن ثم الإرسال');
+    assert(dlg.querySelector('[data-action="sync-send"]').classList.contains('btn-primary'), 'primary');
+    assertEqual(dlg.querySelector('[data-action="send-anyway"]').textContent.trim(), 'إرسال على أي حال');
+    assert(!sharePagesModal(), 'the share dialog waits');
+    // a second tap meanwhile does not stack another dialog
+    root.querySelector('[data-action="wa-share"]').click();
+    await sleep(60);
+    assertEqual(document.querySelectorAll('.modal-overlay:not(.is-leaving) [data-presend]').length, 1, 'one dialog');
+  });
+});
+
+test('pre-send: «إرسال على أي حال» goes on to the share dialog (no sync)', async () => {
+  await withSendDb({}, async (root, calls) => {
+    await renderToday(root);
+    root.querySelector('[data-action="wa-share"]').click();
+    const dlg = await waitFor(presendModal, 'pre-send dialog');
+    dlg.querySelector('[data-action="send-anyway"]').click();
+    await waitFor(sharePagesModal, 'share dialog');
+    assert(!calls.includes('syncNow'), 'no sync');
+  });
+});
+
+test('pre-send: with sync off there is no dialog and no wait', async () => {
+  await withSendDb({ synced: false }, async (root, calls) => {
+    let settled = false;
+    ensureSyncedBeforeSend().then((v) => { settled = v; });
+    await Promise.resolve(); await Promise.resolve();
+    assertEqual(settled, true, 'resolved at once');
+    assert(!calls.includes('needs'), 'nothing read');
+    await renderToday(root);
+    root.querySelector('.share-btn').click();
+    await waitFor(sharePagesModal, 'share dialog');
+    assert(!document.querySelector('.modal-overlay:not(.is-leaving) [data-presend]'), 'never asked');
+  });
+});
+
+test('pre-send: nothing waiting and a fresh pull → no dialog', async () => {
+  await withSendDb({ send: { needsSyncBeforeSend: async () => false } }, async (root) => {
+    await renderToday(root);
+    root.querySelector('.share-btn').click();
+    await waitFor(sharePagesModal, 'share dialog');
+    assert(!document.querySelector('.modal-overlay:not(.is-leaving) [data-presend]'), 'never asked');
+  });
+});
+
+test('pre-send: «مزامنة الآن ثم الإرسال» syncs, and the report then includes what the sync brought', async () => {
+  const syncNow = async () => {
+    // what another supervisor recorded, arriving with the pull
+    const s = await repo.createStudent({ name: 'طالب من جهاز آخر', registeredOn: addDays(todayYmd(), -3) });
+    await repo.markPresent(s.id, todayYmd(), 'scan', new Date());
+    return { ok: true };
+  };
+  await withSendDb({ send: { syncNow } }, async (root) => {
+    await renderToday(root);
+    root.querySelector('.share-btn').click();
+    const dlg = await waitFor(presendModal, 'pre-send dialog');
+    dlg.querySelector('[data-action="sync-send"]').click();
+    const sp = await waitFor(sharePagesModal, 'share dialog');
+    await waitFor(() => /٣/.test(sp.querySelector('[data-share-status]').textContent) && sp.querySelector('[data-action="send-images"]:not([disabled])'), 'three students on the board');
+  });
+});
+
+test('pre-send: a failed sync says so and leaves «إرسال على أي حال»', async () => {
+  await withSendDb({ send: { syncNow: async () => ({ ok: false, error: 'offline' }) } }, async (root) => {
+    await renderToday(root);
+    root.querySelector('.share-btn').click();
+    const dlg = await waitFor(presendModal, 'pre-send dialog');
+    dlg.querySelector('[data-action="sync-send"]').click();
+    await waitFor(() => [...document.querySelectorAll('#toasts .toast-text')].some((t) => t.textContent === 'تعذّرت المزامنة — يمكنك الإرسال على أي حال'), 'failure toast');
+    assert(presendModal() && !sharePagesModal(), 'still asking');
+    presendModal().querySelector('[data-action="send-anyway"]').click();
+    await waitFor(sharePagesModal, 'share dialog');
+  });
+});
+
+test('pre-send: honor board and the reports WhatsApp button ask too; the report goes out after «إرسال على أي حال»', async () => {
+  await withSendDb({}, async (root) => {
+    await renderHonor(root);
+    root.querySelector('.share-btn').click();
+    (await waitFor(presendModal, 'honor: pre-send')).querySelector('[data-action="send-anyway"]').click();
+    await waitFor(sharePagesModal, 'honor: share dialog');
+    closeAllModals();
+    root.replaceChildren();
+    await renderReports(root);
+    const s = shareStubs();
+    try {
+      root.querySelector('[data-action="wa-share"]').click();
+      const dlg = await waitFor(presendModal, 'reports: pre-send');
+      assertEqual(s.shares.length, 0, 'nothing sent before the answer');
+      dlg.querySelector('[data-action="send-anyway"]').click();
+      await waitFor(() => s.shares.length === 1, 'report shared');
+      assert(s.shares[0].files[0].name.endsWith('.xlsx'), s.shares[0].files[0].name);
+    } finally { s.restore(); }
+  });
+});
+
+test('data tab: while synced «استبدال» is disabled with «أوقف المزامنة أولاً»; merge stays', async () => {
+  await withSendDb({}, async (root) => {
+    const backup = await repo.exportBackup();
+    _setSyncApi(stubApi({ state: MAIN }));
+    await renderSettings(root, { tab: 'data' });
+    const input = root.querySelector('input[data-file="restore"]');
+    const dt = new DataTransfer();
+    dt.items.add(new File([JSON.stringify(backup)], 'b.json', { type: 'application/json' }));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const dlg = await waitFor(() => topModal()?.querySelector('.restore-options') && topModal(), 'restore dialog');
+    const replace = dlg.querySelector('[data-action="replace"]');
+    assert(replace.disabled, 'replace disabled');
+    assert(replace.textContent.includes('أوقف المزامنة أولاً'), replace.textContent);
+    assert(!dlg.querySelector('[data-action="merge"]').disabled, 'merge allowed');
+    _setSyncApi(null);
+  });
+});
+
+test('data tab: «تصفير الحضور» follows the role without a reload', async () => {
+  await withSendDb({}, async (root) => {
+    const api = stubApi({ state: MAIN });
+    _setSyncApi(api);
+    try {
+      await renderSettings(root, { tab: 'data' });
+      await waitFor(() => root.querySelector('[data-sync-panel]')?.dataset.state === 'main', 'panel drawn');
+      assert(root.querySelector('[data-act="reset"]'), 'a main resets');
+      api.state = MEMBER;
+      api.emit({ state: 'idle', lastSyncAt: NOW });
+      await waitFor(() => !root.querySelector('[data-act="reset"]'), 'hidden for a member');
+      assert(root.querySelector('[data-act="backup"]'), 'the rest of the data tab is still there');
+      api.state = null;
+      api.emit({ state: 'off' });
+      await waitFor(() => root.querySelector('[data-act="reset"]'), 'back with sync off');
+    } finally { _setSyncApi(null); }
+  });
 });

@@ -177,7 +177,7 @@ export async function render(root, params = {}) {
       posts: [postsCard(), whatsappCard()],
       cards: [photosCard(students), socialCard()],
       data: [dataCard(), installCard(), infoCard(students, records)],
-      sync: [syncPanel()],
+      sync: [syncPanel({ onRole })],
     };
     const panelEls = SETTINGS_TABS.map((t) => h('div', {
       class: 'settings-panel', id: `settings-panel-${t.id}`, role: 'tabpanel', 'aria-labelledby': `settings-tab-${t.id}`,
@@ -209,6 +209,20 @@ export async function render(root, params = {}) {
       ...panelEls,
       fileInput);
     paintLastBackup();
+  }
+
+  // The data tab follows the sync role (a join, a leave or a promotion) without a reload: no reset for a member,
+  // no «استبدال» while synced.
+  function onRole(role) {
+    if (role === syncRole) return;
+    syncRole = role;
+    const card = page.querySelector('[data-data-card]');
+    if (!card) return;
+    const next = dataCard();
+    card.replaceWith(next);
+    lastBackupNodes = lastBackupNodes.filter((n) => n.isConnected);
+    paintLastBackup();
+    if (busy) for (const b of next.querySelectorAll('[data-act]')) b.disabled = true;
   }
 
   function lastBackupText() {
@@ -773,7 +787,7 @@ export async function render(root, params = {}) {
   function dataCard() {
     const last = h('span', { class: 'last-backup' });
     lastBackupNodes.push(last);
-    return h('div', { class: 'card' },
+    return h('div', { class: 'card', 'data-data-card': '' },
       cardTitle('database', 'البيانات'),
       h('div', { class: 'data-actions' },
         h('div', { class: 'data-action' },
@@ -901,9 +915,11 @@ export async function render(root, params = {}) {
     const st = obj.students.filter((s) => !s.deleted).length;
     const rec = obj.attendance.filter((r) => !r.deleted).length;
     const when = Number.isFinite(obj.exportedAt) ? formatStamp(obj.exportedAt) : null;
-    const option = (value, title, text, iconName) => h('button', { type: 'button', class: ['restore-option', value === 'replace' && 'is-danger'], 'data-action': value },
+    // While synced, a replace would delete the group's data on every device: only a merge is offered.
+    const option = (value, title, text, iconName, hint = '') => h('button', { type: 'button', class: ['restore-option', value === 'replace' && 'is-danger'], 'data-action': value, disabled: !!hint },
       h('span', { class: 'restore-option-icon', 'aria-hidden': 'true' }, icon(iconName, 20)),
-      h('span', { class: 'restore-option-text' }, h('strong', null, title), h('span', null, text)));
+      h('span', { class: 'restore-option-text' }, h('strong', null, title), h('span', null, text),
+        hint ? h('span', { class: 'restore-option-hint', 'data-restore-hint': '' }, hint) : null));
     return modal({
       title: 'استعادة نسخة احتياطية',
       body: [
@@ -914,7 +930,7 @@ export async function render(root, params = {}) {
           option('merge', 'دمج', mergeRemoves
             ? 'يجمع الملف مع البيانات الحالية دون تكرار، لكنه سيحذف بعض البيانات الحالية (يُعرض العدد قبل التنفيذ).'
             : 'يضيف ما في الملف إلى البيانات الحالية دون تكرار.', 'plus'),
-          option('replace', 'استبدال', 'يمسح البيانات الحالية ويضع محتوى الملف مكانها.', 'upload')),
+          option('replace', 'استبدال', 'يمسح البيانات الحالية ويضع محتوى الملف مكانها.', 'upload', syncRole ? 'أوقف المزامنة أولاً' : '')),
       ],
       actions: [{ label: 'إلغاء', value: 'cancel', kind: 'ghost' }],
       onOpen(dialog, close) {

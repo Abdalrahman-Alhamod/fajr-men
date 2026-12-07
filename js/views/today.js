@@ -14,6 +14,7 @@ import { onCleanup, setLeaveGuard } from '../ui/shell.js';
 import { halaqaFilter } from '../ui/period-picker.js';
 import { openSharePages } from '../ui/share-pages.js';
 import { waButton } from '../ui/whatsapp-share.js';
+import { ensureSyncedBeforeSend } from '../ui/sync-status.js';
 import { listStudents, listAttendance, getSettings, setDayAttendance } from '../data/repo.js';
 import { dailyReport, planDayAttendance, byName } from '../core/attendance.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
@@ -48,7 +49,18 @@ export async function render(root, params = {}) {
 
   const fmt = (ymd, c) => toArabicDigits(c === 'hijri' ? `${formatHijri(ymd, offset)}هـ` : `${formatGreg(ymd)}م`);
   let shareSpec = null; // the shown day's board, for the «مشاركة» dialog
-  const share = (initial) => { if (shareSpec) openSharePages({ ...shareSpec, perPage: settings.studentsPerImage, initial }); };
+  // With sync on, «لم تكتمل المزامنة» may come first (the share dialog keeps the tap that opens the share sheet);
+  // a sync from there reloads the day so the report holds what it brought.
+  const share = async (initial) => {
+    if (!shareSpec) return;
+    const go = await ensureSyncedBeforeSend({
+      onSynced: async () => {
+        [students, records] = await Promise.all([listStudents(), listAttendance()]);
+        if (!edit && page.isConnected) paint();
+      },
+    });
+    if (go && shareSpec && page.isConnected) openSharePages({ ...shareSpec, perPage: settings.studentsPerImage, initial });
+  };
 
   const page = h('section', { class: 'page today-page' });
   root.append(page);

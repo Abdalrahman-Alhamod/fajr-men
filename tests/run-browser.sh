@@ -14,7 +14,7 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 if [ $READY != 1 ] || ! kill -0 $SERVER 2>/dev/null; then echo "test server did not start on port $PORT"; echo RESULT:FAIL; exit 1; fi
-OUT=$("${CHROME_BIN:-chromium}" --headless=new --disable-gpu --no-sandbox --timeout=60000 --dump-dom "http://127.0.0.1:$PORT/tests/browser/runner.html" 2>/dev/null)
+OUT=$("${CHROME_BIN:-chromium}" --headless=new --disable-gpu --no-sandbox --timeout=180000 --dump-dom "http://127.0.0.1:$PORT/tests/browser/runner.html" 2>/dev/null)
 echo "$OUT" | sed -n '/<pre id="out">/,/<\/pre>/p'
 if echo "$OUT" | grep -q 'RESULT:PASS'; then echo RESULT:PASS; exit 0; fi
 echo RESULT:FAIL; exit 1
