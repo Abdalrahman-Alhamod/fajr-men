@@ -36,10 +36,11 @@ account (no card) and Node 22+, from a full checkout of this repository: `wrangl
 
 Check it with `curl https://fajr-sync.<account>.workers.dev/v1/challenge`; the answer is a JSON challenge.
 
-Then make the app use the server by default: set `DEFAULT_SYNC_SERVER` in `js/data/sync.js` to the Worker URL,
-bump the version (`sw.js` `VERSION`, `js/version.js`, `package.json`) and publish the app. Until that constant is
-set, the first phone of a mosque must enter the address in «خيارات متقدمة» ← «عنوان خادم المزامنة». Other phones never
-need it: the invite QR carries the server URL.
+The app's default is the project's own server, `https://fajr-sync.fajr-men.workers.dev` (`DEFAULT_SYNC_SERVER` in
+`js/data/sync.js`). A fork that runs its own server changes that constant to its Worker URL, bumps the version
+(`sw.js` `VERSION`, `js/version.js`, `package.json`) and publishes the app. A single mosque can instead enter its own
+address in «خيارات متقدمة» ← «عنوان خادم المزامنة» before «إنشاء». Other phones never need it: the invite QR carries
+the server URL.
 
 **Updating the server.** Run `npx wrangler deploy` again from `server/`. The schema has no migrations yet; a future
 change to `schema.sql` must come with an `ALTER` script run through `wrangler d1 execute`.

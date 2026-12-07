@@ -489,8 +489,8 @@ export async function needsSyncBeforeSend() {
 // Every failure is thrown as an Error whose message is the Arabic text to show and whose `code` says why
 // (LIFECYCLE_TEXT's keys, or the server's code when it has no text of its own).
 
-/** The sync server the app uses when none is entered; '' until one is deployed (the UI then asks for it). */
-export const DEFAULT_SYNC_SERVER = '';
+/** The sync server the app uses when none is entered in «خيارات متقدمة» (docs/SYNC-SERVER.md). */
+export const DEFAULT_SYNC_SERVER = 'https://fajr-sync.fajr-men.workers.dev';
 
 /** Messages of the lifecycle failures, by code. */
 export const LIFECYCLE_TEXT = Object.freeze({

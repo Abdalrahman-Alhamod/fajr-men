@@ -50,6 +50,8 @@ function freePort() {
 
 // ---------------------------------------------------------------- the sync server ---------------------------
 async function startSyncServer() {
+  // SYNC_SERVER=https://… runs the same flow against a deployed server instead (the test group is deleted at the end).
+  if (process.env.SYNC_SERVER) return { url: process.env.SYNC_SERVER.replace(/\/$/, ''), stop: () => {} };
   const port = Number(process.env.SYNC_PORT) || await freePort();
   const proc = spawn(process.execPath, [join(ROOT, 'tests', 'server', 'dev-server.mjs'), String(port)], {
     stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, POW_BITS: process.env.POW_BITS || '8' },
