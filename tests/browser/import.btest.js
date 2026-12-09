@@ -174,10 +174,14 @@ test('import: confirm creates every new student in one go, queues them for sync 
     assert(keys.includes(`student:${ahmad.id}`) && keys.includes(`student:${saad.id}`), 'queued: ' + keys.join());
     const t = lastToast();
     assertEqual(t.querySelector('.toast-text').textContent, 'أُضيف طالبان');
+    assert(t.classList.contains('is-sticky'), 'the toast stays, so its action can still be used on the list');
+    await sleep(3300); // longer than a plain toast lives
+    assert(t.isConnected && !t.classList.contains('is-leaving'), 'still shown after 3 s');
     const action = t.querySelector('.toast-action');
     assertEqual(action.textContent, 'طباعة بطاقاتهم');
     action.click();
     assertEqual(location.hash, '#/cards');
+    await waitFor(() => !t.isConnected, 'removed once its action is used');
   });
 });
 
@@ -244,6 +248,67 @@ test('import: a UTF-8 CSV keeps Arabic text and leading zeros', async () => {
     root.querySelector('[data-import-confirm]').click();
     await waitFor(() => location.hash === '#/students', 'saved');
     assertEqual((await repo.listStudents())[0].parentPhone, '0501234567');
+  });
+});
+
+test('import: the success toast goes away when the user leaves the students list', async () => {
+  await withDb(async (root) => {
+    await mount(root);
+    await choose(root, xlsxFile([['الاسم'], ['ماجد']]));
+    root.querySelector('[data-import-confirm]').click();
+    await waitFor(() => location.hash === '#/students', 'saved');
+    const t = lastToast();
+    assertEqual(t.querySelector('.toast-text').textContent, 'أُضيف طالب واحد');
+    await sleep(50);
+    assert(t.isConnected, 'shown on the list');
+    location.hash = '#/today';
+    await waitFor(() => !t.isConnected, 'removed on leaving the list');
+  });
+});
+
+// Bytes of `text` in the Arabic Windows code page (the inverse of the browser's own windows-1256 decoder).
+function cp1256(text) {
+  const table = new TextDecoder('windows-1256').decode(Uint8Array.from({ length: 256 }, (_, i) => i));
+  const byChar = new Map([...table].map((c, i) => [c, i]));
+  return Uint8Array.from([...text].map((c) => {
+    if (!byChar.has(c)) throw new Error('not in windows-1256: ' + c);
+    return byChar.get(c);
+  }));
+}
+
+// Bytes of `text` as UTF-16 little-endian with its BOM (Excel's «Unicode text»).
+function utf16le(text) {
+  const view = new DataView(new ArrayBuffer(2 * (text.length + 1)));
+  view.setUint16(0, 0xFEFF, true);
+  for (let i = 0; i < text.length; i++) view.setUint16(2 * (i + 1), text.charCodeAt(i), true);
+  return new Uint8Array(view.buffer);
+}
+
+const ENCODED_CSV = 'الاسم,الحلقة,هاتف\r\nعبدالله الحسن,الفجر,0501234567\r\nحمزة يوسف,الإيمان,\r\n';
+
+test('import: a windows-1256 CSV (older Arabic Excel) keeps the Arabic names intact', async () => {
+  await withDb(async (root) => {
+    await mount(root);
+    await choose(root, new File([cp1256(ENCODED_CSV)], 'طلاب.csv', { type: 'text/csv' }));
+    assertEqual(rowNames(root), ['عبدالله الحسن', 'حمزة يوسف']);
+    root.querySelector('[data-import-confirm]').click();
+    await waitFor(() => location.hash === '#/students', 'saved');
+    const all = await repo.listStudents();
+    assertEqual(all.map((s) => `${s.name}|${s.halaqa}|${s.parentPhone}`).sort(),
+      ['حمزة يوسف|الإيمان|', 'عبدالله الحسن|الفجر|0501234567'].sort());
+  });
+});
+
+test('import: a UTF-16 LE CSV with a BOM keeps the Arabic names intact', async () => {
+  await withDb(async (root) => {
+    await mount(root);
+    await choose(root, new File([utf16le(ENCODED_CSV)], 'طلاب.csv', { type: 'text/csv' }));
+    assertEqual(rowNames(root), ['عبدالله الحسن', 'حمزة يوسف']);
+    root.querySelector('[data-import-confirm]').click();
+    await waitFor(() => location.hash === '#/students', 'saved');
+    const all = await repo.listStudents();
+    assertEqual(all.map((s) => `${s.name}|${s.halaqa}|${s.parentPhone}`).sort(),
+      ['حمزة يوسف|الإيمان|', 'عبدالله الحسن|الفجر|0501234567'].sort());
   });
 });
 

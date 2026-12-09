@@ -284,9 +284,17 @@ export async function render(root) {
     try {
       const made = await importStudents(items);
       announceDataChange();
-      toast(`أُضيف ${countLabel(made.length, STUDENTS)}`, 'success', {
-        action: { label: 'طباعة بطاقاتهم', onClick: () => { location.hash = '#/cards'; } },
+      // Sticky, so «طباعة بطاقاتهم» can still be used on the list; it goes once used or once the user leaves the list.
+      const done = toast(`أُضيف ${countLabel(made.length, STUDENTS)}`, 'success', {
+        sticky: true,
+        action: { label: 'طباعة بطاقاتهم', onClick: () => { done.remove(); location.hash = '#/cards'; } },
       });
+      const onLeave = () => {
+        if (location.hash === '#/students') return;
+        done.remove();
+        window.removeEventListener('hashchange', onLeave);
+      };
+      window.addEventListener('hashchange', onLeave);
       location.hash = '#/students';
     } catch (err) {
       console.error(err);
