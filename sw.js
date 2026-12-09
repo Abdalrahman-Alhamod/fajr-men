@@ -44,6 +44,7 @@ const ASSETS = [
   './js/core/search.js',
   './js/core/names.js',
   './js/core/social.js',
+  './js/core/student-import.js',
   './js/core/sync-code.js',
   './js/core/sync-crypto.js',
   './js/core/sync-join.js',

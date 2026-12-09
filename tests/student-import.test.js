@@ -1,0 +1,130 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  detectColumns, buildPreview, excelSerialToYmd, MAX_ROWS, MAX_BYTES, WARN_PHONE, WARN_BIRTH, ERR_TOO_MANY_ROWS,
+} from '../js/core/student-import.js';
+
+const TODAY = '2026-12-09';
+const s = (v, w) => ({ v, w: w ?? v, t: 's' });
+const n = (v, w) => ({ v, w: w ?? String(v), t: 'n' });
+const run = (rows, existing = []) => {
+  const { headerRow, map } = detectColumns(rows);
+  return buildPreview(rows, map, headerRow, existing, TODAY);
+};
+
+test('constants', () => {
+  assert.equal(MAX_ROWS, 2000);
+  assert.equal(MAX_BYTES, 5 * 1024 * 1024);
+});
+
+test('header in row 1', () => {
+  const rows = [['الاسم', 'الحلقة', 'هاتف ولي الأمر', 'تاريخ الميلاد'], ['أحمد علي', 'أ', '0501234567', '2010-05-03']];
+  assert.deepEqual(detectColumns(rows), { headerRow: 0, map: { name: 0, halaqa: 1, phone: 2, birth: 3 } });
+  const p = buildPreview(rows, detectColumns(rows).map, 0, [], TODAY);
+  assert.deepEqual(p.items[0], { row: 2, name: 'أحمد علي', halaqa: 'أ', parentPhone: '0501234567', birthDate: '2010-05-03', status: 'new', warnings: [] });
+});
+
+test('title row before the header is skipped and never becomes a student', () => {
+  const rows = [['قائمة طلاب الحلقة'], [], ['اسم الطالب', 'جوال'], ['زيد', '0555555555']];
+  const d = detectColumns(rows);
+  assert.equal(d.headerRow, 2);
+  assert.equal(d.map.name, 0);
+  assert.equal(d.map.phone, 1);
+  const p = run(rows);
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].row, 4);
+});
+
+test('header beyond the first 5 rows is not found', () => {
+  const rows = [['a'], ['b'], ['c'], ['d'], ['e'], ['الاسم'], ['زيد']];
+  assert.equal(detectColumns(rows).headerRow, -1);
+});
+
+test('no header: the mostly-text column is the name', () => {
+  const rows = [['1', 'أحمد', '0501234567'], ['2', 'خالد', '0507654321'], ['3', 'سعد', '']];
+  const d = detectColumns(rows);
+  assert.equal(d.headerRow, -1);
+  assert.deepEqual(d.map, { name: 1, halaqa: -1, phone: -1, birth: -1 });
+  assert.equal(run(rows).items.length, 3);
+  assert.equal(run(rows).items[0].row, 1);
+});
+
+test('phones: leading 0 from w, Arabic digits, numbers without exponent, bad lengths', () => {
+  const rows = [['الاسم', 'هاتف'],
+    ['أ', s('0501234567')],
+    ['ب', n(501234567, '0501234567')],
+    ['ج', n(501234567, '5.01E+08')],
+    ['د', n(501234567)],
+    ['هـ', s('٠٥٠١٢٣٤٥٦٧')],
+    ['و', s('+966 50 123 4567')],
+    ['ز', s('12345')],
+    ['ح', s('1234567890123456')],
+    ['ط', s('abc')],
+    ['ي', n(966501234567, '9.66501E+11')],
+    ['ك', '0501234567'],
+    ['ل', 501234567],
+  ];
+  const ph = run(rows).items.map(i => i.parentPhone);
+  assert.deepEqual(ph, ['0501234567', '0501234567', '501234567', '501234567', '0501234567', '+966501234567', '', '', '', '966501234567', '0501234567', '501234567']);
+  const w = run(rows).items.map(i => i.warnings);
+  assert.deepEqual(w.map(x => x.length), [0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0]);
+  assert.equal(w[6][0], WARN_PHONE);
+  assert.ok(run(rows).items.every(i => !/e/i.test(i.parentPhone)));
+});
+
+test('dates: serial, D/M/YYYY, D-M-YYYY, ISO, Arabic digits, Date, invalid, future', () => {
+  const d = v => run([['الاسم', 'الميلاد'], ['أ', v]]).items[0];
+  assert.equal(d(n(40301, '5/3/10')).birthDate, '2010-05-03');
+  assert.equal(d(s('3/5/2010')).birthDate, '2010-05-03');
+  assert.equal(d(s('3-5-2010')).birthDate, '2010-05-03');
+  assert.equal(d(s('2010-05-03')).birthDate, '2010-05-03');
+  assert.equal(d(s('٣/٥/٢٠١٠')).birthDate, '2010-05-03');
+  assert.equal(d({ v: new Date(2010, 4, 3), t: 'd' }).birthDate, '2010-05-03');
+  assert.equal(d(s('2026-12-09')).birthDate, '2026-12-09');
+  for (const bad of [s('2027-01-01'), s('31/2/2010'), s('hello'), s('5/3/10'), n(99999999)]) {
+    const it = d(bad);
+    assert.equal(it.birthDate, '');
+    assert.deepEqual(it.warnings, [WARN_BIRTH]);
+  }
+  assert.deepEqual(d(null).warnings, []);
+});
+
+test('excelSerialToYmd', () => {
+  assert.equal(excelSerialToYmd(1), '1900-01-01');
+  assert.equal(excelSerialToYmd(59), '1900-02-28');
+  assert.equal(excelSerialToYmd(60), null);
+  assert.equal(excelSerialToYmd(61), '1900-03-01');
+  assert.equal(excelSerialToYmd(25569), '1970-01-01');
+  assert.equal(excelSerialToYmd(40301.7), '2010-05-03');
+  assert.equal(excelSerialToYmd(0), null);
+  assert.equal(excelSerialToYmd(NaN), null);
+});
+
+test('statuses: exists, dup keeps first, variants, noname, deleted ignored, empty rows omitted', () => {
+  const rows = [['الاسم', 'الحلقة'],
+    ['أحمد علي', 'أ'],
+    ['احمد  علي', 'ب'],
+    ['فاطمة', ''],
+    ['فاطمه', ''],
+    [],
+    ['', 'ج'],
+    ['خالد', ''],
+    ['سعد', ''],
+    ['  ', null],
+  ];
+  const existing = [{ name: 'خالد' }, { name: 'سعد', deleted: true }];
+  const p = run(rows, existing);
+  assert.deepEqual(p.items.map(i => [i.row, i.status]), [[2, 'new'], [3, 'dup'], [4, 'new'], [5, 'dup'], [7, 'noname'], [8, 'exists'], [9, 'new']]);
+  assert.deepEqual(p.counts, { new: 3, exists: 1, dup: 2, noname: 1 });
+});
+
+test('existing variants fold (ة/ه, أ/ا)', () => {
+  const p = run([['الاسم'], ['أحمد فاطمه']], [{ name: 'احمد فاطمة' }]);
+  assert.equal(p.items[0].status, 'exists');
+});
+
+test('more than 2000 data rows throws the Arabic message; exactly 2000 passes', () => {
+  const mk = k => [['الاسم'], ...Array.from({ length: k }, (_, i) => ['طالب ' + i])];
+  assert.equal(run(mk(2000)).items.length, 2000);
+  assert.throws(() => run(mk(2001)), { message: ERR_TOO_MANY_ROWS });
+});
