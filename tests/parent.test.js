@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
   buildSnapshot, makeSnapshotContext, parentIds, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash, snapshotTag,
 } from '../js/core/parent.js';
@@ -187,5 +188,52 @@ test('isParentQrText: parent links (any site, with or without a server) are not 
   }
   for (const t of ['FAJR1|AB23CD|يوسف', 'https://x.example/index.html#/cards', 'parent.html', null, 'https://x.example/notparent.html#a']) {
     assert.equal(isParentQrText(t), false, String(t));
+  }
+});
+
+// The publisher builds with today = todayYmd(new Date(now)) (the device's local date). A child process per zone,
+// since TZ must be set before the first Date: every moment of one local day gives the same content hash, also in
+// the hours when the local and the UTC date differ; the next local day changes it only when it starts a new month.
+const ZONE_CHILD = `
+const { buildSnapshot, snapshotHash } = await import(${JSON.stringify(new URL('../js/core/parent.js', import.meta.url).href)});
+const { todayYmd } = await import(${JSON.stringify(new URL('../js/core/dates.js', import.meta.url).href)});
+const mk = (id, registeredOn) => ({ id, name: id, halaqa: '', registeredOn, deleted: false });
+const rec = (s, d) => ({ id: s + '_' + d, studentId: s, date: d, time: '05:00', deleted: false });
+const students = [mk('A', '2026-10-01'), mk('B', '2026-10-01'), mk('C', '2026-11-20')];
+const records = [rec('A', '2026-11-03'), rec('B', '2026-11-03'), rec('A', '2026-11-12'), rec('C', '2026-11-25'),
+  rec('B', '2026-12-01'), rec('A', '2026-12-02'), rec('B', '2026-12-02'), rec('C', '2026-12-03')];
+const out = {};
+for (const cal of ['hijri', 'greg']) {
+  const settings = { mosqueName: 'm', primaryCalendar: cal, hijriOffset: 0 };
+  const hash = (now) => snapshotHash(buildSnapshot({ student: students[0], students, records, settings, today: todayYmd(new Date(now)), now }));
+  for (const day of [5, 9, 10]) {
+    const hashes = new Set(), dates = new Set();
+    for (let min = 0; min < 24 * 60; min += 10) {
+      const d = new Date(2026, 11, day, 0, min); // local time, DST-safe
+      dates.add(todayYmd(d));
+      hashes.add(await hash(d.getTime()));
+    }
+    out[cal + '-' + day] = { dates: [...dates], hashes: [...hashes] };
+  }
+}
+process.stdout.write(JSON.stringify(out));
+`;
+
+test('snapshot: one local day gives one content hash in every time zone; a new day changes it only with a new month', () => {
+  for (const TZ of ['Asia/Riyadh', 'Asia/Damascus', 'America/New_York', 'Pacific/Kiritimati', 'Pacific/Pago_Pago', 'UTC']) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', ZONE_CHILD], { encoding: 'utf8', env: { ...process.env, TZ } });
+    assert.equal(r.status, 0, `${TZ}: ${r.stderr}`);
+    const out = JSON.parse(r.stdout);
+    for (const cal of ['hijri', 'greg']) {
+      for (const day of [5, 9, 10]) {
+        const { dates, hashes } = out[`${cal}-${day}`];
+        assert.deepEqual(dates, [`2026-12-${String(day).padStart(2, '0')}`], `${TZ} ${cal} Dec ${day}: one local date`);
+        assert.equal(hashes.length, 1, `${TZ} ${cal} Dec ${day}: one hash for the whole day`);
+      }
+      // Dec 5 -> 9: no session day between (the snapshot is the same); Dec 10 is 1 Rajab 1448, a new Hijri month.
+      assert.equal(out[`${cal}-5`].hashes[0], out[`${cal}-9`].hashes[0], `${TZ} ${cal}: quiet days are equal`);
+      if (cal === 'hijri') assert.notEqual(out['hijri-10'].hashes[0], out['hijri-9'].hashes[0], `${TZ}: a new Hijri month`);
+      else assert.equal(out['greg-10'].hashes[0], out['greg-9'].hashes[0], `${TZ}: same Gregorian month`);
+    }
   }
 });
