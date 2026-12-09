@@ -7,6 +7,7 @@
 // Usage: node tests/e2e/firefox-print.mjs [baseUrl] [outDir]. Needs firefox + poppler.
 // Prints FIREFOX-PRINT:PASS / FAIL.
 import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +22,13 @@ let failed = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const out = process.argv[3] || mkdtempSync(join(tmpdir(), 'ff-print-'));
 mkdirSync(out, { recursive: true });
-const port = 9700 + Math.floor(Math.random() * 200);
+// A port free right now (bound, then released), and below: the session's one tab must be the about:blank this
+// Firefox was started with, so a stray browser is never driven.
+const port = await new Promise((resolve, reject) => {
+  const sv = createServer();
+  sv.once('error', reject);
+  sv.listen(0, '127.0.0.1', () => { const { port: p } = sv.address(); sv.close(() => resolve(p)); });
+});
 const profile = mkdtempSync(join(tmpdir(), 'ffprof-'));
 const ff = spawn('firefox', ['--headless', '--no-remote', '--remote-debugging-port', String(port), '--profile', profile, 'about:blank'], { stdio: 'ignore' });
 let ws;
@@ -33,7 +40,9 @@ ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.
 const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, (m) => (m.type === 'error' ? rej(new Error(method + ': ' + m.error + ' ' + m.message)) : res(m.result))); ws.send(JSON.stringify({ id: i, method, params })); });
 try {
   await send('session.new', { capabilities: {} });
-  const ctx = (await send('browsingContext.getTree', {})).contexts[0].context;
+  const tree = (await send('browsingContext.getTree', {})).contexts;
+  if (tree.length !== 1 || tree[0].url !== 'about:blank') throw new Error(`port ${port} is not this script's fresh Firefox (${tree.map((c) => c.url).join(', ')})`);
+  const ctx = tree[0].context;
   const ev = async (expr) => (await send('script.evaluate', { expression: expr, target: { context: ctx }, awaitPromise: true })).result;
   await send('browsingContext.navigate', { context: ctx, url: `${base}?seed=1#/cards`, wait: 'complete' });
   await sleep(4000);

@@ -10,13 +10,13 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { devtoolsPage, DEVTOOLS_PORT_FLAG } from './devtools.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:8765/';
 const OLD = 'update-check-old-' + Date.now();
-const port = 9300 + Math.floor(Math.random() * 500);
 const profile = mkdtempSync(join(tmpdir(), 'update-'));
 const chrome = spawn(process.env.CHROME_BIN || 'chromium', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
-  `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  DEVTOOLS_PORT_FLAG, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const withTimeout = (p, ms, what) => Promise.race([p, sleep(ms).then(() => { throw new Error(`timeout: ${what}`); })]);
 
@@ -42,13 +42,10 @@ const problems = [];
 const check = (cond, msg) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${msg}`); if (!cond) problems.push(msg); };
 try {
   let endpoints;
-  for (let i = 0; i < 50 && !endpoints; i++) {
-    try {
-      const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
-      const page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page');
-      if (page) endpoints = { browser: version.webSocketDebuggerUrl, page: page.webSocketDebuggerUrl };
-    } catch {}
-    if (!endpoints) await sleep(100);
+  const started = await devtoolsPage(profile, { tries: 50 });
+  if (started) {
+    const version = await (await fetch(`http://127.0.0.1:${started.port}/json/version`)).json();
+    endpoints = { browser: version.webSocketDebuggerUrl, page: started.wsUrl };
   }
   if (!endpoints) throw new Error(`${process.env.CHROME_BIN || 'chromium'} did not start`);
 

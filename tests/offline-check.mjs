@@ -11,26 +11,20 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { devtoolsPage, DEVTOOLS_PORT_FLAG } from './devtools.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:8765/';
 const outDir = process.argv[3] || null;
 const ROUTES = ['#/scan', '#/students', '#/students/new', '#/students/photos', '#/today', '#/honor', '#/reports', '#/cards', '#/settings', '#/install'];
 
-const port = 9300 + Math.floor(Math.random() * 500);
 const profile = mkdtempSync(join(tmpdir(), 'offline-'));
 const chrome = spawn(process.env.CHROME_BIN || 'chromium', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
-  `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+  DEVTOOLS_PORT_FLAG, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function targetWs() {
-  for (let i = 0; i < 50; i++) {
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      const page = list.find((t) => t.type === 'page');
-      if (page) return page.webSocketDebuggerUrl;
-    } catch {}
-    await sleep(100);
-  }
+  const page = await devtoolsPage(profile, { tries: 50 });
+  if (page) return page.wsUrl;
   throw new Error(`${process.env.CHROME_BIN || 'chromium'} did not start`);
 }
 

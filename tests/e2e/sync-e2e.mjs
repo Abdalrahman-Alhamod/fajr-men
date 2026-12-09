@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodePng, decodeQr } from './qr-tools.mjs';
+import { devtoolsPage, DEVTOOLS_PORT_FLAG } from '../devtools.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
@@ -79,22 +80,15 @@ async function startSyncServer() {
 
 // ---------------------------------------------------------------- browser (as in verify-ui.mjs) --------------
 async function launch(label) {
-  const port = await freePort();
   const profile = mkdtempSync(join(tmpdir(), `sync-e2e-${label}-`));
   const proc = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
     '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
-    `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+    DEVTOOLS_PORT_FLAG, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
   let spawnError = null;
   proc.on('error', (e) => { spawnError = e; }); // e.g. no such browser: reported below, not an uncaught event
   process.once('exit', () => proc.kill());
-  let wsUrl;
-  for (let i = 0; i < 100 && !wsUrl && !spawnError; i++) {
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      wsUrl = list.find((t) => t.type === 'page')?.webSocketDebuggerUrl;
-    } catch {}
-    if (!wsUrl) await sleep(100);
-  }
+  // Its own port (DevToolsActivePort in its fresh profile) and its own about:blank page: never a stray browser.
+  const wsUrl = (await devtoolsPage(profile, { tries: 100, alive: () => !spawnError }))?.wsUrl;
   if (!wsUrl) {
     proc.kill();
     try { rmSync(profile, { recursive: true, force: true }); } catch {}

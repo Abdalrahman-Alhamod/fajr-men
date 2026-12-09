@@ -86,6 +86,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chooseLayout as pickLayout } from './picker.mjs';
+import { devtoolsPage, DEVTOOLS_PORT_FLAG } from '../devtools.mjs';
 
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir(), 'verify-ui-'));
@@ -105,20 +106,13 @@ function warn(msg) { warnings.push(msg); console.log('WARN ' + msg); }
 
 // ---------------------------------------------------------------- browser ----------------------------------
 async function launch({ flags = [] } = {}) {
-  const port = 9300 + Math.floor(Math.random() * 600);
   const profile = mkdtempSync(join(tmpdir(), 'verify-prof-'));
   const downloads = mkdtempSync(join(tmpdir(), 'verify-dl-'));
   const proc = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
     '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
-    `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, ...flags, 'about:blank'], { stdio: 'ignore' });
-  let wsUrl;
-  for (let i = 0; i < 80 && !wsUrl; i++) {
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      wsUrl = list.find((t) => t.type === 'page')?.webSocketDebuggerUrl;
-    } catch {}
-    if (!wsUrl) await sleep(100);
-  }
+    DEVTOOLS_PORT_FLAG, `--user-data-dir=${profile}`, ...flags, 'about:blank'], { stdio: 'ignore' });
+  // Its own port (DevToolsActivePort in its fresh profile) and its own about:blank page: never a stray browser.
+  const wsUrl = (await devtoolsPage(profile, { tries: 80 }))?.wsUrl;
   if (!wsUrl) throw new Error(`${CHROME} did not start`);
   const ws = new WebSocket(wsUrl);
   await new Promise((r) => ws.addEventListener('open', r, { once: true }));
