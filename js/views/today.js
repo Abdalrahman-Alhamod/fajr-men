@@ -7,6 +7,7 @@
 // when checked students were registered after it (their registration date moves back). Leaving with unsaved
 // changes asks first. Records pulled from the other phones (`fajr:data`) redraw the day (not while editing it or
 // while a dialog is open), and «مشاركة» reloads before it builds the report.
+// At the bottom, «المزيد» links to لوحة الشرف and التقارير (the only way there on a «ماسح», whose nav has three tabs).
 // Deep link: #/today?date=YYYY-MM-DD (&focus=date focuses the date picker, &edit=1 opens the edit mode).
 
 import { h, icon, mount, modal, emptyState, toast } from '../ui/dom.js';
@@ -104,6 +105,11 @@ export async function render(root, params = {}) {
 
   const host = h('div', { class: 'today-body' });
   page.append(host);
+  // «المزيد»: the weekly screens, for everyone (a «ماسح» has no nav tab for them).
+  page.append(h('nav', { class: 'more-row', 'data-more': '', 'aria-label': 'المزيد' },
+    h('span', { class: 'more-row-title' }, 'المزيد'),
+    h('a', { href: '#/honor', class: 'btn btn-sm btn-ghost' }, icon('trophy', 18), 'لوحة الشرف'),
+    h('a', { href: '#/reports', class: 'btn btn-sm btn-ghost' }, icon('report', 18), 'التقارير')));
 
   function go(ymd) {
     if (ymd > today) ymd = today;

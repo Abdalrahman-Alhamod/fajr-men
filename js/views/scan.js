@@ -369,16 +369,16 @@ export async function render(root) {
     const chosen = await modal({
       title: 'تسجيل يدوي',
       body: [
-        h('div', { class: 'picker-head' },
-          h('p', null, 'اختر الطالب لتسجيل حضوره اليوم.'),
-          // Back-dated entry lives in the daily report (bulk checklist for any past day).
-          h('a', { href: `#/today?date=${addDays(todayYmd(), -1)}&focus=date`, class: 'btn btn-sm btn-ghost picker-past', 'data-past-link': '' },
-            icon('calendar', 16), 'تسجيل لتاريخ سابق')),
+        h('p', null, 'اختر الطالب لتسجيل حضوره اليوم.'),
         h('label', { class: 'search' }, icon('search'), input), listHost],
       actions: [{ label: 'إغلاق', value: null, kind: 'ghost' }],
       onOpen(dialog, close) {
         dialog.classList.add('picker-modal');
         pick = (id) => close(id);
+        // Back-dated entry (occasional) lives in the daily report: a ghost link under the list, beside «إغلاق».
+        dialog.querySelector('.modal-actions')?.prepend(
+          h('a', { href: `#/today?date=${addDays(todayYmd(), -1)}&focus=date`, class: 'btn btn-ghost picker-past', 'data-past-link': '' },
+            icon('calendar', 16), 'تسجيل لتاريخ سابق'));
       },
     });
     clearTimeout(timer);

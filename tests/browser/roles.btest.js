@@ -306,15 +306,19 @@ test('roles (student page): a scanner sees no edit or delete; attendance by hand
     await render(root, { id: s.id });
     const grid = root.querySelector('.action-grid');
     assert(!root.querySelector(`a[href="#/student/${s.id}/edit"]`), 'no edit link (tile or hint)');
-    assert(!grid.querySelector('.action-danger'), 'no delete');
+    assert(!root.querySelector('.action-danger'), 'no delete (tile or text button)');
     assertEqual(grid.children.length, 2, 'QR card and Excel');
     assert(grid.classList.contains('is-two'), 'a two-column grid');
     assert(!root.querySelector(`[data-ymd="${todayYmd()}"]`).disabled, 'today can be marked');
     assert(root.querySelector('.wa-hint')?.textContent.includes('اطلب من المشرف'), 'the phone hint asks the supervisor');
     setSyncRole('member');
     await waitFor(() => root.querySelector(`a[href="#/student/${s.id}/edit"]`), 'edit back');
-    assertEqual(root.querySelector('.action-grid').children.length, 4);
-    assert(root.querySelector('.action-grid .action-danger'), 'delete back');
+    assertEqual(root.querySelector('.action-grid').children.length, 3, 'تعديل · بطاقة QR · Excel');
+    assert(!root.querySelector('.action-grid').classList.contains('is-two'), 'three columns again');
+    assert(root.querySelector('.action-grid + [data-action="student-delete"].action-danger'), 'delete back, under the tiles');
+    setSyncRole('scanner');
+    await waitFor(() => !root.querySelector('.action-danger'), 'delete gone again');
+    assertEqual(root.querySelectorAll('.action-grid').length, 1, 'one grid');
   });
 });
 

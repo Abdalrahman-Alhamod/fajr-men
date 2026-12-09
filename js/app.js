@@ -11,7 +11,7 @@ import { createRouter } from './router.js';
 import { registerServiceWorker } from './ui/pwa.js';
 import { startSync } from './data/sync.js';
 import { createSyncIndicator } from './ui/sync-status.js';
-import { onScannerChange } from './ui/sync-gate.js';
+import { onScannerChange, isScanner } from './ui/sync-gate.js';
 
 export { APP_VERSION } from './version.js';
 
@@ -19,10 +19,12 @@ export const appState = { settings: null };
 
 // ---------- navigation ----------
 
+// Ordered by use: the two daily screens first (RTL: under the right thumb). A «ماسح» device gets only the
+// `scanner` items; honor and reports stay reachable from the «المزيد» row at the bottom of اليوم.
 const NAV = [
-  { id: 'scan', href: '#/scan', label: 'المسح', icon: 'scan' },
-  { id: 'students', href: '#/students', label: 'الطلاب', icon: 'users' },
-  { id: 'today', href: '#/today', label: 'اليوم', icon: 'calendar' },
+  { id: 'scan', href: '#/scan', label: 'المسح', icon: 'scan', scanner: true },
+  { id: 'today', href: '#/today', label: 'اليوم', icon: 'calendar', scanner: true },
+  { id: 'students', href: '#/students', label: 'الطلاب', icon: 'users', scanner: true },
   { id: 'honor', href: '#/honor', label: 'الشرف', longLabel: 'لوحة الشرف', icon: 'trophy' },
   { id: 'reports', href: '#/reports', label: 'التقارير', icon: 'report' },
   // Desktop-only (mobile reaches settings from the top-bar gear; cards from students/settings).
@@ -104,7 +106,8 @@ async function renderBrand() {
 function renderNav() {
   const items = document.getElementById('nav-items');
   if (!items) return;
-  mount(items, NAV.map((n) => h('a', {
+  const scanner = isScanner();
+  mount(items, NAV.filter((n) => n.extra || n.scanner || !scanner).map((n) => h('a', {
     href: n.href,
     class: ['nav-item', n.extra && 'nav-extra'],
     'data-nav': n.id,
@@ -114,12 +117,26 @@ function renderNav() {
   n.longLabel ? h('span', { class: 'nav-label-long' }, n.longLabel) : null)));
 }
 
-function updateChrome(route, params) {
+let shownRoute = null; // the route the chrome was last drawn for
+
+function markNav() {
   for (const a of document.querySelectorAll('.nav-item')) {
-    const active = a.dataset.nav === route.nav;
+    const active = a.dataset.nav === shownRoute?.nav;
     a.classList.toggle('is-active', active);
     if (active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
+}
+
+// The backup reminder never covers the dawn viewfinder, and a «ماسح» never sees it (the group's data lives on the
+// main device). Elsewhere it shows when due.
+function updateBanner() {
+  banner.setSuppressed(shownRoute?.view === 'scan' || isScanner());
+}
+
+function updateChrome(route, params) {
+  shownRoute = route;
+  markNav();
+  updateBanner();
   const start = document.getElementById('topbar-start');
   const end = document.getElementById('topbar-end');
   if (start) {
@@ -249,9 +266,17 @@ async function boot() {
   window.addEventListener('hashchange', route);
   // An edit-only screen (the student form, import, quick photos) follows a change to or from «ماسح» at once: the
   // scanner notice, or the screen itself.
-  onScannerChange(() => { if (matchRoute(location.hash)?.route.edit) router.route(); });
+  onScannerChange(() => {
+    renderNav();
+    markNav();
+    updateBanner();
+    if (matchRoute(location.hash)?.route.edit) router.route();
+  });
   requestPersistence(); // best effort, once per launch
   root.before(banner.el);
+  // Suppressed before the first check: a launch onto the scan screen never flashes the reminder.
+  shownRoute = (matchRoute(location.hash) || matchRoute(DEFAULT_HASH))?.route ?? null;
+  updateBanner();
   banner.check();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') banner.check();

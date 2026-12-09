@@ -86,6 +86,24 @@ test('manifest has the required fields', () => {
   for (const ic of m.icons) assert.ok(!/\s/.test(ic.purpose || 'any'), `one purpose per entry: ${ic.src} "${ic.purpose}"`);
 });
 
+test('manifest shortcuts: «المسح», «تقرير اليوم», «لوحة الشرف», in scope, with precached icons', () => {
+  const m = JSON.parse(readFileSync(join(ROOT, 'manifest.webmanifest'), 'utf8'));
+  assert.ok(Array.isArray(m.shortcuts), 'shortcuts');
+  assert.deepEqual(m.shortcuts.map((s) => [s.name, s.url]),
+    [['المسح', './#/scan'], ['تقرير اليوم', './#/today'], ['لوحة الشرف', './#/honor']]);
+  const list = new Set(assets().map((a) => a.slice(2)));
+  for (const s of m.shortcuts) {
+    assert.ok(typeof s.short_name === 'string' && s.short_name.length > 0 && s.short_name.length <= 12, `short_name of ${s.name}`);
+    assert.ok(s.url.startsWith(m.scope), `${s.name} in scope`);
+    assert.ok(Array.isArray(s.icons) && s.icons.length, `${s.name} icons`);
+    for (const ic of s.icons) {
+      assert.ok(existsSync(join(ROOT, ic.src)), `icon file ${ic.src}`);
+      assert.ok(list.has(ic.src), `icon precached ${ic.src}`);
+      assert.ok(/^\d+x\d+$/.test(ic.sizes) && parseInt(ic.sizes, 10) >= 96, `icon size ${ic.sizes}`);
+    }
+  }
+});
+
 test('the parent page is precached and never answered with the app shell', () => {
   const list = assets();
   for (const a of ['./parent.html', './css/parent.css', './js/parent/main.js']) assert.ok(list.includes(a), `missing ${a}`);

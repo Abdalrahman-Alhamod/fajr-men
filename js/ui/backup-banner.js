@@ -1,5 +1,6 @@
 // Backup reminder banner: shown when there is attendance and no backup in the last 7 days.
-// Dismissing hides it for this session (this instance) only.
+// Dismissing hides it for this session (this instance) only. The shell suppresses it where it must never show (the
+// scan screen at dawn, and a «ماسح» device: the group's data lives on the main); lifting that shows it again when due.
 
 import { h, icon, toast } from './dom.js';
 import { getSettings, listAttendance } from '../data/repo.js';
@@ -11,11 +12,13 @@ export const TEXT_STALE = 'مضى أكثر من ٧ أيام على آخر نسخ
 
 /**
  * Backup reminder banner. Insert `el` where it belongs and call `check()` after data changes; dismissing
- * hides it for this session.
- * @returns {{el: HTMLElement, check: () => Promise<void>}}
+ * hides it for this session. `setSuppressed(true)` hides it until `setSuppressed(false)` (which checks again).
+ * @returns {{el: HTMLElement, check: () => Promise<void>, setSuppressed: (on: boolean) => void}}
  */
 export function createBackupBanner() {
   let dismissed = false;
+  let suppressed = false;
+  let due = false; // the last check's answer: shown again at once when the suppression lifts
   let busy = false;
   let seq = 0;
 
@@ -55,13 +58,21 @@ export function createBackupBanner() {
     try {
       const [settings, records] = await Promise.all([getSettings(), listAttendance()]);
       if (id !== seq || dismissed) return;
-      const show = shouldRemindBackup({ lastBackupAt: settings.lastBackupAt, attendanceCount: records.length, now: Date.now() });
+      due = shouldRemindBackup({ lastBackupAt: settings.lastBackupAt, attendanceCount: records.length, now: Date.now() });
       text.textContent = Number.isFinite(settings.lastBackupAt) ? TEXT_STALE : TEXT_NEVER;
-      el.hidden = !show;
+      el.hidden = !due || suppressed;
     } catch (err) {
       console.error('backup reminder check failed', err);
     }
   }
 
-  return { el, check };
+  function setSuppressed(on) {
+    const next = !!on;
+    if (next === suppressed) return;
+    suppressed = next;
+    if (suppressed) { el.hidden = true; return; }
+    if (!dismissed) { el.hidden = !due; check(); } // the last answer at once, then a fresh one
+  }
+
+  return { el, check, setSuppressed };
 }

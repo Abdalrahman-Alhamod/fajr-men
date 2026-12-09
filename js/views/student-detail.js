@@ -89,19 +89,29 @@ export async function render(root, params = {}) {
           h('span', { class: 'badge id-badge', dir: 'ltr', title: 'الرقم التعريفي' }, student.id)))),
     h('dl', { class: 'info-list' }, info),
     actionGrid(),
+    deleteButton(),
     waActions());
 
-  // A scanner: the QR card and Excel only, in two columns (no empty cells).
+  // تعديل · بطاقة QR · Excel; a scanner: the QR card and Excel only, in two columns (no empty cells).
   function actionGrid() {
     const scanner = isScanner();
     return h('div', { class: ['action-grid', scanner && 'is-two'] },
       scanner ? null : h('a', { href: `#/student/${enc}/edit`, class: 'btn action-tile' }, icon('edit'), h('span', null, 'تعديل')),
       h('a', { href: `#/cards?id=${enc}`, class: 'btn action-tile' }, icon('qr'), h('span', null, 'بطاقة QR')),
-      excelBtn,
-      scanner ? null : h('button', { type: 'button', class: 'btn action-tile action-danger', onClick: onDelete }, icon('trash'), h('span', null, 'حذف')));
+      excelBtn);
+  }
+  // «حذف»: rare and destructive, so a small text button under the tiles (none on a scanner).
+  function deleteButton() {
+    return isScanner() ? null : h('button', {
+      type: 'button', class: 'btn btn-sm btn-ghost action-danger student-delete', 'data-action': 'student-delete', onClick: onDelete,
+    }, icon('trash', 16), 'حذف');
   }
   onCleanup(onScannerChange(() => {
-    profile.querySelector('.action-grid')?.replaceWith(actionGrid());
+    profile.querySelector('.student-delete')?.remove();
+    const grid = actionGrid();
+    profile.querySelector('.action-grid')?.replaceWith(grid);
+    const del = deleteButton();
+    if (del) grid.after(del);
     profile.querySelector('.wa-actions')?.replaceWith(waActions());
   }, { el: page }));
 
