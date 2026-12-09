@@ -669,6 +669,7 @@ textarea.input { min-height: 96px; resize: vertical; }
 .students-controls .halaqa-filter { flex: none; inline-size: 9.5rem; min-width: 0; }
 .list-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-inline: 4px; margin-block: -4px -6px; font-size: .875rem; color: var(--c-muted); }
 .list-meta-count { font-weight: 700; color: var(--c-text); }
+.students-page .sort-select { flex: none; inline-size: auto; max-inline-size: 11rem; font-size: .9375rem; }
 .list-meta-month { display: inline-flex; align-items: center; gap: 6px; }
 .list-meta-month .icon { color: var(--c-accent); }
 .student-row { padding-inline-end: 10px; }
@@ -677,6 +678,8 @@ textarea.input { min-height: 96px; resize: vertical; }
 /* content-visibility clips paint to the row (and .list hides overflow): draw the focus ring inside the row. */
 .student-list .list-item:focus-visible { outline-offset: -3px; }
 .student-row .list-sub { display: flex; align-items: center; gap: 6px; }
+.student-row .list-sub.list-sub-wrap { flex-wrap: wrap; white-space: normal; row-gap: 0; }
+.student-row .sort-edited { flex-basis: 100%; }
 .student-row .dot { inline-size: 3px; block-size: 3px; border-radius: 50%; background: var(--c-faint); flex: none; }
 .student-id { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: .75rem; letter-spacing: .06em; color: var(--c-faint); }
 .month-count { flex: none; display: grid; grid-template-columns: auto auto; align-items: baseline; column-gap: 4px; row-gap: 4px; inline-size: 64px; }
@@ -687,7 +690,13 @@ textarea.input { min-height: 96px; resize: vertical; }
 .row-chevron { flex: none; display: grid; color: var(--c-faint); }
 .cards-link { flex: none; }
 .cards-link .icon { color: var(--c-accent); }
-@media (max-width: 599px) { .students-controls .halaqa-filter { inline-size: 8.5rem; } }
+@media (max-width: 599px) {
+  .students-controls .halaqa-filter { inline-size: 8.5rem; }
+  /* count + sort on the first line, the month under them (all three do not fit in one line at 390 px) */
+  .students-page .list-meta { flex-wrap: wrap; row-gap: 4px; }
+  .students-page .list-meta .sort-select { margin-inline-start: auto; }
+  .students-page .list-meta-month { order: 3; flex-basis: 100%; }
+}
 @media (min-width: 900px) {
   .students-controls .halaqa-filter { inline-size: 14rem; }
   .student-list { display: grid; grid-template-columns: 1fr 1fr; }

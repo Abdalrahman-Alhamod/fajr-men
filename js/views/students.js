@@ -7,16 +7,18 @@ import { h, icon, mount, emptyState } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
 import { onCleanup, onDataChange } from '../ui/shell.js';
 import { halaqaFilter, monthTitle } from '../ui/period-picker.js';
-import { listStudents, listAttendance, getSettings } from '../data/repo.js';
-import { filterStudents, listHalaqat } from '../core/search.js';
+import { listStudents, listAttendance, getSettings, saveSettings } from '../data/repo.js';
+import { filterStudents, sortStudents, listHalaqat } from '../core/search.js';
 import { studentStats, sessionDays, presenceIndex } from '../core/attendance.js';
 import { todayYmd, monthOf, monthRange } from '../core/dates.js';
-import { toArabicDigits, countLabel } from '../core/format.js';
+import { toArabicDigits, countLabel, timeAgo } from '../core/format.js';
 import { duplicateGroups } from '../core/names.js';
 import { duplicatesNotice } from '../ui/duplicates.js';
 
 // Kept for the session so returning from a student page restores the same search/filter.
 const filter = { query: '', halaqa: null, photo: 'all' }; // photo: all | none | with
+
+const SORTS = [['name', 'الاسم'], ['added', 'الأحدث إضافة'], ['edited', 'آخر تعديل'], ['most', 'الأكثر حضوراً'], ['least', 'الأقل حضوراً']];
 
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const EMPTY_TEXT = 'لا يوجد طلاب بعد — أضف أول طالب أو امسح بطاقته';
@@ -26,6 +28,7 @@ export async function render(root) {
   const cal = settings.primaryCalendar === 'greg' ? 'greg' : 'hijri';
   const offset = cal === 'hijri' ? Number(settings.hijriOffset) || 0 : 0;
   let students = [], stats = new Map();
+  let sort = SORTS.some(([v]) => v === settings.studentsSort) ? settings.studentsSort : 'name';
   const today = todayYmd();
   const month = monthOf(today, cal, offset);
   const range = monthRange(month, offset);
@@ -101,7 +104,16 @@ export async function render(root) {
       missing ? h('a', { href: '#/students/photos', class: 'btn btn-sm students-quick-photo', 'data-action': 'quick-photos' },
         icon('camera', 18), 'إضافة الصور بسرعة') : null);
     const countEl = h('span', { class: 'list-meta-count', 'aria-live': 'polite' });
-    const meta = h('div', { class: 'list-meta' }, countEl,
+    const sortSel = h('select', {
+      class: 'input sort-select', 'data-sort': '', 'aria-label': 'ترتيب',
+      onChange: () => {
+        sort = sortSel.value;
+        saveSettings({ studentsSort: sort }).catch(() => {});
+        paint();
+      },
+    }, SORTS.map(([v, label]) => h('option', { value: v }, label)));
+    sortSel.value = sort;
+    const meta = h('div', { class: 'list-meta' }, countEl, sortSel,
       h('span', { class: 'list-meta-month' }, icon('calendar', 16), 'الحضور في ', monthTitle(month)));
     const listHost = h('div');
     // After a merge the list is drawn again (the merged student is gone, the survivor's counts change).
@@ -116,10 +128,12 @@ export async function render(root) {
         avatar(s, 44, 'lists'),
         h('span', { class: 'list-main' },
           h('span', { class: 'list-title' }, s.name),
-          h('span', { class: 'list-sub' },
+          h('span', { class: ['list-sub', sort === 'edited' && 'list-sub-wrap'] },
             s.halaqa ? h('span', null, s.halaqa) : h('span', { class: 'faint' }, 'بدون حلقة'),
             h('span', { class: 'dot', 'aria-hidden': 'true' }),
-            h('span', { class: 'student-id', dir: 'ltr' }, s.id))),
+            h('span', { class: 'student-id', dir: 'ltr' }, s.id),
+            sort === 'edited' && !s.fromCard
+              ? h('span', { class: 'sort-edited' }, `${s.photoAt != null && s.photoAt === s.updatedAt ? 'تغيّرت الصورة' : 'عُدّل'} · ${timeAgo(s.updatedAt)}`) : null)),
         h('span', { class: 'month-count', title: 'أيام الحضور هذا الشهر' },
           h('span', { class: ['month-count-num', n === 0 && 'is-zero'] }, toArabicDigits(n)),
           h('span', { class: 'month-count-cap' }, n <= 1 ? 'يوم' : n === 2 ? 'يومان' : n >= 3 && n <= 10 ? 'أيام' : 'يوماً'),
@@ -150,7 +164,7 @@ export async function render(root) {
         })));
         return;
       }
-      mount(listHost, h('ul', { class: 'list student-list' }, shown.map(row)));
+      mount(listHost, h('ul', { class: 'list student-list' }, sortStudents(shown, sort, stats).map(row)));
     }
 
     paint();
