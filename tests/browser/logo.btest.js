@@ -284,14 +284,13 @@ test('renderCardPng with a logo: badge drawn and the QR still decodes (full and 
 
 test('qrCard with a logo: logo replaces the app mark next to the mosque name', () => {
   const card = qrCard({ id: 'AB12', name: 'طالب' }, 'جامع النور', 'blob:http://x/logo');
-  const logo = card.querySelector('.qr-card-head img.qr-card-logo');
-  assert(logo, 'logo image present');
+  const logo = card.querySelector('.badge-panel img.badge-logo');
+  assert(logo && !logo.classList.contains('is-mark'), 'logo image present');
   assertEqual(logo.getAttribute('src'), 'blob:http://x/logo');
-  assert(!card.querySelector('.qr-card-head img.brand-mark'), 'no app mark');
-  assert(card.querySelector('.qr-card-brand').textContent.startsWith('جامع النور'), 'mosque name first');
-  assert(card.querySelector('.qr-card-brand').textContent.includes('رجال الفجر'), 'product name kept');
+  assertEqual(card.querySelector('.badge-brand').textContent, 'جامع النور', 'mosque name');
+  assertEqual(card.querySelector('.badge-product')?.textContent, 'رجال الفجر', 'product name kept');
   const plain = qrCard({ id: 'AB12', name: 'طالب' }, 'جامع النور');
-  assert(plain.querySelector('.qr-card-head img.brand-mark'), 'no logo → app mark');
+  assert(plain.querySelector('.badge-panel img.badge-logo.is-mark'), 'no logo → app mark');
 });
 
 test('buildFullWorkbook: الملخص starts with the merged title row «<mosque> — تقرير حضور الفجر — <period>»', () => {

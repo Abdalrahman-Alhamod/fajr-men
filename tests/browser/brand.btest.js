@@ -13,12 +13,12 @@ test('setPageTitle uses the app name «رجال الفجر»', () => {
   } finally { document.title = prev; }
 });
 
-test('qrCard header shows the new mark and «رجال الفجر»', () => {
-  const card = qrCard({ id: 'AB12', name: 'طالب' }, 'جامع النور');
-  const mark = card.querySelector('.qr-card-head img.brand-mark');
+test('qrCard brand panel shows the new mark and «رجال الفجر»', () => {
+  const card = qrCard({ id: 'AB12', name: 'طالب' }, '');
+  const mark = card.querySelector('.badge-panel img.badge-logo.is-mark');
   assert(mark, 'brand mark image present');
   assert(mark.getAttribute('src').endsWith('icons/icon.svg'), 'mark uses icons/icon.svg');
-  assert(card.querySelector('.qr-card-brand').textContent.startsWith('رجال الفجر'), 'brand text');
+  assertEqual(card.querySelector('.badge-brand').textContent, 'رجال الفجر', 'brand text');
 });
 
 test('loadBrandMark resolves to a loaded image of icons/icon.svg (drawable on canvas)', async () => {

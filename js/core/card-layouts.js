@@ -32,7 +32,6 @@ export const DEFAULT_LAYOUT = 'std-p';
 export const LAYOUT_KEYS = Object.freeze(['badge', 'badge-lg', '8', 'cr80', 'stickers']);
 
 const LEGACY = Object.freeze({ badge: 'std-p', 'badge-lg': 'md-p', cr80: 'std-l', 8: 'wide-l' });
-const LEGACY_BACK = Object.freeze({ 'std-p': 'badge', 'md-p': 'badge-lg', 'std-l': 'cr80', 'wide-l': '8', stickers: 'stickers' });
 const CUSTOM_RE = /^custom:(\d{1,3}(?:\.\d)?)x(\d{1,3}(?:\.\d)?)$/;
 const COUNT_UNITS = Object.freeze({ one: 'بطاقة واحدة', two: 'بطاقتان', few: 'بطاقات', many: 'بطاقة' });
 const STICKER = Object.freeze({ w: 48, h: 56 });
@@ -40,9 +39,6 @@ const STICKER = Object.freeze({ w: 48, h: 56 });
 const inRange = (insideW, insideH) => insideW >= 45 && insideW <= 190 && insideH >= 45 && insideH <= 270;
 const R1 = (n) => Math.round(n * 10) / 10;
 const num = (n) => String(R1(n));
-
-/** Interim (old cards view): the old layout key a value stands for; sizes without one show as the standard badge. */
-export const compatKey = (value) => (Object.hasOwn(LEGACY_BACK, layoutOf(value).key) && LEGACY_BACK[layoutOf(value).key]) || 'badge';
 
 const customFits = new Map(); // custom key -> its content fits (checkLayout)
 
@@ -400,7 +396,7 @@ function compose(L, { photo, halaqa, punch }, small = false) {
   const hole = punch ? { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 } : null; // standard 13 × 3 mm badge slot, centred in the band
   const maxBase = (r.b.photo ? lerp(5.2, 6, t) : lerp(6.5, 8, t)) * grow;
   const nameMax = clamp(Math.min(maxBase, r.b.name.h / BADGE_NAME_LH), nameMin, 10);
-  const b = { band, hole, ...r.b, panelMode: r.b.photo ? 'column' : 'header', nameMax, nameMin, degraded: false };
+  const b = { band, hole, ...r.b, panelMode: r.b.photo ? 'column' : 'header', nameMax, nameMin, degraded: false, arr: r.arr, t, grow };
   return { b, arr: r.arr, t, issue: issueOf(L, b, r.arr, { halaqa, punch }, c) };
 }
 
@@ -450,8 +446,12 @@ function resolve(L, { photo = true, halaqa = true, punch = true } = {}) {
  * @param {string} value a layout value
  * @param {{photo?: boolean, halaqa?: boolean, punch?: boolean}} [opts]
  * @returns {{band: Box|null, hole: Box|null, photo: Box|null, panel: Box, panelMode: 'column'|'header', name: Box,
- *   nameMax: number, nameMin: number, halaqa: Box|null, qr: Box, id: Box, text: Box, degraded: boolean}}
- *   nameMax/nameMin: largest/smallest name font size (mm); text: the column the name belongs to
+ *   nameMax: number, nameMin: number, halaqa: Box|null, qr: Box, id: Box, text: Box, degraded: boolean,
+ *   arr: 'A'|'B'|'L'|'H', t: number, grow: number}}
+ *   nameMax/nameMin: largest/smallest name font size (mm); text: the column the name belongs to; arr: the
+ *   arrangement (A: portrait, name under the photo; B: portrait, name beside the photo; L: landscape with the
+ *   photo; H: brand header, no photo); t: 0 (standard badge proportions) to 1 (70 mm wide and more); grow: font
+ *   growth beyond 70 mm (1 up to 70 mm)
  * @typedef {{x: number, y: number, w: number, h: number}} Box
  */
 export function badgeBoxes(value, opts = {}) {

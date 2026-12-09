@@ -60,16 +60,16 @@ test('cards: each layout puts perPage cards on a real-size A4 sheet at mm slots'
       const sheets = [...root.querySelectorAll('.card-sheet')];
       assertEqual(sheets.length, Math.ceil(25 / per), `${layout} sheets`);
       assertEqual(sheets.map((s) => s.querySelectorAll('.qr-card').length).reduce((a, b) => a + b), 25);
-      assert(sheets.every((s) => s.classList.contains(`layout-${layout}`)), 'layout class');
+      assert(sheets.every((s) => s.classList.contains(`layout-${layoutOf(layout).key}`)), 'layout class (the value a legacy key stands for)');
       const card = root.querySelector('.qr-card');
       assertEqual(card.style.width, w, `${layout} card width`);
       assert(root.querySelector('.card-sheet svg.crop-marks path')?.getAttribute('d').startsWith('M'), 'crop marks');
       assert(root.querySelector(`[data-layout="${layout}"]`).getAttribute('aria-pressed') === 'true', 'segmented shows the layout');
       if (layout === 'stickers') {
-        assert(card.classList.contains('qr-sticker') && !card.querySelector('.qr-card-head'), 'sticker = QR + name');
+        assert(card.classList.contains('qr-sticker') && !card.querySelector('.badge-panel'), 'sticker = QR + name');
         assert(card.querySelector('.qr-card-name') && card.querySelector('.qr-code'), 'sticker parts');
       } else {
-        assert(card.querySelector('.qr-card-head') && card.querySelector('.qr-card-id'), 'card parts');
+        assert(card.classList.contains('qr-badge') && card.querySelector('.badge-panel') && card.querySelector('.qr-card-id'), 'landscape badge parts');
       }
     }
   });
@@ -93,7 +93,7 @@ test('cards: layout button switches in place and is remembered; counts «ن بط
     await tick(20);
     assertEqual(root.querySelectorAll('.card-sheet').length, 3);
     assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ بطاقة — ٣ صفحات');
-    assertEqual((await repo.getSettings()).cardLayout, 'cr80');
+    assertEqual((await repo.getSettings()).cardLayout, 'std-l', 'saved as the layout value');
     root.querySelector('[data-layout="stickers"]').click();
     for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
     await tick(20);

@@ -1,11 +1,13 @@
-// QR cards: print-ready A4 sheets at real size in five layouts (js/core/card-layouts.js): lanyard badges
-// (portrait, 9 standard 54×85.6 mm or 4 large 70×100 mm per sheet), 8 cards 95×69 mm, 10 bank-card-size cards
-// 85.6×54 mm (CR80), or 20 stickers (QR + name). Options (remembered on this device): crop marks, the halaqa on
-// the card (a student without one never shows a halaqa line), the lanyard punch-hole guide on badges. Scope: all students (`#/cards`), one
-// halaqa (`?halaqa=<name>`, empty = students without a halaqa), a hand-picked set (selection sheet, kept in
-// view state), or one student (`?id=`: the card centred on its own sheet, plus a high-res PNG to download or
-// share). Bulk export: browser print / PDF (named @page, margin 0, so cards land at exact mm positions) and
-// a ZIP with one high-res PNG per student. Cards always use print colours (black QR on white) in every theme.
+// QR cards: print-ready A4 sheets at real size (js/core/card-layouts.js): a badge in any preset size, portrait
+// or landscape, or a custom size, packed onto the sheet (some strips turned by 90 degrees), or 20 stickers
+// (QR + name). Every badge part sits at its box from badgeBoxes, so the PNG looks the same. Options (remembered
+// on this device): crop marks, the halaqa on the card (a student without one never shows a halaqa line), the
+// lanyard band with its punch-hole guide (off: the content uses the whole card), the back side. Scope: all
+// students (`#/cards`), one halaqa (`?halaqa=<name>`, empty = students without a halaqa), a hand-picked set
+// (selection sheet, kept in view state), or one student (`?id=`: the card centred on its own sheet, plus a
+// high-res PNG to download or share). Bulk export: browser print / PDF (named @page, margin 0, so cards land at
+// exact mm positions) and a ZIP with one high-res PNG per student. Cards always use print colours (black QR on
+// white) in every theme.
 
 import { h, icon, emptyState, toast, modal } from '../ui/dom.js';
 import { avatar, photosShown } from '../ui/avatar.js';
@@ -23,8 +25,8 @@ import { filterStudents } from '../core/search.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
 import { countLabel, toArabicDigits } from '../core/format.js';
 import { socialEntries } from '../core/social.js';
-import { LAYOUT_KEYS, PAGE_MM, compatKey, layoutOf, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
-  BADGE_NAME_LH } from '../core/card-layouts.js';
+import { LAYOUT_KEYS, PAGE_MM, DEFAULT_LAYOUT, layoutOf, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
+  BADGE_NAME_LH, BADGE_BAND_MM } from '../core/card-layouts.js';
 
 const MARK_SRC = 'icons/icon.svg';
 const PX_PER_MM = 96 / 25.4;
@@ -38,11 +40,8 @@ function sizeLabel(value) {
   return L.kind === 'sticker' ? `${toArabicDigits(perPage(value))} ملصقاً في الصفحة، كل ملصق ${size} — الرمز والاسم فقط`
     : `${toArabicDigits(perPage(value))} بطاقات في الصفحة، كل بطاقة ${size}`;
 }
-// Name fitting per layout (mm): available width, largest and smallest font size; 2 lines, then an ellipsis.
-const NAME_FIT = { 8: { w: 38.5, max: 5, min: 3.3 }, cr80: { w: 34, max: 4.3, min: 3 }, stickers: { w: 41, max: 3.8, min: 2.7 } };
-// Interim until the size picker: the view still works with the five old keys; a value without one shows as the
-// standard badge, and the landscape bank-card / 8-card sizes keep the old wallet-card path ('card').
-const kindOf = (value) => { const k = compatKey(value); return k === '8' || k === 'cr80' ? 'card' : layoutOf(value).kind; };
+// Sticker name fitting (mm): available width, largest and smallest font size; 2 lines, then an ellipsis.
+const STICKER_NAME = { w: 41, max: 3.8, min: 2.7 };
 const FONT_STACK = '"Fajr Sans", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif';
 
 function cardsHash(halaqa) {
@@ -96,20 +95,6 @@ function fitsLines(text, w, size, lines) {
 
 // ---------- one card ----------
 
-/** Card header: the mosque logo (when set) before the mosque name, else the app mark before «رجال الفجر». */
-function cardHead(mosqueName, logoSrc) {
-  if (logoSrc) {
-    return h('header', { class: 'qr-card-head has-logo' },
-      h('img', { class: ['qr-card-logo', plateClass(logoSrc)], src: logoSrc, alt: '' }),
-      h('span', { class: 'qr-card-brand' }, mosqueName || APP_NAME,
-        mosqueName ? h('span', { class: 'qr-card-product' }, ` — ${APP_NAME}`) : null),
-      h('img', { class: 'qr-card-appmark', src: MARK_SRC, alt: '', title: APP_NAME }));
-  }
-  return h('header', { class: 'qr-card-head' },
-    h('img', { class: 'brand-mark qr-card-mark', src: MARK_SRC, alt: '' }),
-    h('span', { class: 'qr-card-brand' }, APP_NAME, mosqueName ? h('span', { class: 'qr-card-mosque' }, ` — ${mosqueName}`) : null));
-}
-
 /** The halaqa line of a card: only when the option is on and the student has one (never «بدون حلقة»). */
 const halaqaOf = (student, showHalaqa) => (showHalaqa && String(student.halaqa ?? '').trim()) || '';
 
@@ -120,22 +105,24 @@ function at(el, b) {
 }
 
 /**
- * A lanyard badge (portrait): band with the punch-hole guide, photo beside the brand panel (logo + mosque name),
- * the name, the halaqa (optional), a large QR low on the card and the id under it (core/card-layouts badgeBoxes).
+ * A badge in any size and orientation, every part at its box from core/card-layouts badgeBoxes: the band with
+ * the punch-hole guide (punch on only), the photo beside the brand panel (logo + mosque name) or a brand header,
+ * the name, the halaqa (optional), the QR (low and centred on a portrait card, on the left of a landscape one)
+ * and the id. `arr-*` (the arrangement) and `--bt` / `--bg` (proportions, font growth) style the parts.
  */
 function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, photo }) {
   const L = layoutOf(layout);
   const halaqa = halaqaOf(student, showHalaqa);
-  const b = badgeBoxes(L.key, { photo, halaqa: !!halaqa });
-  const large = L.key === 'md-p';
+  const opts = { photo, halaqa: !!halaqa, punch };
+  const b = badgeBoxes(L.key, opts);
   const code = at(h('div', { class: 'qr-card-code' }), b.qr);
   code.innerHTML = qrSvg(encodeStudentQr(student), 4, { minVersion: L.minQrVersion });
-  const nameSize = fitNameSize(student.name, { w: b.name.w - 1, h: b.name.h, max: b.nameMax, min: large ? 3.2 : 2.9 });
+  const nameSize = fitNameSize(student.name, { w: b.name.w - 1, h: b.name.h, max: b.nameMax, min: b.nameMin });
   const name = h('strong', { class: 'qr-card-name' }, student.name);
   name.style.fontSize = `${nameSize}mm`;
   const brandName = mosqueName || APP_NAME;
   // the mosque name shrinks and wraps to stay inside the panel, however long it is (core/card-layouts badgeBrandBox)
-  const bb = badgeBrandBox(L.key, { photo, halaqa: !!halaqa });
+  const bb = badgeBrandBox(L.key, opts);
   // Same rule as the PNG badge (ui/board-canvas drawBadge, column mode): «رجال الفجر» goes under the mosque name
   // only when the name fits whole in 2 lines at (nearly) the largest size, in the panel less the product line.
   const productH = bb.h - 3.6;
@@ -148,46 +135,43 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
   Object.assign(brand.style, { fontSize: `${brandSize}mm`, lineHeight: String(bb.lh), webkitLineClamp: String(brandLines), lineClamp: String(brandLines) });
   const logoEl = h('img', { class: ['badge-logo', logoSrc ? plateClass(logoSrc) : 'is-mark'], src: logoSrc || MARK_SRC, alt: '' });
   Object.assign(logoEl.style, { inlineSize: `${bb.logo}mm`, blockSize: `${bb.logo}mm` });
-  const panel = at(h('div', { class: ['badge-panel', `is-${b.panelMode}`, halaqa && !large && b.panelMode === 'column' && 'has-halaqa'] },
+  const panel = at(h('div', { class: ['badge-panel', `is-${b.panelMode}`, halaqa && b.arr === 'A' && 'has-halaqa'] },
     logoEl, brand, withProduct ? h('span', { class: 'badge-product' }, APP_NAME) : null), b.panel);
   panel.style.gap = `${bb.gap}mm`;
-  return h('article', { class: ['qr-card', 'qr-badge', photo ? 'has-photo' : 'no-photo'], 'data-id': student.id },
-    at(h('div', { class: 'badge-band' }, punch ? at(h('span', { class: 'badge-hole', 'aria-hidden': 'true' }), b.hole) : null), b.band),
-    b.photo ? at(h('div', { class: 'badge-photo' }, avatar(student, 96)), b.photo) : null,
+  let photoEl = null;
+  if (b.photo) {
+    photoEl = at(h('div', { class: 'badge-photo' }, avatar(student, 96)), b.photo);
+    // the initials scale with the photo box (12 mm on the 26 mm photo, 16 mm on the 36 mm one)
+    photoEl.style.setProperty('--avatar-fs', `${+(b.photo.w * (12 / 26 + (16 / 36 - 12 / 26) * b.t)).toFixed(2)}mm`);
+  }
+  const card = h('article', { class: ['qr-card', 'qr-badge', `arr-${b.arr}`, b.photo ? 'has-photo' : 'no-photo', L.orient === 'l' && 'is-landscape'], 'data-id': student.id },
+    b.band ? at(h('div', { class: 'badge-band' }, at(h('span', { class: 'badge-hole', 'aria-hidden': 'true' }), b.hole)), b.band) : null,
+    photoEl,
     panel,
     at(h('div', { class: 'badge-name' }, name), b.name),
     halaqa ? at(h('div', { class: 'badge-halaqa' }, h('span', { class: 'qr-card-halaqa' }, halaqa)), b.halaqa) : null,
     code,
     at(h('span', { class: 'qr-card-id', dir: 'ltr' }, student.id), b.id));
+  card.style.setProperty('--bt', String(+b.t.toFixed(3)));
+  card.style.setProperty('--bg', String(+b.grow.toFixed(3)));
+  return card;
 }
 
 /**
- * One printable card (or sticker, or badge) in `layout`. `logoSrc`: object URL of the mosque logo (ui/brand.js
- * logoUrl), or null. The QR is inline SVG (vector, 4-module quiet zone, black on white). Options: `showHalaqa`
- * (default on), `punch` (badge punch-hole guide, default on), `photo` (default: Settings → الصور → البطاقات).
+ * One printable card in `layout` (any badge value, or 'stickers'). `logoSrc`: object URL of the mosque logo
+ * (ui/brand.js logoUrl), or null. The QR is inline SVG (vector, 4-module quiet zone, black on white). Options:
+ * `showHalaqa` (default on), `punch` (the lanyard band with its punch-hole guide, default on), `photo` (default:
+ * Settings → الصور → البطاقات).
  */
-export function qrCard(student, mosqueName = '', logoSrc = null, layout = '8', opts = {}) {
+export function qrCard(student, mosqueName = '', logoSrc = null, layout = DEFAULT_LAYOUT, opts = {}) {
   const L = layoutOf(layout);
-  const ck = compatKey(layout);
   const { showHalaqa = true, punch = true, photo = photosShown('cards') } = opts;
-  if (kindOf(layout) === 'badge') return badgeCard(student, { mosqueName, logoSrc, layout: ck, showHalaqa, punch, photo });
+  if (L.kind === 'badge') return badgeCard(student, { mosqueName, logoSrc, layout: L.key, showHalaqa, punch, photo });
   const code = h('div', { class: 'qr-card-code' });
   code.innerHTML = qrSvg(encodeStudentQr(student), 4);
   const name = h('strong', { class: 'qr-card-name' }, student.name);
-  name.style.fontSize = `${fitNameSize(student.name, NAME_FIT[ck])}mm`;
-  if (L.kind === 'sticker') {
-    return h('article', { class: 'qr-card qr-sticker', 'data-id': student.id }, code, name);
-  }
-  const halaqa = halaqaOf(student, showHalaqa);
-  return h('article', { class: ['qr-card', photo ? 'has-photo' : 'no-photo'], 'data-id': student.id },
-    cardHead(mosqueName, logoSrc),
-    h('div', { class: 'qr-card-body' },
-      h('div', { class: 'qr-card-info' },
-        photo ? h('span', { class: 'qr-card-avatar' }, avatar(student, 96)) : null,
-        name,
-        halaqa ? h('span', { class: 'qr-card-halaqa' }, halaqa) : null,
-        h('span', { class: 'qr-card-id', dir: 'ltr' }, student.id)),
-      code));
+  name.style.fontSize = `${fitNameSize(student.name, STICKER_NAME)}mm`;
+  return h('article', { class: 'qr-card qr-sticker', 'data-id': student.id }, code, name);
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -203,7 +187,6 @@ function marksSvg(layout, single, count) {
   return svg;
 }
 
-/** One A4 sheet (210×297 mm) with the cards at their exact slots and the crop marks. */
 /**
  * Lay a card out at its own size, centred in its slot's footprint, turned about its centre when the slot is
  * turned (`turn` degrees: 90 on a front, -90 on a back, because the long-edge flip mirrors the sheet).
@@ -215,23 +198,28 @@ function placeCard(card, L, r, x, turn) {
   });
 }
 
+/** One A4 sheet (210×297 mm) with the cards at their exact slots (some turned) and the crop marks. */
 function sheet(students, { layout, single, mosqueName, logoSrc, opts }) {
   const L = layoutOf(layout);
-  const slots = cardSlots(layout, { single });
-  const el = h('div', { class: ['card-sheet', `layout-${layout}`, `kind-${kindOf(layout)}`] });
+  const slots = cardSlots(L.key, { single });
+  const el = h('div', { class: ['card-sheet', `layout-${L.key}`, `kind-${L.kind}`, L.orient === 'l' && 'is-landscape'] });
   students.forEach((s, i) => {
-    const card = qrCard(s, mosqueName, logoSrc, layout, opts);
+    const card = qrCard(s, mosqueName, logoSrc, L.key, opts);
     const r = slots[i];
     placeCard(card, L, r, r.x, 90);
     el.append(card);
   });
-  el.append(marksSvg(layout, single, students.length));
+  el.append(marksSvg(L.key, single, students.length));
   return el;
 }
 
 // ---------- back side: the mosque's contact QR codes (Settings → «الوجه الخلفي للبطاقات») ----------
 
 const BACK_TEXT_MM = 4; // the label under each QR
+const BACK_MIN_QR_MM = 15; // smallest contact QR on a back
+const BACK_TITLE_MM = 4.5; // «تواصلوا معنا» with its margins
+// From the roomiest back to the most compact: header height, title shown, phone bar height.
+const BACK_STEPS = [{ head: 9, title: true, bar: 7.5 }, { head: 9, title: false, bar: 7.5 }, { head: 7, title: false, bar: 6 }];
 
 /** Best grid for `n` QR codes in a w×h mm area: the column count giving the largest QR. */
 export function backGrid(n, w, h, maxQr) {
@@ -244,60 +232,88 @@ export function backGrid(n, w, h, maxQr) {
   return best;
 }
 
-/** One card back: the mosque brand, a title and up to four QR codes with their label and number/address. */
+/**
+ * The boxes (mm) of a card back in any badge size and orientation: the band (punch on only), the brand header,
+ * the title, the grid of `count` contact QR codes and the phone bar (`phone`). The QR codes stay at least 15 mm:
+ * the title goes first, then the header and bar get smaller, then the last codes are left out (`count` is how
+ * many are printed; the phone number stays in its bar). As a last resort on the smallest cards the header goes too.
+ * @param {string} value layout value
+ * @param {{count: number, punch?: boolean, phone?: boolean}} opts
+ * @returns {{band: object|null, hole: object|null, head: object|null, title: object|null, grid: object, bar: object|null,
+ *   cols: number, qr: number, count: number}}
+ */
+export function backLayout(value, { count, punch = true, phone = false }) {
+  const L = layoutOf(value);
+  const W = L.cardW, H = L.cardH, p = L.safeMm;
+  const top = punch ? BADGE_BAND_MM + 0.8 : p;
+  const build = (n, { head, title, bar }) => {
+    const headBox = head ? { x: p, y: top, w: W - 2 * p, h: head } : null;
+    const titleBox = title ? { x: p, y: top + head + 0.6, w: W - 2 * p, h: BACK_TITLE_MM - 0.6 } : null;
+    const barBox = phone ? { x: p, y: H - p - bar, w: W - 2 * p, h: bar } : null;
+    const gy = top + head + (title ? BACK_TITLE_MM : head ? 1 : 0);
+    const grid = { x: p, y: gy, w: W - 2 * p, h: (barBox ? barBox.y - 0.8 : H - p) - gy };
+    const g = backGrid(n, grid.w, grid.h, n === 1 ? 40 : 32);
+    return { head: headBox, title: titleBox, grid, bar: barBox, cols: g.cols, qr: g.qr, count: n };
+  };
+  let r = null;
+  for (let n = Math.max(1, count); n >= 1 && !r; n--) {
+    for (const step of n === count ? BACK_STEPS : BACK_STEPS.slice(-1)) {
+      const c = build(n, step);
+      if (c.qr >= BACK_MIN_QR_MM - 1e-9) { r = c; break; }
+    }
+  }
+  r ||= build(1, { head: 0, title: false, bar: 6 });
+  const hole = { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 }; // the front's punch-hole guide (badgeBoxes)
+  return { band: punch ? { x: 0, y: 0, w: W, h: BADGE_BAND_MM } : null, hole: punch ? hole : null, ...r };
+}
+
+/** One card back: the mosque brand, a title and up to four QR codes with their label, the phone number bar. */
 function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
-  const L = layoutOf(layout);
-  const badge = kindOf(layout) === 'badge';
-  const top = badge ? 8.8 : 0;
-  const headH = badge ? 9 : (L.cardH < 60 ? 9 : 10);
-  const pad = L.safeMm;
   const phone = entries.find((e) => e.key === 'phone');
-  const barH = phone ? (badge ? 7.5 : 7) : 0; // the contact number gets its own bar at the bottom
-  const areaW = L.cardW - 2 * pad, areaH = L.cardH - top - headH - 4.5 - pad - barH;
-  const { cols, qr } = backGrid(entries.length, areaW, areaH, entries.length === 1 ? 40 : 32);
-  const grid = h('div', { class: 'back-grid' });
-  grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-  entries.forEach((e, i) => {
+  const B = backLayout(layout, { count: entries.length, punch, phone: !!phone });
+  const grid = at(h('div', { class: 'back-grid' }), B.grid);
+  grid.style.gridTemplateColumns = `repeat(${B.cols}, minmax(0, 1fr))`;
+  const shown = entries.slice(0, B.count);
+  shown.forEach((e, i) => {
     const code = h('div', { class: 'back-qr' });
     code.innerHTML = svgs[i];
-    Object.assign(code.style, { inlineSize: `${qr}mm`, blockSize: `${qr}mm` });
+    Object.assign(code.style, { inlineSize: `${B.qr}mm`, blockSize: `${B.qr}mm` });
     const item = h('div', { class: ['back-item', `back-${e.key}`] },
       code,
       h('span', { class: 'back-label' }, e.label)); // the QR only: no address text (the number is in the bottom bar)
     // a lone last item in a row is centred across the row
-    if (cols > 1 && i === entries.length - 1 && entries.length % cols) item.style.gridColumn = `1 / -1`;
+    if (B.cols > 1 && i === shown.length - 1 && shown.length % B.cols) item.style.gridColumn = `1 / -1`;
     grid.append(item);
   });
-  const head = h('header', { class: 'back-head' },
-    h('img', { class: ['back-logo', logoSrc ? plateClass(logoSrc) : 'is-mark'], src: logoSrc || MARK_SRC, alt: '' }),
-    h('span', { class: 'back-brand' }, mosqueName || APP_NAME));
-  head.style.blockSize = `${headH}mm`;
-  return h('article', { class: ['qr-card', 'qr-back', badge && 'is-badge'] },
-    badge ? h('div', { class: 'badge-band back-band' }, punch ? at(h('span', { class: 'badge-hole', 'aria-hidden': 'true' }), badgeBoxes(L.key).hole) : null) : null,
-    head,
-    h('p', { class: 'back-title' }, 'تواصلوا معنا'),
+  const L = layoutOf(layout);
+  return h('article', { class: ['qr-card', 'qr-back', L.orient === 'l' && 'is-landscape'] },
+    B.band ? at(h('div', { class: 'badge-band back-band' }, at(h('span', { class: 'badge-hole', 'aria-hidden': 'true' }), B.hole)), B.band) : null,
+    B.head ? at(h('header', { class: 'back-head' },
+      h('img', { class: ['back-logo', logoSrc ? plateClass(logoSrc) : 'is-mark'], src: logoSrc || MARK_SRC, alt: '' }),
+      h('span', { class: 'back-brand' }, mosqueName || APP_NAME)), B.head) : null,
+    B.title ? at(h('p', { class: 'back-title' }, 'تواصلوا معنا'), B.title) : null,
     grid,
-    phone ? h('div', { class: 'back-phone-bar' },
+    B.bar ? at(h('div', { class: 'back-phone-bar' },
       h('span', { class: 'back-phone-label' }, 'للتواصل'),
-      h('span', { class: 'back-phone-num', dir: 'ltr' }, phone.caption)) : null);
+      h('span', { class: 'back-phone-num', dir: 'ltr' }, phone.caption)), B.bar) : null);
 }
 
 /**
  * The back of a front sheet: the same number of backs, each behind its card when the page is printed
- * double-sided and flipped on the long edge (columns mirrored).
+ * double-sided and flipped on the long edge (x mirrored, each slot keeps its turn, in the other direction).
  */
 function backSheet(count, { layout, single, mosqueName, logoSrc, opts, entries, svgs }) {
   const L = layoutOf(layout);
-  const slots = cardSlots(layout, { single });
-  const el = h('div', { class: ['card-sheet', 'is-back', `layout-${layout}`, `kind-${kindOf(layout)}`] });
+  const slots = cardSlots(L.key, { single });
+  const el = h('div', { class: ['card-sheet', 'is-back', `layout-${L.key}`, `kind-${L.kind}`, L.orient === 'l' && 'is-landscape'] });
   for (let i = 0; i < count; i++) {
-    const card = backCard(entries, svgs, { layout, mosqueName, logoSrc, punch: opts.punch });
+    const card = backCard(entries, svgs, { layout: L.key, mosqueName, logoSrc, punch: opts.punch !== false });
     const r = slots[i];
     const x = PAGE_MM.w - r.x - r.w; // mirrored for the long-edge flip
     placeCard(card, L, r, x, -90);
     el.append(card);
   }
-  el.append(marksSvg(layout, single, count));
+  el.append(marksSvg(L.key, single, count));
   return el;
 }
 
@@ -490,7 +506,7 @@ export async function render(root, params = {}) {
   const logoSrc = await logoUrl(logo);
   const single = params.id !== undefined;
   const state = {
-    layout: compatKey(settings.cardLayout),
+    layout: layoutOf(settings.cardLayout).key,
     cuts: settings.cardCutMarks !== false,
     halaqa: !single && Object.prototype.hasOwnProperty.call(params, 'halaqa') ? String(params.halaqa) : null,
     picked: null, // Set of hand-picked ids, or null = everyone in the filter
@@ -533,13 +549,15 @@ export async function render(root, params = {}) {
   const title = h('h2', { class: 'cards-title' });
   const sub = h('p', { class: 'cards-sub', 'data-counts': '' });
   const layoutHint = h('p', { class: 'cards-layout-hint' });
+  // interim (until the size picker): the five old buttons, each standing for its layout value
   const layoutBtns = LAYOUT_KEYS.map((k) => h('button', {
-    type: 'button', 'data-layout': k, 'aria-pressed': String(k === state.layout), title: layoutOf(k).title,
+    type: 'button', 'data-layout': k, 'aria-pressed': String(layoutOf(k).key === state.layout), title: layoutOf(k).title,
     onClick: () => {
-      if (state.layout === k) return;
-      state.layout = k;
-      layoutBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.layout === k)));
-      saveSettings({ cardLayout: k }).catch(() => {});
+      const v = layoutOf(k).key;
+      if (state.layout === v) return;
+      state.layout = v;
+      layoutBtns.forEach((b) => b.setAttribute('aria-pressed', String(layoutOf(b.dataset.layout).key === v)));
+      saveSettings({ cardLayout: v }).catch(() => {});
       refresh();
     },
   }, layoutOf(k).label));
@@ -706,7 +724,7 @@ export async function render(root, params = {}) {
     const n = shown.length;
     // printed pages: with the back side on, every sheet has its back page after it
     const pages = sheetCount(n, state.layout, { single }) * (state.back && backEntries.length && L.kind !== 'sticker' ? 2 : 1);
-    punchRow.hidden = kindOf(state.layout) !== 'badge';
+    punchRow.hidden = L.kind !== 'badge';
     halaqaRow.hidden = L.kind === 'sticker';
     backRow.hidden = L.kind === 'sticker';
     onLayoutChange();

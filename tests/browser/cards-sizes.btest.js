@@ -1,0 +1,146 @@
+// Printed sheets in every size and orientation: packed slots (some turned), matching backs, punch on/off.
+import { test, assert, assertEqual } from './harness.js';
+import * as repo from '../../js/data/repo.js';
+import { render as renderCards, qrCard, backLayout } from '../../js/views/cards.js';
+import { layoutOf, cardSlots, perPage, badgeBoxes, PRESET_VALUES } from '../../js/core/card-layouts.js';
+import { takeCleanups } from '../../js/ui/shell.js';
+import { closeAllModals } from '../../js/ui/dom.js';
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const SOCIAL = { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men', facebook: 'facebook.com/fajr.men', phone: '+966501234567' };
+const VALUES = ['std-p', 'std-l', 'lg-p', 'in4x3-l', 'custom:90x110'];
+
+async function withDb(fn) {
+  const name = 'cards-sizes-test-' + crypto.randomUUID();
+  await repo.initRepo(name);
+  const root = document.createElement('div');
+  document.body.append(root);
+  const css = document.createElement('link'); // the runner page has no styles; positions come from the app's CSS
+  css.rel = 'stylesheet'; css.href = '../../css/app.css';
+  await new Promise((res) => { css.onload = css.onerror = res; document.head.append(css); });
+  try { await fn(root); } finally {
+    closeAllModals();
+    for (const f of takeCleanups().reverse()) await f();
+    root.remove();
+    css.remove();
+    repo.closeRepo();
+    await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
+  }
+}
+
+const LONG = ['عبدالرحمن عبدالعزيز بن سالم القحطاني', 'محمد بن عبدالله الدوسري', 'عبدالإله بن فهد بن ناصر العتيبي', 'سالم الغامدي'];
+async function seed(n) {
+  for (let i = 0; i < n; i++) {
+    await repo.createStudent({ name: i % 3 ? `طالب رقم ${i + 1}` : LONG[(i / 3) % LONG.length], halaqa: i % 2 ? 'حلقة أبي بكر الصديق' : '' });
+  }
+}
+
+async function view(root, params = {}) {
+  for (const f of takeCleanups().reverse()) await f();
+  root.replaceChildren();
+  await renderCards(root, params);
+  for (let i = 0; i < 100 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
+  await tick(30);
+  return root;
+}
+
+const sheetMm = (sheet) => { const r = sheet.getBoundingClientRect(); return { k: r.width / 210, x: r.left, y: r.top }; };
+const boxMm = (el, g) => { const r = el.getBoundingClientRect(); return { x: (r.left - g.x) / g.k, y: (r.top - g.y) / g.k, w: r.width / g.k, h: r.height / g.k }; };
+const near = (a, b, tol = 0.5) => ['x', 'y', 'w', 'h'].every((p) => Math.abs(a[p] - b[p]) <= tol);
+const inside = (a, c, tol = 0.3) => a.x >= c.x - tol && a.y >= c.y - tol && a.x + a.w <= c.x + c.w + tol && a.y + a.h <= c.y + c.h + tol;
+
+test('cards sizes: every size fills perPage slots, cards match their (turned) slots, backs sit behind their fronts', async () => {
+  await withDb(async (root) => {
+    await seed(12);
+    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true });
+    for (const value of VALUES) {
+      await repo.saveSettings({ cardLayout: value });
+      await view(root);
+      const L = layoutOf(value);
+      assertEqual(L.key, value, `${value} is a real layout`);
+      const slots = cardSlots(value);
+      const fronts = [...root.querySelectorAll('.card-sheet:not(.is-back)')];
+      const backs = [...root.querySelectorAll('.card-sheet.is-back')];
+      assertEqual(fronts.length, Math.ceil(12 / perPage(value)), `${value} sheets`);
+      assertEqual(backs.length, fronts.length, `${value} back sheets`);
+      assertEqual(fronts[0].querySelectorAll('.qr-card').length, perPage(value), `${value} cards on a full sheet`);
+      assert(fronts.every((s) => s.classList.contains(`layout-${value}`)), `${value} sheet class`);
+      for (let p = 0; p < fronts.length; p++) {
+        const gF = sheetMm(fronts[p]), gB = sheetMm(backs[p]);
+        const fc = [...fronts[p].querySelectorAll('.qr-card')], bc = [...backs[p].querySelectorAll('.qr-card')];
+        assertEqual(bc.length, fc.length, `${value} page ${p}: one back per card`);
+        fc.forEach((card, i) => {
+          const s = slots[i];
+          assert(card.classList.contains('qr-badge'), `${value}: card ${i} is a badge`);
+          assertEqual([card.style.width, card.style.height], [`${L.cardW}mm`, `${L.cardH}mm`], `${value} card ${i} own size`);
+          const got = boxMm(card, gF);
+          assert(near(got, s), `${value} front ${i}: ${JSON.stringify(got)} vs ${JSON.stringify(s)}`);
+          assert(inside(boxMm(card.querySelector('.qr-card-code'), gF), got), `${value} card ${i}: QR clipped`);
+          const back = boxMm(bc[i], gB);
+          const want = { x: 210 - s.x - s.w, y: s.y, w: s.w, h: s.h };
+          assert(near(back, want), `${value} back ${i}: ${JSON.stringify(back)} vs ${JSON.stringify(want)}`);
+          assert(Math.abs((back.x + back.w / 2) - (210 - (got.x + got.w / 2))) <= 0.5, `${value} back ${i} centre mirrored`);
+          // the back's QR codes stay readable (≥ 15 mm) and inside the card, and the phone bar too
+          for (const q of bc[i].querySelectorAll('.back-qr')) {
+            const qb = boxMm(q, gB);
+            assert(Math.min(qb.w, qb.h) >= 15 - 0.05, `${value} back ${i}: QR ${qb.w.toFixed(1)} mm`);
+            assert(inside(qb, back), `${value} back ${i}: QR clipped`);
+          }
+          const bar = bc[i].querySelector('.back-phone-bar');
+          assert(bar && inside(boxMm(bar, gB), back), `${value} back ${i}: phone bar inside`);
+        });
+      }
+      if (value === 'std-p') assert(slots.some((s) => s.rot === 90), 'std-p packs turned slots');
+    }
+  });
+});
+
+test('cards sizes: punch off — no band and no hole on fronts or backs; the content starts at the top margin', async () => {
+  await withDb(async (root) => {
+    await seed(3);
+    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, cardPunchMark: false });
+    for (const value of ['std-p', 'std-l', 'lg-p']) {
+      await repo.saveSettings({ cardLayout: value });
+      await view(root);
+      assert(root.querySelector('.qr-badge'), `${value} badges`);
+      assertEqual(root.querySelectorAll('.badge-band, .badge-hole').length, 0, `${value}: no band`);
+      const b = badgeBoxes(value, { photo: true, halaqa: false, punch: false });
+      assert(b.panel.y < 8, `${value}: content uses the full card (panel at ${b.panel.y} mm)`);
+    }
+    await repo.saveSettings({ cardPunchMark: true, cardLayout: 'std-l' });
+    await view(root);
+    assertEqual(root.querySelectorAll('.card-sheet:not(.is-back) .badge-band').length, 3, 'punch on: band on landscape fronts');
+    assertEqual(root.querySelectorAll('.card-sheet.is-back .badge-band').length, 3, 'punch on: band on landscape backs');
+  });
+});
+
+test('qrCard: landscape and custom sizes are badges from the shared boxes (no wallet header), name within its range', () => {
+  const s = { id: 'F7K3M9', name: 'عبدالرحمن عبدالعزيز بن سالم القحطاني', halaqa: 'حلقة عمر' };
+  for (const value of ['std-l', 'wide-l', 'lg-l', 'in4x3-p', 'custom:90x110']) {
+    for (const punch of [true, false]) {
+      const card = qrCard(s, 'جامع النور', null, value, { photo: true, punch });
+      const b = badgeBoxes(value, { photo: true, halaqa: true, punch });
+      assert(card.classList.contains('qr-badge') && !card.querySelector('.qr-card-head'), `${value}: badge`);
+      assert(Math.abs(parseFloat(card.querySelector('.qr-card-code').style.width) - b.qr.w) < 1e-6, `${value} QR box`);
+      assertEqual(!!card.querySelector('.badge-band'), punch, `${value} band only with punch`);
+      const size = parseFloat(card.querySelector('.qr-card-name').style.fontSize);
+      assert(size >= b.nameMin - 1e-9 && size <= b.nameMax + 1e-9, `${value}: name ${size} in [${b.nameMin}, ${b.nameMax}]`);
+    }
+  }
+  const sticker = qrCard(s, '', null, 'stickers');
+  assert(sticker.classList.contains('qr-sticker') && !sticker.querySelector('.badge-band'), 'stickers unchanged');
+});
+
+test('backLayout: contact QR codes ≥ 15 mm on every size, both orientations, punch on and off', () => {
+  const values = [...PRESET_VALUES.filter((v) => v !== 'stickers'), 'custom:90x110', 'custom:67x43', 'custom:43x67', 'custom:188x268'];
+  for (const value of values) {
+    for (const punch of [true, false]) {
+      for (const n of [1, 2, 3, 4]) {
+        const r = backLayout(value, { count: n, punch, phone: true });
+        assert(r.qr >= 15 - 1e-9, `${value} punch=${punch} n=${n}: QR ${r.qr}`);
+        assert(r.count >= 1 && r.count <= n, `${value} n=${n}: count ${r.count}`);
+        if (layoutOf(value).preset !== 'custom') assertEqual(r.count, n, `${value} punch=${punch}: all ${n} codes kept`);
+      }
+    }
+  }
+});

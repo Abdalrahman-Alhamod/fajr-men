@@ -105,12 +105,12 @@ test('v1.0.0 database: new settings read with defaults, the remembered layout is
     assertEqual((await repo.listStudents()).length, 6, 'students kept');
     // cards: the remembered landscape layout, then the badge layouts
     await view(root, renderCards);
-    assert(root.querySelector('.card-sheet.layout-8'), 'remembered layout 8');
+    assert(root.querySelector('.card-sheet.layout-wide-l'), 'remembered layout 8 (as wide-l)');
     root.querySelector('[data-layout="badge"]').click();
     for (let i = 0; i < 100 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
     await tick(20);
     assertEqual(root.querySelectorAll('.qr-badge').length, 6, 'badges');
-    assertEqual((await repo.getSettings()).cardLayout, 'badge');
+    assertEqual((await repo.getSettings()).cardLayout, 'std-p');
     root.querySelector('[data-photo-filter="none"]').click();
     await tick(30);
     assertEqual(root.querySelectorAll('.qr-badge').length, 3, 'no-photo filter on cards');
@@ -133,7 +133,7 @@ test('v1.0.0 database: an unknown stored layout falls back to the standard badge
     await seed();
     await writeV1Settings(name, { ...V1_SETTINGS, cardLayout: 'old-removed-layout' });
     await view(root, renderCards);
-    assert(root.querySelector('.card-sheet.layout-badge'), 'fallback');
+    assert(root.querySelector('.card-sheet.layout-std-p'), 'fallback');
     assertEqual(root.querySelector('[data-layout="badge"]').getAttribute('aria-pressed'), 'true');
   });
 });
@@ -163,7 +163,7 @@ test('badges: halaqa only when on and present (never «بدون حلقة»), pun
   await withDb(async (root) => {
     await seed();
     await view(root, renderCards);
-    assert(root.querySelector('.card-sheet.layout-badge'), 'standard badge is the default layout');
+    assert(root.querySelector('.card-sheet.layout-std-p'), 'standard badge is the default layout');
     const halaqaText = () => [...root.querySelectorAll('.qr-card-halaqa')].map((e) => e.textContent);
     assertEqual(halaqaText(), ['حلقة النور', 'حلقة النور']);
     assert(!root.querySelector('.card-sheets').textContent.includes('بدون حلقة'), 'no «بدون حلقة» on cards');

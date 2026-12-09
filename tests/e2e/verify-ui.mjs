@@ -1067,13 +1067,13 @@ async function phaseLogo() {
       named: c.filter((x) => x.querySelector('.badge-brand')?.textContent === ${JSON.stringify(mosque)}).length }; })()`);
     check('logo: every badge shows the logo and the mosque name', badgeHeads.n > 0 && badgeHeads.logos === badgeHeads.n && badgeHeads.named === badgeHeads.n, JSON.stringify(badgeHeads));
     await b.screenshot(join(dir, '05b-badges-820.png'));
-    await chooseLayout(b, '8'); // the landscape card header checks below
+    await chooseLayout(b, '8'); // the landscape badge (wide-l) checks below
     await b.evaluate(QR_HELPERS);
     const students = await b.evaluate(`import('/js/data/repo.js').then((m) => m.listStudents()).then((a) => a.map((s) => \`FAJR1|\${s.id}|\${s.name}\`))`);
     const heads = await b.evaluate(`(() => { const c = [...document.querySelectorAll('#view .qr-card')]; return { n: c.length,
-      logos: c.filter((x) => { const i = x.querySelector('.qr-card-head img.qr-card-logo'); return i && i.complete && i.naturalWidth > 0; }).length,
-      named: c.filter((x) => x.querySelector('.qr-card-brand').textContent.startsWith(${JSON.stringify(mosque)})).length }; })()`);
-    check('logo: every QR card header shows the logo next to the mosque name', heads.n === students.length && heads.logos === heads.n && heads.named === heads.n, JSON.stringify(heads));
+      logos: c.filter((x) => { const i = x.querySelector('img.badge-logo:not(.is-mark)'); return i && i.complete && i.naturalWidth > 0; }).length,
+      named: c.filter((x) => x.querySelector('.badge-brand')?.textContent === ${JSON.stringify(mosque)}).length }; })()`);
+    check('logo: every landscape badge shows the logo next to the mosque name', heads.n === students.length && heads.logos === heads.n && heads.named === heads.n, JSON.stringify(heads));
     await b.screenshot(join(dir, '05-cards-820.png'));
     await b.viewport(820, 1100, { print: true });
     await sleep(400);
@@ -1148,7 +1148,7 @@ async function phaseLogo() {
     const after = await b.evaluate(`({ name: document.getElementById('brand-name').textContent, sub: document.getElementById('brand-mosque').textContent, empty: !!document.querySelector('#view .logo-empty') })`);
     check('logo: removal restores the app mark, «رجال الفجر» and the mosque name line', after.name === 'رجال الفجر' && after.sub === mosque && after.empty, JSON.stringify(after));
     await b.hash('#/cards');
-    check('logo: cards fall back to the app mark', await b.evaluate(`!document.querySelector('#view .qr-card-logo') && !!document.querySelector('#view .qr-card-head img.brand-mark')`));
+    check('logo: cards fall back to the app mark', await b.evaluate(`!document.querySelector('#view img.badge-logo:not(.is-mark)') && !!document.querySelector('#view img.badge-logo.is-mark')`));
     check('logo: no page JS errors', !b.errors.length, b.errors.join(' | '));
   } catch (err) {
     check('logo: completed without exception', false, String(err?.stack || err));
@@ -2321,10 +2321,10 @@ async function matrixLogoCards() {
           let logos = 0, loaded = 0, headOverlap = 0, nameQr = 0, outside = 0;
           for (const c of cards) {
             const lg = c.querySelector('.qr-card-logo, img.badge-logo:not(.is-mark)'); if (lg) { logos++; if (lg.complete && lg.naturalWidth) loaded++; }
-            const parts = [...c.querySelectorAll('.qr-card-head > *, .badge-panel > *, .badge-photo, .badge-name, .badge-halaqa, .qr-card-code')].map((e) => e.getBoundingClientRect());
+            const parts = [...c.querySelectorAll('.badge-panel > *, .badge-photo, .badge-name, .badge-halaqa, .qr-card-code')].map((e) => e.getBoundingClientRect());
             for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) if (inter(parts[i], parts[j])) headOverlap++;
             const box = c.getBoundingClientRect();
-            for (const e of c.querySelectorAll('.qr-card-head > *, .badge-panel > *, .badge-photo, .qr-card-name, .qr-code, .qr-card-id')) { const q = e.getBoundingClientRect(); if (q.left < box.left - .5 || q.right > box.right + .5 || q.top < box.top - .5 || q.bottom > box.bottom + .5) outside++; }
+            for (const e of c.querySelectorAll('.badge-panel > *, .badge-photo, .qr-card-name, .qr-code, .qr-card-id')) { const q = e.getBoundingClientRect(); if (q.left < box.left - .5 || q.right > box.right + .5 || q.top < box.top - .5 || q.bottom > box.bottom + .5) outside++; }
             const n = c.querySelector('.qr-card-name').getBoundingClientRect(), q = c.querySelector('.qr-code').getBoundingClientRect();
             if (inter(n, q)) nameQr++;
           }
