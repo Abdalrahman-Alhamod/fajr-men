@@ -56,3 +56,16 @@ export function parseStudentQr(text) {
 export function isSyncCodeText(text) {
   return typeof text === 'string' && text.trim().startsWith('FAJRSYNC1|');
 }
+
+/**
+ * True when a scanned text is a parent-page link (the QR on the back of a card: `…/parent.html#<pid>.<pkey>`, see
+ * core/parent.js). It is not a student card: the attendance camera records nothing for it.
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function isParentQrText(text) {
+  if (typeof text !== 'string') return false;
+  const t = text.trim();
+  const hash = t.indexOf('#');
+  return hash > 0 && /(^|\/)parent\.html$/i.test(t.slice(0, hash).split('?')[0]);
+}

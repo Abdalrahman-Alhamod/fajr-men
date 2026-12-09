@@ -1355,7 +1355,7 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .qr-badge .qr-card-id { display: flex; align-items: center; justify-content: center; font-size: calc((2.3mm + .3mm * var(--bt)) * var(--bg)); line-height: 1; }
 
 /* card back (Settings → «الوجه الخلفي للبطاقات»): the mosque's contact QR codes, mirrored behind every card;
-   the parts sit at the boxes of backLayout (views/cards.js) */
+   the parts sit at the boxes of backLayout (core/card-layouts.js) */
 .qr-back { display: block; padding: 0; }
 .qr-back > * { position: absolute; box-sizing: border-box; margin: 0; }
 .back-head {
@@ -1380,6 +1380,14 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 }
 .back-phone-label { font-size: 2.4mm; font-weight: 600; color: #F6C35A; white-space: nowrap; }
 .back-phone-num { font-size: 3.4mm; font-weight: 700; letter-spacing: .04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* the student's parent-page QR (with sync): the QR and its caption and hint, beside or under it */
+.back-parent-qr { line-height: 0; background: #FFFFFF; }
+.back-parent-qr svg { display: block; inline-size: 100%; block-size: 100%; }
+.back-parent-text { display: flex; flex-direction: column; justify-content: center; gap: .3mm; min-width: 0; color: #0F1E36; }
+.back-parent-text.is-beside { text-align: start; align-items: flex-start; }
+.back-parent-text.is-under { text-align: center; align-items: center; justify-content: flex-start; }
+.back-parent-caption { font-weight: 700; color: #0B1B33; line-height: 1.25; white-space: nowrap; }
+.back-parent-hint { font-weight: 600; color: #4A5568; line-height: 1.25; overflow-wrap: anywhere; }
 .back-whatsapp .back-label, .back-phone .back-label { color: #128C4B; }
 .back-telegram .back-label { color: #1C7DB5; }
 .back-facebook .back-label { color: #1F4FA8; }

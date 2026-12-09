@@ -159,3 +159,19 @@ test('snapshot: a shared context (makeSnapshotContext) gives deep-equal snapshot
     }
   }
 });
+
+test('isParentQrText: parent links (any site, with or without a server) are not student cards', async () => {
+  const { isParentQrText, parseStudentQr } = await import('../js/core/qr-payload.js');
+  const id = 'A'.repeat(22);
+  for (const t of [
+    `https://abdalrahman-alhamod.github.io/fajr-men/parent.html#${id}.${id}`,
+    ` https://x.example/parent.html#${id}.${id}&s=${encodeURIComponent('https://sync.example')} `,
+    `http://127.0.0.1:8765/parent.html#bad`,
+  ]) {
+    assert.equal(isParentQrText(t), true, t);
+    assert.equal(parseStudentQr(t), null, t);
+  }
+  for (const t of ['FAJR1|AB23CD|يوسف', 'https://x.example/index.html#/cards', 'parent.html', null, 'https://x.example/notparent.html#a']) {
+    assert.equal(isParentQrText(t), false, String(t));
+  }
+});

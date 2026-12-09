@@ -6,6 +6,8 @@ import { layoutOf, cardSlots, perPage, badgeBoxes, badgeBrandBox, PRESET_VALUES 
 import { renderStudentCard } from '../../js/ui/card-export.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
+import { parentIds, parentUrl } from '../../js/core/parent.js';
+import { DEFAULT_SYNC_SERVER } from '../../js/core/sync-code.js';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const SOCIAL = { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men', facebook: 'facebook.com/fajr.men', phone: '+966501234567' };
@@ -536,5 +538,147 @@ test('size picker: the orientation sits under the chosen size and names it when 
     await settle(root);
     assert(!orient().closest('.cards-sizes-list'), 'back under the recommended size');
     assertEqual((await repo.getSettings()).cardLayout, 'std-l');
+  });
+});
+
+// ---------- the parent QR on the card back (sync on) ----------
+
+const PKEY = new Uint8Array(32).fill(9);
+const syncState = (server = DEFAULT_SYNC_SERVER, role = 'main') => ({ server, group: 'g1', deviceId: 'd1', token: 't', role, deviceName: 'جوال',
+  dataKey: PKEY, lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
+
+/** Text of an inline QR SVG, read back with jsQR from a canvas (8 px a module). */
+async function decodeSvg(svg) {
+  const n = Number(svg.getAttribute('viewBox').split(' ')[2]);
+  const px = n * 8;
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+  await img.decode();
+  const c = document.createElement('canvas'); c.width = c.height = px;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(img, 0, 0, px, px);
+  return jsQR(x.getImageData(0, 0, px, px).data, px, px)?.data ?? null;
+}
+const centre = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+
+test('card back with sync: every back QR decodes to the parent page of the student whose front is opposite (full and partial sheets, turned slots)', async () => {
+  await withDb(async (root) => {
+    for (let i = 0; i < 17; i++) await repo.createStudent({ name: i % 4 ? `طالب رقم ${i + 1}` : `${LONG[i / 4 % LONG.length]} ${i}`, halaqa: i % 2 ? 'حلقة أبي بكر الصديق' : '' });
+    // std-p / std-l: 10 + 7 (the partial sheet reaches a turned slot); lg-p: 4 × 4 + 1; md-p (all turned): 8 + 8 + 1
+    const site = new URL('.', location.href).href;
+    for (const [server, withS] of [[DEFAULT_SYNC_SERVER, false], ['https://sync.example/', true]]) {
+      await repo.setSyncState(syncState(server));
+      await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true });
+      const want = new Map();
+      for (const s of await repo.listStudents()) {
+        const { pid, pkey } = await parentIds(PKEY, s.id);
+        want.set(s.id, parentUrl(site, pid, pkey, withS ? server : undefined));
+      }
+      for (const value of withS ? ['std-p'] : ['std-p', 'lg-p', 'std-l', 'md-p']) {
+        await repo.saveSettings({ cardLayout: value });
+        await view(root);
+        const fronts = [...root.querySelectorAll('.card-sheet:not(.is-back)')];
+        const backs = [...root.querySelectorAll('.card-sheet.is-back')];
+        assertEqual(fronts.length, Math.ceil(17 / perPage(value)), `${value} sheets`);
+        assertEqual(backs.length, fronts.length, `${value} back sheets`);
+        const seen = new Set();
+        for (let p = 0; p < fronts.length; p++) {
+          const gF = sheetMm(fronts[p]), gB = sheetMm(backs[p]);
+          const fc = [...fronts[p].querySelectorAll('.qr-card')], bc = [...backs[p].querySelectorAll('.qr-card')];
+          assertEqual(bc.length, fc.length, `${value} page ${p}: one back per card`);
+          for (const back of bc) {
+            const bb = boxMm(back, gB), c = centre(bb);
+            // the card on the front at the mirror of this back (long-edge flip: x mirrored)
+            const front = fc.find((f) => { const fcen = centre(boxMm(f, gF)); return Math.abs(fcen.x - (210 - c.x)) < 0.5 && Math.abs(fcen.y - c.y) < 0.5; });
+            assert(front, `${value} page ${p}: a front behind the back at ${JSON.stringify(c)}`);
+            const fb = boxMm(front, gF);
+            assert(Math.abs(fb.w - bb.w) < 0.5 && Math.abs(fb.h - bb.h) < 0.5, `${value}: same footprint`);
+            assertEqual(back.style.transform, front.style.transform ? 'rotate(-90deg)' : '', `${value}: a turned front has a back turned the other way`);
+            const id = front.dataset.id;
+            assertEqual(back.dataset.id, id, `${value} page ${p}: the back is the front's student`);
+            const svg = back.querySelector('.back-parent-qr svg');
+            assert(svg, `${value} ${id}: parent QR`);
+            assertEqual(await decodeSvg(svg), want.get(id), `${value} page ${p} ${id}: the decoded parent link`);
+            seen.add(id);
+            // sizes: the parent QR ≥ 20 mm, the contact codes ≥ 15 mm, all inside the card
+            const pq = boxMm(back.querySelector('.back-parent-qr'), gB);
+            assert(Math.min(pq.w, pq.h) >= 20 - 0.05, `${value}: parent QR ${pq.w.toFixed(1)} mm`);
+            assert(inside(pq, bb), `${value}: parent QR inside the card`);
+            for (const q of back.querySelectorAll('.back-qr')) {
+              const qb = boxMm(q, gB);
+              assert(Math.min(qb.w, qb.h) >= 15 - 0.05 && inside(qb, bb), `${value}: contact QR ${qb.w.toFixed(1)} mm`);
+            }
+            assertEqual(back.querySelector('.back-parent-caption').textContent, 'صفحة ولي الأمر');
+            assertEqual(back.querySelector('.back-parent-hint').textContent, 'امسحه بكاميرا الجوال لمتابعة حضور ابنك');
+            const text = boxMm(back.querySelector('.back-parent-text'), gB);
+            assert(inside(text, bb), `${value}: parent text inside the card`);
+          }
+        }
+        assertEqual(seen.size, 17, `${value}: every student has exactly one back`);
+      }
+    }
+  });
+});
+
+test('card back setting: hidden and never printed without sync; with sync on by default, off removes the parent QR; a back with only the parent QR', async () => {
+  await withDb(async (root) => {
+    await seed(3);
+    const row = () => root.querySelector('[data-card-parent]').closest('label');
+    // no sync: hidden, no parent QR even when the stored value is on
+    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, cardParentQr: true, cardLayout: 'std-p' });
+    await view(root);
+    assert(row().hidden, 'hidden without sync');
+    assertEqual(root.querySelectorAll('.back-parent-qr').length, 0, 'no parent QR without sync');
+    assertEqual(root.querySelectorAll('.card-sheet.is-back .qr-back').length, 3, 'the contact back still prints');
+    // sync on: shown, on by default (a fresh install has no stored value)
+    await repo.setSyncState(syncState());
+    assertEqual((await repo.getSettings()).cardParentQr, true, 'default on');
+    await view(root);
+    assert(!row().hidden, 'shown with sync');
+    assert(root.querySelector('[data-card-parent]').checked, 'on');
+    assertEqual(root.querySelectorAll('.card-sheet.is-back .back-parent-qr').length, 3, 'a parent QR on every back');
+    // off: the contact backs as before (device-local: saved)
+    root.querySelector('[data-card-parent]').click();
+    for (let i = 0; i < 100 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
+    await tick(30);
+    assertEqual((await repo.getSettings()).cardParentQr, false, 'saved');
+    assertEqual(root.querySelectorAll('.back-parent-qr').length, 0, 'off: no parent QR');
+    assertEqual(root.querySelectorAll('.card-sheet.is-back .back-qr').length, 12, 'off: the four contact codes');
+    // no contact links: the back still prints with the parent QR alone; without sync the switch is disabled
+    await repo.saveSettings({ socialLinks: null, cardParentQr: true });
+    await view(root);
+    const backInput = root.querySelector('[data-card-back]');
+    assert(!backInput.disabled && backInput.checked, 'the back can print with the parent QR alone');
+    assertEqual(root.querySelectorAll('.card-sheet.is-back .back-parent-qr').length, 3, 'parent-only backs');
+    assertEqual(root.querySelectorAll('.card-sheet.is-back .back-qr, .card-sheet.is-back .back-grid').length, 0, 'no contact grid');
+    assert(root.querySelector('[data-counts]').textContent.includes('صفحتان'), 'front and back pages counted');
+    // a scanner device may print cards: the option is there too
+    await repo.setSyncState(syncState(DEFAULT_SYNC_SERVER, 'scanner'));
+    await view(root);
+    assert(!row().hidden, 'scanner: shown');
+    assertEqual(root.querySelectorAll('.card-sheet.is-back .back-parent-qr').length, 3, 'scanner: printed');
+    await repo.setSyncState(null);
+    await view(root);
+    assert(row().hidden, 'sync left: hidden');
+    assert(root.querySelector('[data-card-back]').disabled, 'nothing to print on the back');
+    assertEqual(root.querySelectorAll('.card-sheet.is-back').length, 0, 'no back pages');
+  });
+});
+
+test('card back with sync: a small size keeps the parent QR and says how many contact codes fit', async () => {
+  await withDb(async (root) => {
+    await seed(2);
+    await repo.setSyncState(syncState());
+    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, cardLayout: 'custom:67x43' });
+    await view(root);
+    const fits = backLayout('custom:67x43', { count: 4, punch: true, phone: true, parent: true }).count;
+    assertEqual(fits, 0, '67 × 43 with the band: the parent QR alone');
+    const note = root.querySelector('[data-back-note]');
+    assert(!note.hidden, 'note shown');
+    assertEqual(note.textContent, 'هذا المقاس يتسع لـ ٠ من ٤ رموز تواصل');
+    const back = root.querySelector('.card-sheet.is-back .qr-back');
+    assert(back.querySelector('.back-parent-qr svg'), 'the parent QR stays');
+    assertEqual(back.querySelectorAll('.back-qr').length, 0, 'no contact code');
+    assertEqual(back.querySelector('.back-phone-num')?.textContent, '+966501234567', 'the number stays in its bar');
   });
 });

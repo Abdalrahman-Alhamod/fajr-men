@@ -33,7 +33,9 @@ const DEFAULTS = Object.freeze({
   // QR cards page (device-local): print layout (new installs: the standard badge, portrait; a layout stored by an
   // older version moves to its new value once, see getSettings), crop marks, halaqa on the card, lanyard
   // punch-hole guide on badges.
-  cardLayout: DEFAULT_LAYOUT, cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false, shareTime: true, shareNames: 'full', waAllNames: false,
+  cardLayout: DEFAULT_LAYOUT, cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false,
+  // the student's parent-page QR on each card back (device-local; used only with sync)
+  cardParentQr: true, shareTime: true, shareNames: 'full', waAllNames: false,
   // Where student photos are shown (shared, travels in backups): scan screen, printed cards, boards, lists.
   photoDisplay: Object.freeze({ scan: true, cards: true, boards: true, lists: true }),
   // Students per shared board/report image (shared, travels in backups; 5–40, see js/core/pages.js).
@@ -47,7 +49,7 @@ const DEFAULTS = Object.freeze({
   studentsSort: 'name',
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'cardParentQr', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
 const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
 // Settings synced between the devices of a mosque, one `setting:<name>` record each (resetAt travels as `reset:`).

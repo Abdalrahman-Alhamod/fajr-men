@@ -55,7 +55,7 @@
 /**
  * App settings: one row `{key: 'app', ...}` in the IndexedDB store `settings` (repo.getSettings fills defaults).
  * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks, cardHalaqa,
- * cardPunchMark, cardBack, shareTime, shareNames, waAllNames, syncServer, studentsSort) never go into a backup file and survive a
+ * cardPunchMark, cardBack, cardParentQr, shareTime, shareNames, waAllNames, syncServer, studentsSort) never go into a backup file and survive a
  * replace-restore.
  * @typedef {object} Settings
  * @property {string} mosqueName                 shown on boards, reports, cards, Excel title
@@ -79,6 +79,7 @@
  * @property {boolean} cardHalaqa                halaqa line on the printed cards (local; default true)
  * @property {boolean} cardPunchMark             punch-hole guide on lanyard badges (local; default true)
  * @property {boolean} cardBack                  print the card back pages with the socialLinks QR codes (local; default false)
+ * @property {boolean} cardParentQr              the student's parent-page QR on each card back, with sync only (local; default true)
  * @property {boolean} shareTime                 arrival time on the shared daily report images (local; default true)
  * @property {'full'|'short'|'first'} shareNames names in shared images and messages (local; default 'full')
  * @property {boolean} waAllNames                every name in the WhatsApp message, no «… و٣٠ آخرون» (local; default false)

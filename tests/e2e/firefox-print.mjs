@@ -2,6 +2,8 @@
 // for every preset × orientation, the stickers and one custom size (chosen through the size picker), and decodes
 // every card slot of the rasterized PDF like verify-ui does, turned slots turned back upright (Chromium-independent
 // check of the print layout): ⌈25 / perPage⌉ pages, 25 unique QRs, the smallest QR ≥ the layout's minSymbolMm.
+// Then the back side with sync on (std-p mixed turned, md-p all turned, lg-p): every back page's parent QR, read at
+// the mirror of each front slot, is the parent link of the student whose front is there (≥ 20 mm).
 // Usage: node tests/e2e/firefox-print.mjs [baseUrl] [outDir]. Needs firefox + poppler.
 // Prints FIREFOX-PRINT:PASS / FAIL.
 import { spawn, spawnSync } from 'node:child_process';
@@ -11,6 +13,7 @@ import { join } from 'node:path';
 import { chooseLayout } from './picker.mjs';
 const tools = await import('./qr-tools.mjs');
 const layouts = await import('../../js/core/card-layouts.js');
+const parent = await import('../../js/core/parent.js');
 const base = (process.argv[2] || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const PDFTOPPM = spawnSync('pdftoppm', ['-v']).status === 0 ? 'pdftoppm' : existsSync('/usr/bin/pdftoppm') ? '/usr/bin/pdftoppm' : null;
 if (!PDFTOPPM) { console.log('pdftoppm not found\nFIREFOX-PRINT:FAIL'); process.exit(1); }
@@ -74,6 +77,43 @@ try {
     const ok = Number(pages) === want && pngs.length === want && got.length === 25 && new Set(got).size === 25 && minMm >= minWant;
     if (!ok) failed++;
     console.log(`${ok ? 'PASS' : 'FAIL'} firefox ${L}: ${per}/page, turned ${slots.filter((s) => s.rot).length} pages=${pages} (want ${want}) decoded=${got.length} unique=${new Set(got).size} minQR=${minMm.toFixed(1)}mm (want ≥ ${minWant})`);
+  }
+  // the back side with the parent QR (sync on; no contact links, so each back slot holds one QR)
+  const KEY = Array(32).fill(3);
+  await ev(`(async () => { const repo = await import('./js/data/repo.js');
+    await repo.setSyncState({ server: 'http://127.0.0.1:9/', group: 'g1', deviceId: 'd1', token: 't', role: 'main', deviceName: 'ff',
+      dataKey: new Uint8Array(${JSON.stringify(KEY)}), lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
+    await repo.saveSettings({ cardBack: true, cardParentQr: true, socialLinks: null }); return true; })()`);
+  for (const L of ['std-p', 'md-p', 'lg-p']) {
+    await ev(`location.hash = '#/settings', true`); await sleep(400);
+    await ev(`location.hash = '#/cards', true`); await sleep(800);
+    await driver.ready();
+    await chooseLayout(driver, L);
+    const name = `back-${L}`;
+    const r = await send('browsingContext.print', { context: ctx, background: true, margin: { top: 0, bottom: 0, left: 0, right: 0 }, page: { width: 21, height: 29.7 }, shrinkToFit: false });
+    const pdf = join(out, `ff-${name}.pdf`);
+    writeFileSync(pdf, Buffer.from(r.data, 'base64'));
+    spawnSync(PDFTOPPM, ['-png', '-r', '200', pdf, join(out, `ff-${name}`)]);
+    const pngs = readdirSync(out).filter((f) => f.startsWith(`ff-${name}-`) && f.endsWith('.png')).sort();
+    const slots = layouts.cardSlots(L);
+    let matched = 0, wrong = 0, minMm = Infinity;
+    for (let pg = 0; pg + 1 < pngs.length; pg += 2) {
+      const front = tools.decodePng(readFileSync(join(out, pngs[pg])));
+      const back = tools.decodePng(readFileSync(join(out, pngs[pg + 1])));
+      for (const s of slots) {
+        const f = tools.decodeSlot(front, { x: s.x * k, y: s.y * k, w: s.w * k, h: s.h * k, rot: s.rot });
+        if (!f) continue;
+        const id = f.data.split('|')[1];
+        const b = tools.decodeSlot(back, { x: (210 - s.x - s.w) * k, y: s.y * k, w: s.w * k, h: s.h * k, rot: s.rot });
+        const link = b && parent.parseParentUrl(b.data);
+        const want = await parent.parentIds(new Uint8Array(KEY), id);
+        if (link && link.pid === want.pid && link.pkey === want.pkey) { matched++; minMm = Math.min(minMm, tools.symbolPx(b.location) / k); } else wrong++;
+      }
+    }
+    const pages = Number(spawnSync('pdfinfo', [pdf], { encoding: 'utf8' }).stdout.match(/Pages:\s+(\d+)/)?.[1]);
+    const ok = pages === 2 * Math.ceil(25 / layouts.perPage(L)) && matched === 25 && !wrong;
+    if (!ok) failed++;
+    console.log(`${ok ? 'PASS' : 'FAIL'} firefox back ${L}: pages=${pages} parent QRs behind their fronts=${matched}/25 wrong=${wrong} minSymbol=${minMm.toFixed(1)}mm`);
   }
 } catch (err) { failed++; console.log('FAIL firefox: ' + err.message); }
 finally { try { await send('session.end'); } catch {} ff.kill(); }
