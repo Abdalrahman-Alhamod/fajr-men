@@ -47,8 +47,8 @@ export const compatKey = (value) => (Object.hasOwn(LEGACY_BACK, layoutOf(value).
 /**
  * The layout of a value: a preset with an orientation, 'custom:WxH' or 'stickers'. Legacy values map to their
  * equivalent ('badge' -> 'std-p', 'badge-lg' -> 'md-p', 'cr80' -> 'std-l', '8' -> 'wide-l'); anything unknown
- * is the standard portrait badge. `safeMm`, `qrMm` and `minQrVersion` are interim fields for the old badge
- * geometry (badgeBoxes) until it becomes parametric.
+ * is the standard portrait badge. `safeMm` is the badge's side margin (badgeBoxes); `qrMm` and `minQrVersion`
+ * are interim fields for the old cards view and PNG renderer.
  * @param {string} value
  * @returns {import('../types.js').CardLayout}
  */
@@ -101,7 +101,8 @@ export function legacyLayoutPatch(value) {
 }
 
 /**
- * A custom size from the holder's inside opening (mm): the printed card is 2 mm smaller each way.
+ * A custom size from the holder's inside opening (mm): the printed card is 2 mm smaller each way. Accepted only
+ * when every punch × photo × halaqa combination meets the hard rules (checkLayout).
  * @param {number} insideW 45-190
  * @param {number} insideH 45-270
  * @returns {{ok: true, value: string}|{ok: false, reason: string}}
@@ -112,7 +113,9 @@ export function parseCustom(insideW, insideH) {
   if (w > 190 || h > 270) return { ok: false, reason: 'المقاس أكبر من أن يُطبع على ورقة A4' };
   const pw = R1(w - 2), ph = R1(h - 2);
   if (!packSheet(pw, ph).length) return { ok: false, reason: 'المقاس أكبر من أن يُطبع على ورقة A4' };
-  return { ok: true, value: `custom:${num(pw)}x${num(ph)}` };
+  const value = `custom:${num(pw)}x${num(ph)}`;
+  const fits = checkLayout(value);
+  return fits.ok ? { ok: true, value } : fits;
 }
 
 /**
@@ -257,61 +260,201 @@ export function qrSymbolMm(layout, modules) {
 
 /** Height of the lanyard-safe band at the top of a badge (mm): only the punch-hole guide is drawn there. */
 export const BADGE_BAND_MM = 8;
+/** Line height of badge names, as a multiple of the font size (printed card and PNG). */
+export const BADGE_NAME_LH = 1.22;
+
+const EDGE_MM = 1.5; // content keeps this far from the bottom edge
+const QR_MODULES = 33; // version 4, the smallest version a badge uses
+const MIN_NAME_SHARE = 0.6; // the name gets at least this share of the text column's width
+const MIN_BRAND_W = 12; // narrowest text box for the mosque name in the brand panel (mm)
+const TOO_SMALL = 'المقاس صغير جداً على محتوى البطاقة';
+const QR_TOO_SMALL = 'رمز QR سيكون أصغر من أن يُقرأ';
+
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const lerp = (a, b, t) => a + (b - a) * t;
+/** QR box (quiet zone included) whose version-4 symbol is `symbolMm`. */
+const qrBoxFor = (symbolMm) => (symbolMm * (QR_MODULES + 2 * QUIET)) / QR_MODULES;
+const boxOverlap = (a, b) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9;
+const boxWithin = (a, c) => a.x >= c.x - 1e-9 && a.y >= c.y - 1e-9 && a.x + a.w <= c.x + c.w + 1e-9 && a.y + a.h <= c.y + c.h + 1e-9;
 
 /**
- * Content boxes of a badge (portrait lanyard card), in mm from the card's top-left corner. Shared by the printed
- * card (views/cards.js) and the PNG (ui/board-canvas.js), so both look the same.
- * - `photo: true`: the photo (or initials) beside a night-blue brand panel (logo + mosque name); the name runs
- *   below at full width (standard) or beside the photo under the brand block (large, where the 40 mm QR leaves
- *   no room for a full-width row). `photo: false` (photos turned off for cards): no photo box at all — a
- *   full-width brand header, a bigger name and a bigger QR.
+ * Portrait: the photo top-right beside the brand panel, the QR low and centred, the id under it. The standard
+ * arrangement ('A', 54 × 85.6) runs the name below the photo at full width, the halaqa pill inside the panel;
+ * when the QR then leaves the name no room ('B', 70 × 100) the panel, name and halaqa stack beside the photo and
+ * the QR takes the room under it. Without a photo ('H'): a brand header across the card, name, halaqa, QR.
+ * Proportions follow the two hand-tuned badges, `t` going from 0 (54 mm wide) to 1 (70 mm and wider).
+ */
+function portrait(L, { photo, halaqa }, c) {
+  const { W, p, t, top, nameNeed, qrMin, idH, idGap } = c;
+  const cw = W - 2 * p;
+  const id = { x: p, y: L.cardH - idGap - idH, w: cw, h: idH };
+  const qrBottom = id.y - 0.2;
+  const qrAt = (q) => ({ x: (W - q) / 2, y: qrBottom - q, w: q, h: q });
+  const full = { x: p, y: top, w: cw, h: id.y + idH - top };
+  if (cw < qrMin - 1e-9) return { issue: 'qr' };
+  if (photo) {
+    const ph = W * lerp(26 / 54, 36 / 70, t);
+    const pbox = { x: W - p - ph, y: top, w: ph, h: ph };
+    const colW = pbox.x - 2.2 - p;
+    const nameY = top + ph + 0.5;
+    const arrA = (q) => {
+      const qr = qrAt(q);
+      const name = { x: p, y: nameY, w: cw, h: qr.y - 0.2 - nameY };
+      if (name.h < nameNeed - 1e-9) return null;
+      const panel = { x: p, y: top, w: colW, h: ph };
+      const hal = halaqa ? { x: panel.x + 1, y: panel.y + panel.h - 7.2, w: panel.w - 2, h: 6 } : null; // inside the panel, 2 lines
+      return { arr: 'A', b: { photo: pbox, panel, name, halaqa: hal, qr, id, text: full } };
+    };
+    const a = arrA(Math.min(cw, Math.max(qrMin, W * (37.5 / 54))));
+    if (a) return a;
+    const qB = Math.min(cw, qrBottom - (top + ph) - 0.1);
+    if (qB >= qrMin - 1e-9) {
+      const panel = { x: p, y: top, w: colW, h: 13.2 * (ph / 36) };
+      const hal = halaqa ? { x: p, y: top + ph - 7, w: colW, h: 7 } : null; // up to 2 lines
+      const y = panel.y + panel.h + 0.6;
+      const name = { x: p, y, w: colW, h: (hal ? hal.y - 0.4 : top + ph) - y };
+      if (name.h >= nameNeed - 1e-9) {
+        return { arr: 'B', b: { photo: pbox, panel, name, halaqa: hal, qr: qrAt(qB), id, text: { x: p, y: top, w: colW, h: ph } } };
+      }
+    }
+    const qShrunk = qrBottom - 0.2 - nameY - nameNeed;
+    return (qShrunk >= qrMin - 1e-9 && arrA(qShrunk)) || { issue: 'small' };
+  }
+  const panel = { x: p, y: top, w: cw, h: c.headerH };
+  const halH = lerp(4, 4.6, t);
+  const nameY = panel.y + panel.h + 1;
+  const arrH = (nameH) => {
+    const name = { x: p, y: nameY, w: cw, h: nameH };
+    const hal = halaqa ? { x: p, y: nameY + nameH + 0.4, w: cw, h: halH } : null;
+    const q = Math.min(cw, W * lerp(46 / 54, 56 / 70, t), qrBottom - ((hal || name).y + (hal || name).h) - 0.5);
+    return q >= qrMin - 1e-9 ? { arr: 'H', b: { photo: null, panel, name, halaqa: hal, qr: qrAt(q), id, text: full } } : null;
+  };
+  return arrH(lerp(11, 13, t) + (halaqa ? 0 : halH)) || arrH(nameNeed) || { issue: 'small' };
+}
+
+/**
+ * Landscape: the QR on the left at the full content height (at most 55% of the width), the text column on its
+ * right: photo top-right beside the brand panel ('L') or a brand header ('H'), then the name, the halaqa and
+ * the id at the bottom. A name squeezed beside the photo would get under 60% of the column, so a photo that
+ * leaves the name no room below it is dropped instead.
+ */
+function landscape(L, { photo, halaqa }, c) {
+  const { W, p, t, top, nameNeed, qrMin, idH, idGap } = c;
+  const cw = W - 2 * p;
+  const contentH = L.cardH - EDGE_MM - top;
+  const q = Math.min(contentH, 0.55 * cw);
+  if (q < qrMin - 1e-9) return { issue: 'qr' };
+  const qr = { x: p, y: top + (contentH - q) / 2, w: q, h: q };
+  const tx = p + q + 1.6, tw = W - p - tx;
+  const id = { x: tx, y: L.cardH - idGap - idH, w: tw, h: idH };
+  const textBottom = id.y - 0.4;
+  const text = { x: tx, y: top, w: tw, h: id.y + idH - top };
+  const halH = lerp(4, 4.6, t);
+  const hal = halaqa ? { x: tx, y: textBottom - halH, w: tw, h: halH } : null;
+  const nameEnd = hal ? hal.y - 0.4 : textBottom;
+  let pbox = null, panel;
+  if (photo) {
+    const ph = 0.45 * tw;
+    pbox = { x: W - p - ph, y: top, w: ph, h: ph };
+    panel = { x: tx, y: top, w: pbox.x - 2.2 - tx, h: ph };
+  } else {
+    panel = { x: tx, y: top, w: tw, h: c.headerH };
+  }
+  const nameY = photo ? top + panel.h + 0.5 : panel.y + panel.h + 1;
+  const name = { x: tx, y: nameY, w: tw, h: nameEnd - nameY };
+  if (name.h < nameNeed - 1e-9) return { issue: 'small' };
+  return { arr: photo ? 'L' : 'H', b: { photo: pbox, panel, name, halaqa: hal, qr, id, text } };
+}
+
+/** The boxes of one option set, without degrading: {b, arr, issue: null|'qr'|'small'}. */
+function compose(L, { photo, halaqa, punch }) {
+  const W = L.cardW, S = Math.min(L.cardW, L.cardH);
+  const t = clamp((S - 54) / 16, 0, 1);
+  const grow = Math.max(1, Math.sqrt(S / 70)); // beyond 70 mm, fonts and the header grow gently
+  const nameMin = lerp(2.9, 3.2, t);
+  const c = {
+    W, t, p: L.safeMm, top: punch ? BADGE_BAND_MM + 0.8 : L.safeMm, nameMin, nameNeed: 2 * nameMin * BADGE_NAME_LH,
+    qrMin: qrBoxFor(Math.max(MIN_QR_MM, L.minSymbolMm)), idH: lerp(2.6, 2.8, t), idGap: lerp(1.6, 1.5, t),
+    headerH: lerp(9.5, 11, t) * grow,
+  };
+  const r = (L.orient === 'l' ? landscape : portrait)(L, { photo, halaqa }, c);
+  if (r.issue) return { b: null, arr: null, issue: r.issue };
+  const band = punch ? { x: 0, y: 0, w: W, h: BADGE_BAND_MM } : null;
+  const hole = punch ? { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 } : null; // standard 13 × 3 mm badge slot, centred in the band
+  const maxBase = (r.b.photo ? lerp(5.2, 6, t) : lerp(6.5, 8, t)) * grow;
+  const nameMax = clamp(Math.min(maxBase, r.b.name.h / BADGE_NAME_LH), nameMin, 10);
+  const b = { band, hole, ...r.b, panelMode: r.b.photo ? 'column' : 'header', nameMax, nameMin, degraded: false };
+  return { b, arr: r.arr, issue: issueOf(L, b, r.arr, { halaqa, punch }, c) };
+}
+
+/** The hard rules (Global Constraints) on one set of boxes: null when met, else 'qr' or 'small'. */
+function issueOf(L, b, arr, { halaqa, punch }, c) {
+  if (symbolMmInBox(b.qr.w, QR_MODULES) < Math.max(MIN_QR_MM, L.minSymbolMm) - 1e-9) return 'qr';
+  const safe = { x: L.safeMm, y: punch ? BADGE_BAND_MM : EDGE_MM, w: L.cardW - 2 * L.safeMm, h: L.cardH - EDGE_MM - (punch ? BADGE_BAND_MM : EDGE_MM) };
+  const boxes = [b.photo, b.panel, b.name, b.halaqa, b.qr, b.id].filter(Boolean);
+  if (boxes.some((x) => !(x.w > 0 && x.h > 0) || !boxWithin(x, safe))) return 'small';
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const pair = [boxes[i], boxes[j]];
+    if (b.halaqa && pair.includes(b.panel) && pair.includes(b.halaqa) && boxWithin(b.halaqa, b.panel)) continue; // the pill inside the panel
+    if (boxOverlap(boxes[i], boxes[j])) return 'small';
+  }
+  if (b.name.h < c.nameNeed - 1e-9 || b.name.w < MIN_NAME_SHARE * b.text.w - 1e-9) return 'small';
+  const bb = brandOf(b, arr, c.t, halaqa);
+  if (bb.w < MIN_BRAND_W - 1e-9 || bb.h < bb.min * bb.lh - 1e-9) return 'small';
+  return null;
+}
+
+/** Degrade before refusing: a photo that breaks a hard rule is dropped (the same as photos off for cards). */
+function resolve(value, { photo = true, halaqa = true, punch = true } = {}) {
+  let L = layoutOf(value);
+  if (L.kind !== 'badge') L = layoutOf(DEFAULT_LAYOUT);
+  const o = { photo: !!photo, halaqa: !!halaqa, punch: !!punch };
+  const r = compose(L, o);
+  if (!o.photo || !r.issue) return { L, ...r };
+  const d = compose(L, { ...o, photo: false });
+  return { L, ...d, b: d.b && { ...d.b, degraded: true } };
+}
+
+/**
+ * Content boxes of a badge, in mm from the card's top-left corner, for any badge size and orientation. Shared
+ * by the printed card (views/cards.js) and the PNG (ui/board-canvas.js), so both look the same.
+ * - `punch`: the 8 mm lanyard band with the hole guide on top; off, the content uses the whole card.
+ * - `photo: true`: the photo (or initials) beside a night-blue brand panel (logo + mosque name). When the photo
+ *   would break a hard rule on this size it is dropped (`degraded: true`), the same as `photo: false`: no photo
+ *   box, a brand header, a bigger name and QR.
  * - `halaqa`: room for the halaqa pill (only when it is shown and the student has one); null otherwise.
- * @param {string} key a layout value ('md-p' gets the large boxes, every other value the standard ones)
- * @param {{photo?: boolean, halaqa?: boolean}} [opts]
- * @returns {{band: Box, hole: Box, photo: Box|null, panel: Box, panelMode: 'column'|'header', name: Box,
- *   nameMax: number, halaqa: Box|null, qr: Box, id: Box}} nameMax: largest name font size (mm)
+ * - Portrait: the QR low and centred. Landscape: the QR on the left, the text column on its right (`text`).
+ * Every option set of an accepted size meets the hard rules (checkLayout). Legacy values work ('badge',
+ * 'badge-lg'); a sticker value gets the standard badge.
+ * @param {string} value a layout value
+ * @param {{photo?: boolean, halaqa?: boolean, punch?: boolean}} [opts]
+ * @returns {{band: Box|null, hole: Box|null, photo: Box|null, panel: Box, panelMode: 'column'|'header', name: Box,
+ *   nameMax: number, nameMin: number, halaqa: Box|null, qr: Box, id: Box, text: Box, degraded: boolean}}
+ *   nameMax/nameMin: largest/smallest name font size (mm); text: the column the name belongs to
  * @typedef {{x: number, y: number, w: number, h: number}} Box
  */
-export function badgeBoxes(key, { photo = true, halaqa = true } = {}) {
-  const L = layoutOf(key);
-  const large = L.key === 'md-p';
-  // interim: only the two portrait badges have hand-tuned boxes; every other value gets the standard ones
-  const W = large ? 70 : 54, H = large ? 100 : 85.6;
-  const p = L.safeMm;
-  const top = BADGE_BAND_MM + 0.8;
-  const band = { x: 0, y: 0, w: W, h: BADGE_BAND_MM };
-  const hole = { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 }; // standard 13 × 3 mm badge slot, centred in the band
-  const idH = large ? 2.8 : 2.6;
-  const id = { x: p, y: H - (large ? 1.5 : 1.6) - idH, w: W - 2 * p, h: idH };
-  const qrBottom = id.y - 0.2;
-  if (photo) {
-    const ph = large ? 36 : 26;
-    const ph0 = { x: W - p - ph, y: top, w: ph, h: ph };
-    const colW = ph0.x - 2.2 - p;
-    const qr = { x: (W - L.qrMm) / 2, y: qrBottom - L.qrMm, w: L.qrMm, h: L.qrMm };
-    if (large) {
-      const panel = { x: p, y: top, w: colW, h: 13.2 };
-      const hal = halaqa ? { x: p, y: top + ph - 7, w: colW, h: 7 } : null; // up to 2 lines
-      const nameY = panel.y + panel.h + 0.6;
-      const name = { x: p, y: nameY, w: colW, h: (hal ? hal.y - 0.4 : top + ph) - nameY };
-      return { band, hole, photo: ph0, panel, panelMode: 'column', name, nameMax: 6, halaqa: hal, qr, id };
-    }
-    const panel = { x: p, y: top, w: colW, h: ph };
-    const hal = halaqa ? { x: panel.x + 1, y: panel.y + panel.h - 7.2, w: panel.w - 2, h: 6 } : null; // inside the panel, 2 lines
-    const nameY = top + ph + 0.5;
-    const name = { x: p, y: nameY, w: W - 2 * p, h: qr.y - 0.2 - nameY };
-    return { band, hole, photo: ph0, panel, panelMode: 'column', name, nameMax: 5.2, halaqa: hal, qr, id };
+export function badgeBoxes(value, opts = {}) {
+  const r = resolve(value, opts);
+  if (r.b) return r.b;
+  // a size checkLayout refuses: the standard badge's boxes keep callers drawing something
+  return resolve(DEFAULT_LAYOUT, opts).b;
+}
+
+/**
+ * Whether every punch × photo × halaqa combination of a layout meets the hard rules (after dropping the photo
+ * where needed). Refusal texts are the user-facing ones.
+ * @param {string} value
+ * @returns {{ok: true}|{ok: false, reason: string}}
+ */
+export function checkLayout(value) {
+  if (layoutOf(value).kind !== 'badge') return { ok: true };
+  let small = false;
+  for (const punch of [true, false]) for (const photo of [true, false]) for (const halaqa of [true, false]) {
+    const { issue } = resolve(value, { punch, photo, halaqa });
+    if (issue === 'qr') return { ok: false, reason: QR_TOO_SMALL };
+    if (issue) small = true;
   }
-  // photos off: brand header across the card, then name, halaqa and a larger QR
-  const panel = { x: p, y: top, w: W - 2 * p, h: large ? 11 : 9.5 };
-  const qrMm = large ? 56 : 46;
-  const qr = { x: (W - qrMm) / 2, y: qrBottom - qrMm, w: qrMm, h: qrMm };
-  const nameY = panel.y + panel.h + 1;
-  const halH = large ? 4.6 : 4;
-  const nameH = (large ? 13 : 11) + (halaqa ? 0 : halH);
-  const name = { x: p, y: nameY, w: W - 2 * p, h: nameH };
-  const hal = halaqa ? { x: p, y: nameY + nameH + 0.4, w: W - 2 * p, h: halH } : null;
-  return { band, hole, photo: null, panel, panelMode: 'header', name, nameMax: large ? 8 : 6.5, halaqa: hal, qr, id };
+  return small ? { ok: false, reason: TOO_SMALL } : { ok: true };
 }
 
 /**
@@ -325,28 +468,42 @@ export function symbolMmInBox(boxMm, modules) {
   return (boxMm * modules) / (modules + 2 * QUIET);
 }
 
+/** Room for the mosque name in a panel arrangement (see badgeBrandBox). */
+function brandOf(b, arr, t, halaqa) {
+  const P = b.panel;
+  if (arr === 'H') {
+    const f = P.h / lerp(9.5, 11, t);
+    const logo = lerp(7, 8.5, t) * f;
+    return { mode: 'header', w: P.w - 4.8 - logo - 2, h: P.h - 1.6, max: lerp(2.9, 3.4, t) * f, min: 1.7, lines: 2, logo, gap: 2, lh: 1.25, product: false };
+  }
+  if (arr === 'B') {
+    // the short panel beside the photo: a smaller logo leaves two clear lines for the name
+    const f = P.h / 13.2;
+    return { mode: 'column', w: P.w - 2.4, h: P.h - 7.4 * f - 0.6, max: clamp(2.2 * f, 1.5, 4), min: 1.5, lines: 2, logo: 5.4 * f, gap: 0.6, lh: 1.2, product: false };
+  }
+  // 'A' (portrait, the halaqa pill inside the panel when shown) and 'L' (landscape, the pill under the name)
+  const f = clamp(P.h / 26, 0.4, 1.6);
+  const max = clamp(2.5 * f, 1.8, 4);
+  if (arr === 'A' && halaqa && b.halaqa) {
+    const h = P.h - 1.4 - 7 * f - 7 - 0.9;
+    return { mode: 'column', w: P.w - 2.4, h, max, min: 1.6, lines: clamp(Math.floor(h / (1.6 * 1.25)), 1, 3), logo: 7 * f, gap: 0.9, lh: 1.25, product: false };
+  }
+  const h = P.h - (2.8 + 9 + 1.2) * f;
+  const lines = clamp(Math.floor(h / (1.6 * 1.28)), 1, 4);
+  return { mode: 'column', w: P.w - 2.4, h, max, min: 1.6, lines, logo: 9 * f, gap: 1.2 * f, lh: 1.28, product: h - 3.6 >= 2 * max * 1.28 - 1e-9 };
+}
+
 /**
  * Room for the mosque name inside a badge's brand panel (mm), shared by the printed card and the PNG so a long
  * name (four words or more) shrinks and wraps the same way in both, instead of running out of the panel:
  * `w`/`h` text box, `max`/`min` font size, `lines` most lines, `logo` logo size, `gap` logo↔text gap, `lh` line
  * height; `product` true when the «رجال الفجر» line still fits under a name of `nameLines` lines.
- * @param {string} key a layout value ('md-p' gets the large boxes, every other value the standard ones)
- * @param {{photo?: boolean, halaqa?: boolean}} [opts]
+ * @param {string} value a layout value
+ * @param {{photo?: boolean, halaqa?: boolean, punch?: boolean}} [opts]
  */
-export function badgeBrandBox(key, { photo = true, halaqa = true } = {}) {
-  const b = badgeBoxes(key, { photo, halaqa });
-  const large = layoutOf(key).key === 'md-p';
-  const P = b.panel;
-  if (b.panelMode === 'header') {
-    const logo = large ? 8.5 : 7;
-    return { mode: 'header', w: P.w - 4.8 - logo - 2, h: P.h - 1.6, max: large ? 3.4 : 2.9, min: 1.7, lines: 2, logo, gap: 2, lh: 1.25, product: false };
-  }
-  if (large) {
-    // the 13.2 mm panel beside the photo: a smaller logo leaves two clear lines for the name
-    return { mode: 'column', w: P.w - 2.4, h: P.h - 2 - 5.4 - 0.6, max: 2.2, min: 1.5, lines: 2, logo: 5.4, gap: 0.6, lh: 1.2, product: false };
-  }
-  if (halaqa && b.halaqa) {
-    return { mode: 'column', w: P.w - 2.4, h: P.h - 1.4 - 7.4 - 7 - 0.9, max: 2.5, min: 1.6, lines: 3, logo: 7, gap: 0.9, lh: 1.25, product: false };
-  }
-  return { mode: 'column', w: P.w - 2.4, h: P.h - 2.8 - 9 - 1.2, max: 2.5, min: 1.6, lines: 4, logo: 9, gap: 1.2, lh: 1.28, product: true };
+export function badgeBrandBox(value, opts = {}) {
+  let r = resolve(value, opts);
+  if (!r.b) r = resolve(DEFAULT_LAYOUT, opts);
+  const { halaqa = true } = opts;
+  return brandOf(r.b, r.arr, clamp((Math.min(r.L.cardW, r.L.cardH) - 54) / 16, 0, 1), !!halaqa);
 }

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PRESETS, PRESET_VALUES, DEFAULT_LAYOUT, PAGE_MM, PAGE_MARGIN_MM, MIN_QR_MM, layoutOf, legacyLayoutPatch, parseCustom,
-  packSheet, perPage, sheetCount, cardSlots, cropMarks, qrSymbolMm, badgeBoxes, symbolMmInBox, BADGE_BAND_MM } from '../js/core/card-layouts.js';
+  packSheet, perPage, sheetCount, cardSlots, cropMarks, qrSymbolMm, badgeBoxes, badgeBrandBox, checkLayout, symbolMmInBox, BADGE_BAND_MM,
+  BADGE_NAME_LH } from '../js/core/card-layouts.js';
 
 const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 const ALL = [...PRESET_VALUES, 'custom:82x102', 'custom:188x268', 'custom:44.5x61.2'];
@@ -105,10 +106,11 @@ test('single card is one upright slot centred on the sheet', () => {
 });
 
 test('custom range and A4 fit', () => {
-  assert.deepEqual(parseCustom(46, 46), { ok: true, value: 'custom:44x44' });
+  // 46 x 46 passes the range and A4 checks, but its content does not fit (checkLayout)
+  assert.deepEqual(parseCustom(46, 46), { ok: false, reason: 'المقاس صغير جداً على محتوى البطاقة' });
   assert.deepEqual(parseCustom(92, 112), { ok: true, value: 'custom:90x110' });
   assert.deepEqual(parseCustom(82.5, 100), { ok: true, value: 'custom:80.5x98' });
-  assert.deepEqual(parseCustom(45, 45), { ok: true, value: 'custom:43x43' });
+  assert.deepEqual(parseCustom(45, 45), { ok: false, reason: 'المقاس صغير جداً على محتوى البطاقة' });
   assert.deepEqual(parseCustom(44, 100), { ok: false, reason: 'المقاس صغير جداً على محتوى البطاقة' });
   assert.deepEqual(parseCustom(100, 44.9), { ok: false, reason: 'المقاس صغير جداً على محتوى البطاقة' });
   assert.deepEqual(parseCustom(191, 100), { ok: false, reason: 'المقاس أكبر من أن يُطبع على ورقة A4' });
@@ -194,8 +196,9 @@ test('inherited property names are not layouts or legacy values', () => {
 
 test('layoutOf accepts exactly the printed sizes parseCustom can make', () => {
   for (const [w, h] of [[25, 25], [42.9, 100], [100, 42.9], [189, 100], [100, 269]]) assert.equal(layoutOf(`custom:${w}x${h}`).key, 'std-p', `${w}x${h}`);
-  for (const [iw, ih] of [[45, 45], [190, 270], [92, 112], [190, 45]]) {
+  for (const [iw, ih] of [[45, 100], [190, 270], [92, 112], [190, 45]]) {
     const r = parseCustom(iw, ih);
+    assert.equal(r.ok, true, `${iw}x${ih}`);
     assert.equal(layoutOf(r.value).key, r.value, r.value);
   }
 });
@@ -254,4 +257,151 @@ test('badges: photo ≥ 26 mm wide (standard) / ≥ 36 mm (large); without photo
   assert.ok(badgeBoxes('std-p', { photo: false }).qr.w > badgeBoxes('std-p').qr.w);
   assert.ok(badgeBoxes('md-p', { photo: false }).qr.w > badgeBoxes('md-p').qr.w);
   assert.ok(badgeBoxes('std-p', { photo: false }).name.h > badgeBoxes('std-p').name.h);
+});
+
+// ---------- parametric badge content (Task 2) ----------
+
+// Today's (1.2) boxes of the two portrait badges, dumped once from badgeBoxes('badge' | 'badge-lg') and
+// badgeBrandBox at 065f374 (punch on).
+const GOLDEN = {
+  'std-p': {
+    'photo,halaqa': { boxes: { photo: { x: 25.4, y: 8.8, w: 26, h: 26 }, panel: { x: 2.6, y: 8.8, w: 20.6, h: 26 }, panelMode: 'column', name: { x: 2.6, y: 35.3, w: 48.8, h: 8.2 }, nameMax: 5.2, halaqa: { x: 3.6, y: 27.6, w: 18.6, h: 6 }, qr: { x: 8.25, y: 43.7, w: 37.5, h: 37.5 }, id: { x: 2.6, y: 81.4, w: 48.8, h: 2.6 } },
+      brand: { mode: 'column', w: 18.2, h: 9.3, max: 2.5, min: 1.6, lines: 3, logo: 7, gap: 0.9, lh: 1.25, product: false } },
+    'photo': { boxes: { photo: { x: 25.4, y: 8.8, w: 26, h: 26 }, panel: { x: 2.6, y: 8.8, w: 20.6, h: 26 }, panelMode: 'column', name: { x: 2.6, y: 35.3, w: 48.8, h: 8.2 }, nameMax: 5.2, halaqa: null, qr: { x: 8.25, y: 43.7, w: 37.5, h: 37.5 }, id: { x: 2.6, y: 81.4, w: 48.8, h: 2.6 } },
+      brand: { mode: 'column', w: 18.2, h: 13, max: 2.5, min: 1.6, lines: 4, logo: 9, gap: 1.2, lh: 1.28, product: true } },
+    'halaqa': { boxes: { photo: null, panel: { x: 2.6, y: 8.8, w: 48.8, h: 9.5 }, panelMode: 'header', name: { x: 2.6, y: 19.3, w: 48.8, h: 11 }, nameMax: 6.5, halaqa: { x: 2.6, y: 30.7, w: 48.8, h: 4 }, qr: { x: 4, y: 35.2, w: 46, h: 46 }, id: { x: 2.6, y: 81.4, w: 48.8, h: 2.6 } },
+      brand: { mode: 'header', w: 35, h: 7.9, max: 2.9, min: 1.7, lines: 2, logo: 7, gap: 2, lh: 1.25, product: false } },
+    '': { boxes: { photo: null, panel: { x: 2.6, y: 8.8, w: 48.8, h: 9.5 }, panelMode: 'header', name: { x: 2.6, y: 19.3, w: 48.8, h: 15 }, nameMax: 6.5, halaqa: null, qr: { x: 4, y: 35.2, w: 46, h: 46 }, id: { x: 2.6, y: 81.4, w: 48.8, h: 2.6 } },
+      brand: { mode: 'header', w: 35, h: 7.9, max: 2.9, min: 1.7, lines: 2, logo: 7, gap: 2, lh: 1.25, product: false } },
+  },
+  'md-p': {
+    'photo,halaqa': { boxes: { photo: { x: 31, y: 8.8, w: 36, h: 36 }, panel: { x: 3, y: 8.8, w: 25.8, h: 13.2 }, panelMode: 'column', name: { x: 3, y: 22.6, w: 25.8, h: 14.8 }, nameMax: 6, halaqa: { x: 3, y: 37.8, w: 25.8, h: 7 }, qr: { x: 9.7, y: 44.9, w: 50.6, h: 50.6 }, id: { x: 3, y: 95.7, w: 64, h: 2.8 } },
+      brand: { mode: 'column', w: 23.4, h: 5.2, max: 2.2, min: 1.5, lines: 2, logo: 5.4, gap: 0.6, lh: 1.2, product: false } },
+    'photo': { boxes: { photo: { x: 31, y: 8.8, w: 36, h: 36 }, panel: { x: 3, y: 8.8, w: 25.8, h: 13.2 }, panelMode: 'column', name: { x: 3, y: 22.6, w: 25.8, h: 22.2 }, nameMax: 6, halaqa: null, qr: { x: 9.7, y: 44.9, w: 50.6, h: 50.6 }, id: { x: 3, y: 95.7, w: 64, h: 2.8 } },
+      brand: { mode: 'column', w: 23.4, h: 5.2, max: 2.2, min: 1.5, lines: 2, logo: 5.4, gap: 0.6, lh: 1.2, product: false } },
+    'halaqa': { boxes: { photo: null, panel: { x: 3, y: 8.8, w: 64, h: 11 }, panelMode: 'header', name: { x: 3, y: 20.8, w: 64, h: 13 }, nameMax: 8, halaqa: { x: 3, y: 34.2, w: 64, h: 4.6 }, qr: { x: 7, y: 39.5, w: 56, h: 56 }, id: { x: 3, y: 95.7, w: 64, h: 2.8 } },
+      brand: { mode: 'header', w: 48.7, h: 9.4, max: 3.4, min: 1.7, lines: 2, logo: 8.5, gap: 2, lh: 1.25, product: false } },
+    '': { boxes: { photo: null, panel: { x: 3, y: 8.8, w: 64, h: 11 }, panelMode: 'header', name: { x: 3, y: 20.8, w: 64, h: 17.6 }, nameMax: 8, halaqa: null, qr: { x: 7, y: 39.5, w: 56, h: 56 }, id: { x: 3, y: 95.7, w: 64, h: 2.8 } },
+      brand: { mode: 'header', w: 48.7, h: 9.4, max: 3.4, min: 1.7, lines: 2, logo: 8.5, gap: 2, lh: 1.25, product: false } },
+  },
+};
+const near = (a, b, tol, tag) => {
+  if (b === null || typeof b !== 'object') {
+    if (typeof b === 'number') assert.ok(Math.abs(a - b) <= tol + 1e-9, `${tag}: ${a} vs ${b}`);
+    else assert.equal(a, b, tag);
+    return;
+  }
+  assert.ok(a && typeof a === 'object', `${tag}: missing`);
+  for (const k of Object.keys(b)) near(a[k], b[k], tol, `${tag}.${k}`);
+};
+
+test('golden: std-p and md-p match the 1.2 boxes within 1 mm', () => {
+  for (const [value, legacy] of [['std-p', 'badge'], ['md-p', 'badge-lg']]) {
+    for (const photo of [true, false]) for (const halaqa of [true, false]) {
+      const g = GOLDEN[value][[photo && 'photo', halaqa && 'halaqa'].filter(Boolean).join(',')];
+      for (const v of [value, legacy]) {
+        const tag = `${v} photo=${photo} halaqa=${halaqa}`;
+        const b = badgeBoxes(v, { photo, halaqa, punch: true });
+        near(b, g.boxes, 1, tag);
+        assert.equal(b.degraded, false, tag);
+        near(badgeBrandBox(v, { photo, halaqa, punch: true }), g.brand, 1, `${tag} brand`);
+      }
+    }
+  }
+});
+
+const COMBOS = [];
+for (const punch of [true, false]) for (const photo of [true, false]) for (const halaqa of [true, false]) COMBOS.push({ punch, photo, halaqa });
+const BADGE_VALUES = [...PRESET_VALUES.filter((v) => v !== 'stickers'), 'custom:90x110', 'custom:188x268', 'custom:186x43', 'custom:98x43', 'custom:43x98'];
+
+/** The hard rules of Global Constraints, checked on one set of boxes; returns the broken ones. */
+function hardRuleErrors(value, b, { punch, halaqa }) {
+  const L = layoutOf(value);
+  const errs = [];
+  const safe = { x0: L.safeMm, x1: L.cardW - L.safeMm, y0: punch ? BADGE_BAND_MM : 1.5, y1: L.cardH - 1.5 };
+  const content = { panel: b.panel, name: b.name, qr: b.qr, id: b.id, ...(b.photo ? { photo: b.photo } : {}), ...(b.halaqa ? { halaqa: b.halaqa } : {}) };
+  for (const [k, box] of Object.entries(content)) {
+    if (!(box.w > 0 && box.h > 0)) errs.push(`${k} empty`);
+    if (box.x < safe.x0 - 1e-9 || box.x + box.w > safe.x1 + 1e-9 || box.y < safe.y0 - 1e-9 || box.y + box.h > safe.y1 + 1e-9) errs.push(`${k} outside the safe area`);
+  }
+  const keys = Object.keys(content);
+  const within = (a, c) => a.x >= c.x - 1e-9 && a.y >= c.y - 1e-9 && a.x + a.w <= c.x + c.w + 1e-9 && a.y + a.h <= c.y + c.h + 1e-9;
+  for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+    const [a, c] = [keys[i], keys[j]];
+    // the halaqa pill may sit inside the brand panel (the standard badge's design); any other overlap is a fault
+    if ([a, c].includes('panel') && [a, c].includes('halaqa') && within(content.halaqa, content.panel)) continue;
+    if (overlaps(content[a], content[c])) errs.push(`${a} overlaps ${c}`);
+  }
+  if (Math.abs(b.qr.w - b.qr.h) > 1e-9) errs.push('qr not square');
+  if (symbolMmInBox(b.qr.w, 33) < Math.max(MIN_QR_MM, L.minSymbolMm) - 1e-9) errs.push(`qr symbol ${symbolMmInBox(b.qr.w, 33).toFixed(2)} mm`);
+  if (b.name.h < 2 * b.nameMin * BADGE_NAME_LH - 1e-9) errs.push(`name ${b.name.h.toFixed(2)} mm tall`);
+  if (b.name.w < 0.6 * b.text.w - 1e-9) errs.push(`name ${b.name.w.toFixed(2)} of a ${b.text.w.toFixed(2)} mm text column`);
+  if (b.nameMax < b.nameMin) errs.push('nameMax < nameMin');
+  if (!!b.halaqa !== !!halaqa) errs.push('halaqa box');
+  return errs;
+}
+
+test('hard rules for every preset × orientation × punch × photo × halaqa', () => {
+  assert.equal(BADGE_NAME_LH, 1.22);
+  for (const v of BADGE_VALUES) {
+    assert.deepEqual(checkLayout(v), { ok: true }, v);
+    for (const o of COMBOS) {
+      const b = badgeBoxes(v, o);
+      const tag = `${v} ${JSON.stringify(o)}`;
+      assert.deepEqual(hardRuleErrors(v, b, o), [], tag);
+      assert.equal(b.band === null, !o.punch, `${tag}: band`);
+      assert.equal(b.hole === null, !o.punch, `${tag}: hole`);
+      if (!o.photo) assert.equal(b.photo, null, tag);
+      assert.equal(b.degraded, o.photo && !b.photo, `${tag}: degraded`);
+      assert.ok(b.panelMode === (b.photo ? 'column' : 'header'), tag);
+      if (b.band) {
+        assert.deepEqual(b.band, { x: 0, y: 0, w: layoutOf(v).cardW, h: BADGE_BAND_MM }, tag);
+        assert.ok(b.hole.y >= 0 && b.hole.y + b.hole.h <= BADGE_BAND_MM && Math.abs(b.hole.x + b.hole.w / 2 - layoutOf(v).cardW / 2) < 1e-9, tag);
+      }
+      const bb = badgeBrandBox(v, o);
+      assert.ok(bb.w > 0 && bb.h >= bb.min * bb.lh - 1e-9 && bb.lines >= 1 && bb.max >= bb.min, `${tag}: brand box`);
+    }
+  }
+  assert.deepEqual(checkLayout('stickers'), { ok: true });
+});
+
+test('landscape arrangement: QR on the left, the text column beside it', () => {
+  for (const v of BADGE_VALUES.filter((x) => layoutOf(x).orient === 'l')) {
+    for (const o of COMBOS) {
+      const b = badgeBoxes(v, o);
+      const tag = `${v} ${JSON.stringify(o)}`;
+      assert.ok(b.qr.x < b.name.x, `${tag}: QR left of the name`);
+      for (const k of ['panel', 'name', 'halaqa', 'id', 'photo']) {
+        if (b[k]) assert.ok(b[k].x >= b.qr.x + b.qr.w - 1e-9, `${tag}: ${k} right of the QR`);
+      }
+      assert.ok(b.text.x >= b.qr.x + b.qr.w - 1e-9, tag);
+    }
+  }
+});
+
+test('punch off drops the band and the content moves up', () => {
+  for (const v of BADGE_VALUES) for (const photo of [true, false]) for (const halaqa of [true, false]) {
+    const b = badgeBoxes(v, { photo, halaqa, punch: false });
+    assert.equal(b.band, null, v);
+    assert.equal(b.hole, null, v);
+    const top = Math.min(...[b.panel, b.name, b.qr, b.photo].filter(Boolean).map((x) => x.y));
+    assert.ok(top < BADGE_BAND_MM, `${v}: content starts at ${top}`);
+  }
+});
+
+test('custom sizes: refused only when no combination works, degraded before refused', () => {
+  assert.deepEqual(parseCustom(50, 60), { ok: false, reason: 'المقاس صغير جداً على محتوى البطاقة' });
+  assert.deepEqual(checkLayout('custom:48x58'), { ok: false, reason: 'المقاس صغير جداً على محتوى البطاقة' });
+  // nearly square landscape: the text column leaves the QR too little room
+  assert.deepEqual(parseCustom(62, 60), { ok: false, reason: 'رمز QR سيكون أصغر من أن يُقرأ' });
+  assert.deepEqual(parseCustom(92, 112), { ok: true, value: 'custom:90x110' });
+  for (const o of COMBOS) assert.equal(badgeBoxes('custom:90x110', o).degraded, false);
+  // short and wide: the photo would squeeze the name, so it is dropped (same as photos off)
+  const r = parseCustom(100, 45);
+  assert.deepEqual(r, { ok: true, value: 'custom:98x43' });
+  const b = badgeBoxes(r.value, { photo: true, halaqa: true, punch: true });
+  assert.equal(b.degraded, true);
+  assert.equal(b.photo, null);
+  assert.equal(b.panelMode, 'header');
+  assert.equal(badgeBoxes(r.value, { photo: false, halaqa: true, punch: true }).degraded, false);
 });

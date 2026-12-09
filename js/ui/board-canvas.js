@@ -5,7 +5,7 @@
 import { toArabicDigits, initials, avatarHue, avatarColor } from '../core/format.js';
 import { todayYmd, formatHijri, formatGreg } from '../core/dates.js';
 import { isLightLogo } from './image.js';
-import { layoutOf, badgeBoxes, badgeBrandBox } from '../core/card-layouts.js';
+import { layoutOf, badgeBoxes, badgeBrandBox, BADGE_NAME_LH } from '../core/card-layouts.js';
 import { photosShown } from './avatar.js';
 
 const BOARD_WIDTH = 1080;
@@ -930,7 +930,6 @@ async function drawCard({ student, mosqueName, qr, mark, badge, width, showHalaq
 // ---------- lanyard badge PNG ----------
 
 const BADGE_MIN_WIDTH = 1200; // px (54 mm → ≥ 560 dpi, 70 mm → ≥ 435 dpi)
-const BADGE_NAME_LH = 1.22; // = views/cards.js
 const MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
 
 /** Lines of `s` (≤ maxLines) fitted in a w×h px box: the largest size from maxPx down to minPx; else ellipsized at minPx. */

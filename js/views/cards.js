@@ -23,7 +23,8 @@ import { filterStudents } from '../core/search.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
 import { countLabel, toArabicDigits } from '../core/format.js';
 import { socialEntries } from '../core/social.js';
-import { LAYOUT_KEYS, PAGE_MM, compatKey, layoutOf, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox } from '../core/card-layouts.js';
+import { LAYOUT_KEYS, PAGE_MM, compatKey, layoutOf, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
+  BADGE_NAME_LH } from '../core/card-layouts.js';
 
 const MARK_SRC = 'icons/icon.svg';
 const PX_PER_MM = 96 / 25.4;
@@ -42,7 +43,6 @@ const NAME_FIT = { 8: { w: 38.5, max: 5, min: 3.3 }, cr80: { w: 34, max: 4.3, mi
 // Interim until the size picker: the view still works with the five old keys; a value without one shows as the
 // standard badge, and the landscape bank-card / 8-card sizes keep the old wallet-card path ('card').
 const kindOf = (value) => { const k = compatKey(value); return k === '8' || k === 'cr80' ? 'card' : layoutOf(value).kind; };
-const BADGE_NAME_LH = 1.22; // line height of badge names (also the PNG renderer's)
 const FONT_STACK = '"Fajr Sans", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif';
 
 function cardsHash(halaqa) {
