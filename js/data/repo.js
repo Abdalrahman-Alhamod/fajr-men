@@ -41,9 +41,11 @@ const DEFAULTS = Object.freeze({
   countryCode: '', messageTemplates: null, socialLinks: null,
   // The sync server entered on this device before creating a group (device-local; never in backups).
   syncServer: '',
+  // Order of the students list: name | added | edited | most | least (device-local; unknown reads as name).
+  studentsSort: 'name',
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'shareTime', 'shareNames', 'waAllNames', 'syncServer'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
 const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
 // Settings synced between the devices of a mosque, one `setting:<name>` record each (resetAt travels as `reset:`).
@@ -101,6 +103,16 @@ const pad = (n) => String(n).padStart(2, '0');
 const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const photoOf = (p) => (p instanceof Blob ? p : null);
+// Same photo: both none, or same type and size (sameShape) and the same bytes (sameBlob, async).
+const sameShape = (a, b) => (!a || !b ? !a && !b : a.size === b.size && a.type === b.type);
+async function sameBlob(a, b) {
+  if (!a || !b) return !a && !b;
+  if (!sameShape(a, b)) return false;
+  const [x, y] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]);
+  const u = new Uint8Array(x), v = new Uint8Array(y);
+  for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false;
+  return true;
+}
 
 function checkYmd(ymd) {
   if (!isValidYmd(ymd)) throw new Error('تاريخ غير صالح');
@@ -434,24 +446,34 @@ export function createStudent(fields = {}) {
  * @returns {Promise<import('../types.js').Student>}
  * @throws {Error} «الطالب غير موجود» and the createStudent validation errors
  */
-export function updateStudent(id, patch = {}) {
+export async function updateStudent(id, patch = {}) {
+  // Blob bytes are read before the transaction opens (awaiting anything but IndexedDB inside it would end it).
+  let samePhoto = false;
+  if ('photo' in patch) {
+    const before = await getStudent(id);
+    samePhoto = await sameBlob(before?.photo, photoOf(patch.photo));
+  }
   return tx(['students', ...SYNC], 'readwrite', async (t) => {
     const s = await syncIn(t);
     const store = t.objectStore('students');
     const cur = await req(store.get(String(id)));
     if (!cur || cur.deleted) throw new Error(NOT_FOUND);
+    // Each patched field is cleaned as on save and compared with the stored value; nothing differs = not an edit.
+    const clean = {};
+    if ('name' in patch) clean.name = checkName(patch.name);
+    for (const k of ['parentPhone', 'birthDate', 'halaqa']) if (k in patch) clean[k] = str(patch[k]);
+    if ('registeredOn' in patch) { checkYmd(patch.registeredOn); clean.registeredOn = patch.registeredOn; }
+    const fieldsChanged = Object.keys(clean).some((k) => (cur[k] ?? '') !== clean[k]);
+    const photoChanged = 'photo' in patch && !(samePhoto && sameShape(cur.photo, photoOf(patch.photo)));
+    if (!fieldsChanged && !photoChanged) return cur;
+    if (clean.name !== undefined && clean.name !== cur.name) await checkUniqueName(store, clean.name, cur.id);
     // Any change but the photo (its own record) makes the student real: a card stub no longer.
-    const next = Object.keys(patch).some((k) => k !== 'photo') ? notStub(cur) : { ...cur };
-    if ('name' in patch) {
-      next.name = checkName(patch.name);
-      await checkUniqueName(store, next.name, cur.id);
-    }
-    if ('photo' in patch) next.photo = photoOf(patch.photo);
-    for (const k of ['parentPhone', 'birthDate', 'halaqa']) if (k in patch) next[k] = str(patch[k]);
-    if ('registeredOn' in patch) { checkYmd(patch.registeredOn); next.registeredOn = patch.registeredOn; }
+    const next = fieldsChanged ? notStub(cur) : { ...cur };
+    Object.assign(next, clean);
+    if (photoChanged) next.photo = photoOf(patch.photo);
     next.updatedAt = s.stamp(Date.now());
     next.deviceId = deviceId;
-    if ('photo' in patch) { next.photoAt = next.updatedAt; s.queue(`photo:${cur.id}`); }
+    if (photoChanged) { next.photoAt = next.updatedAt; s.queue(`photo:${cur.id}`); }
     await req(store.put(next));
     s.queue(`student:${cur.id}`);
     await s.done();

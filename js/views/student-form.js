@@ -44,9 +44,10 @@ export async function render(root, params = {}) {
 
   // ---------- photo ----------
   let photo = student?.photo instanceof Blob ? student.photo : null;
+  let photoTouched = false; // picked, retaken or removed: only then does an edit send the photo
   let busy = false;
   const preview = h('div', { class: 'photo-preview' });
-  const removeBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost photo-remove', onClick: () => { photo = null; paintPhoto(); } },
+  const removeBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost photo-remove', onClick: () => { photo = null; photoTouched = true; paintPhoto(); } },
     icon('trash'), 'إزالة');
   const pickers = [
     { label: 'التقاط صورة', iconName: 'camera', capture: 'user' },
@@ -66,6 +67,7 @@ export async function render(root, params = {}) {
     preview.classList.add('is-busy');
     try {
       photo = await resizePhoto(file);
+      photoTouched = true;
     } catch {
       toast('تعذّر قراءة الصورة. جرّب صورة أخرى.', 'error');
     } finally {
@@ -206,12 +208,12 @@ export async function render(root, params = {}) {
     }
     const fields = {
       name,
-      photo,
       halaqa: halaqaInput.value.trim().replace(/\s+/g, ' '),
       parentPhone: phoneInput.value.trim(),
       birthDate: YMD.test(birthInput.value) ? birthInput.value : '',
       registeredOn: regInput.value,
     };
+    if (!editing || photoTouched) fields.photo = photo;
     saving = true;
     saveBtn.disabled = true;
     try {

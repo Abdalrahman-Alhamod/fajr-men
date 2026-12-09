@@ -55,7 +55,7 @@
 /**
  * App settings: one row `{key: 'app', ...}` in the IndexedDB store `settings` (repo.getSettings fills defaults).
  * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks, cardHalaqa,
- * cardPunchMark, cardBack, shareTime, shareNames, waAllNames, syncServer) never go into a backup file and survive a
+ * cardPunchMark, cardBack, shareTime, shareNames, waAllNames, syncServer, studentsSort) never go into a backup file and survive a
  * replace-restore.
  * @typedef {object} Settings
  * @property {string} mosqueName                 shown on boards, reports, cards, Excel title
@@ -83,6 +83,7 @@
  * @property {'full'|'short'|'first'} shareNames names in shared images and messages (local; default 'full')
  * @property {boolean} waAllNames                every name in the WhatsApp message, no «… و٣٠ آخرون» (local; default false)
  * @property {string} syncServer                the sync server entered before creating a group (local; default '')
+ * @property {'name'|'added'|'edited'|'most'|'least'} studentsSort order of the students list (local; default 'name'; unknown reads as name)
  */
 
 /**

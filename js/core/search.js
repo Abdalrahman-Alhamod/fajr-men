@@ -1,4 +1,5 @@
 import { toLatinDigits } from './format.js';
+import { STUB_STAMP } from './sync-join.js';
 
 /**
  * Normalize Arabic text for search: drop harakat/tatweel/zero-width marks, unify alef forms, ؤ→و, ئ/ى→ي,
@@ -44,6 +45,38 @@ export function filterStudents(students, { query = '', halaqa = null } = {}) {
     return false;
   });
   return out.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+}
+
+const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'ar');
+
+/**
+ * Order students (a new array). `by`: name (default, also for an unknown value) | added (createdAt, newest first) |
+ * edited (updatedAt, newest first; card stubs last) | most / least (this month's present count, then rate; a null
+ * rate last). `stats`: Map(id → {presentCount, rate}). Remaining ties break by name.
+ * @param {import('../types.js').Student[]} students
+ * @param {string} [by]
+ * @param {Map<string, {presentCount: number, rate: number|null}>} [stats]
+ * @returns {import('../types.js').Student[]}
+ */
+export function sortStudents(students, by = 'name', stats = new Map()) {
+  const st = (s) => stats?.get?.(s.id) ?? { presentCount: 0, rate: null };
+  const num = (v) => (Number.isFinite(v) ? v : 0);
+  const stub = (s) => s.fromCard === true && s.updatedAt === STUB_STAMP;
+  /** @type {(a: any, b: any) => number} */
+  let cmp = byName;
+  if (by === 'added') cmp = (a, b) => num(b.createdAt) - num(a.createdAt);
+  else if (by === 'edited') cmp = (a, b) => (stub(a) - stub(b)) || num(b.updatedAt) - num(a.updatedAt);
+  else if (by === 'most' || by === 'least') {
+    const dir = by === 'most' ? -1 : 1;
+    cmp = (a, b) => {
+      const x = st(a), y = st(b);
+      if (x.presentCount !== y.presentCount) return dir * (x.presentCount - y.presentCount);
+      const nx = x.rate == null, ny = y.rate == null;
+      if (nx !== ny) return nx ? 1 : -1;
+      return nx ? 0 : dir * (x.rate - y.rate);
+    };
+  }
+  return [...students].sort((a, b) => cmp(a, b) || byName(a, b));
 }
 
 /**

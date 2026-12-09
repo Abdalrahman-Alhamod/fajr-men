@@ -632,3 +632,28 @@ test('repo: recordScan allows a duplicate name from a card', async () => {
     assertEqual((await repo.listStudents()).length, 2);
   } finally { await cleanup(); }
 });
+
+test('repo: updateStudent without a real change is not an edit (no stamp, nothing queued)', async () => {
+  try {
+    await fresh();
+    await repo.setSyncState({
+      server: 'https://sync.example', group: 'G1', deviceId: 'dev-a', token: 't', role: 'main', deviceName: 'هاتف',
+      dataKey: new Uint8Array(32).fill(7), lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0,
+    });
+    const st = await repo.createStudent({ name: 'أحمد', halaqa: 'النور', parentPhone: '050', photo: photoBlob(), registeredOn: '2026-01-01' });
+    await repo.ackOutbox(await repo.listOutbox());
+    const same = await repo.updateStudent(st.id, { name: ' أحمد ', halaqa: 'النور', parentPhone: '050', birthDate: '', registeredOn: '2026-01-01', photo: photoBlob() });
+    assertEqual(same.updatedAt, st.updatedAt);
+    assertEqual(same.photoAt, st.photoAt);
+    assertEqual((await repo.listOutbox()).length, 0);
+    const diff = new Blob([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 254])], { type: 'image/jpeg' });
+    const p = await repo.updateStudent(st.id, { photo: diff });
+    assert(p.photoAt > st.photoAt, 'different bytes of the same size is a change');
+    assert((await repo.listOutbox()).length > 0, 'queued');
+    await repo.ackOutbox(await repo.listOutbox());
+    const c = await repo.updateStudent(st.id, { halaqa: 'الهدى' });
+    assert(c.updatedAt > p.updatedAt, 'a real change stamps');
+    assertEqual(c.photoAt, p.photoAt);
+    assertEqual((await repo.listOutbox()).length, 1);
+  } finally { await cleanup(); }
+});
