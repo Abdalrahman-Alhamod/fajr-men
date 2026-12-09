@@ -281,7 +281,7 @@ const btn = (label, value, kind, onClick, extra = {}) =>
  */
 /**
  * The «المزامنة» tab.
- * @param {{onRole?: (role: 'main'|'member'|null) => void}} [opts] onRole: called after every draw with this device's
+ * @param {{onRole?: (role: 'main'|'member'|'scanner'|null) => void}} [opts] onRole: called after every draw with this device's
  *   role (null: sync off), so the rest of the settings can follow a join, a leave or a promotion without a reload
  * @returns {HTMLElement}
  */

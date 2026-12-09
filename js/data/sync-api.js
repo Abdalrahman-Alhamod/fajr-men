@@ -1,6 +1,7 @@
 // Thin `fetch` wrappers over the sync mailbox routes (server/src/handler.js, spec §5.4), one per route. Every
 // failure is thrown as a SyncError: `code` is the server's error code (`unauthorized`, `removed`, `no_group`,
-// `rate_limited`, `too_large`, `bad_request`, `forbidden`, `group_full`, `invite_used`, `invite_expired`,
+// `rate_limited`, `too_large`, `bad_request`, `forbidden`, `forbidden_kind` (a scanner pushed a kind other than `day`),
+// `group_full`, `invite_used`, `invite_expired`,
 // `last_main`, `server`, …) or `unreachable` when no answer arrived (network failure, timeout, unreadable answer
 // from something that is not the mailbox). Tokens and secrets travel only in headers/bodies, never in a URL or a
 // message.
@@ -103,12 +104,12 @@ export const createGroup = (o, body) => call(o, 'POST', '/v1/groups', body);
 /**
  * @param {ApiOpts} o
  * @param {{group: string, secret: string, deviceName: string}} body
- * @returns {Promise<{token: string, deviceId: string, role: 'main'|'member', recovery?: string}>}
+ * @returns {Promise<{token: string, deviceId: string, role: 'main'|'member'|'scanner', recovery?: string}>}
  */
 export const join = (o, body) => call(o, 'POST', '/v1/join', body);
 
-/** @param {ApiOpts} o @returns {Promise<{secret: string, expiresAt: number}>} */
-export const createInvite = (o) => call(o, 'POST', '/v1/invites', {});
+/** @param {ApiOpts} o @param {'member'|'scanner'} [role] @returns {Promise<{secret: string, expiresAt: number}>} */
+export const createInvite = (o, role = 'member') => call(o, 'POST', '/v1/invites', { role });
 
 /** @param {ApiOpts} o @returns {Promise<{recovery: string}>} */
 export const reissueRecovery = (o) => call(o, 'POST', '/v1/recovery', {});
@@ -119,7 +120,7 @@ export const listDevices = (o) => call(o, 'GET', '/v1/devices');
 /** @param {ApiOpts} o @param {string} id a device id, or 'me' (leave) */
 export const removeDevice = (o, id) => call(o, 'DELETE', `/v1/devices/${encodeURIComponent(id)}`);
 
-/** @param {ApiOpts} o @param {string} id @param {'main'|'member'} role */
+/** @param {ApiOpts} o @param {string} id @param {'main'|'member'|'scanner'} role */
 export const setRole = (o, id, role) => call(o, 'PATCH', `/v1/devices/${encodeURIComponent(id)}`, { role });
 
 /** @param {ApiOpts} o */
@@ -135,6 +136,7 @@ export const push = (o, body) => call(o, 'POST', '/v1/push', body);
 /**
  * @param {ApiOpts} o
  * @param {number} since
- * @returns {Promise<{rows: {key: string, kind: string, updatedAt: number, data: string, seq: number}[], next: number, done: boolean}>}
+ * @returns {Promise<{rows: {key: string, kind: string, updatedAt: number, data: string, seq: number}[], next: number, done: boolean,
+ *   role?: 'main'|'member'|'scanner'}>}  `role`: the caller's (servers before device roles leave it out)
  */
 export const pull = (o, since) => call(o, 'GET', `/v1/pull?since=${Math.max(0, Math.floor(Number(since) || 0))}`);

@@ -1230,10 +1230,11 @@ test('sync (final #9): the device list is asked for on the first run, on manual 
     assertEqual(asks(), 2, 'the first and the 7th of seven automatic runs');
     await sync.syncNow({ reason: 'manual' });
     assertEqual(asks(), 3, 'a manual run asks');
-    // Demoted behind its back, the main pushes a reset: the server refuses it, the role is learned right away.
-    s.fake.setRole(s.devs.A.token, 'member');
+    // Demoted behind its back (after its last pull, which would have told it), the main pushes a reset: the server
+    // refuses it, the role is learned right away.
     await sync.syncNow({ reason: 'periodic' });
     await repo.resetAttendance();
+    s.fake.setRole(s.devs.A.token, 'member');
     const before = asks();
     const res = await sync.syncNow({ reason: 'periodic' });
     assertEqual(res.ok, false);
@@ -1427,3 +1428,25 @@ async function putRawOutboxClear(name) {
   try { await withTx(d, ['outbox'], 'readwrite', (t) => req(t.objectStore('outbox').clear())); } finally { d.close(); }
   await repo.initRepo(name);
 }
+
+test('roles (lifecycle): a scanner invite joins as scanner; a main can set any device\'s role', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const inv = await sync.createInvite({ role: 'scanner' });
+    await l.use('B');
+    assertEqual((await sync.joinWithCode(inv.code, { deviceName: 'ب' })).role, 'scanner');
+    const b = await repo.getSyncState();
+    assertEqual(b.role, 'scanner');
+    await l.use('A');
+    assertEqual((await sync.listDevices()).find((d) => d.id === b.deviceId).role, 'scanner');
+    await sync.setDeviceRole(b.deviceId, 'member');
+    assertEqual((await sync.listDevices()).find((d) => d.id === b.deviceId).role, 'member');
+    await sync.setDeviceRole(b.deviceId, 'scanner');
+    assertEqual((await sync.listDevices()).find((d) => d.id === b.deviceId).role, 'scanner');
+    const a = await repo.getSyncState();
+    await rejects(sync.setDeviceRole(a.deviceId, 'scanner'), sync.LIFECYCLE_TEXT.last_main, 'last_main');
+    assertEqual((await repo.getSyncState()).role, 'main');
+  } finally { await cleanup(); }
+});

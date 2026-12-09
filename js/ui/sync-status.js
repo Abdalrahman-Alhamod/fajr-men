@@ -16,6 +16,7 @@ export const SYNC_TEXT = Object.freeze({
   failed: 'تعذّرت المزامنة — ستُعاد المحاولة تلقائياً',
   never: 'لم تتم المزامنة بعد',
   tooLarge: 'بعض البيانات كبيرة جداً ولم تُرفع',
+  demoted: 'تغيّر دور هذا الجهاز إلى ماسح — أُلغيت تعديلاته غير المرسلة',
 });
 
 /** @typedef {import('../data/sync.js').SyncStatus} SyncStatus */
@@ -107,9 +108,16 @@ export function createSyncIndicator({ api = realApi, now = () => Date.now() } = 
     if (s.state !== was.state || s.state === 'idle') learnRole();
   });
   const timer = setInterval(paint, 30_000);
+  // The engine dropped this device's unsent edits after it was made a scanner (data/sync.js): say so, and follow
+  // the new role right away.
+  const onDemoted = () => { toast(SYNC_TEXT.demoted, 'warn'); learnRole(); };
+  if (typeof window !== 'undefined') window.addEventListener('fajr:sync-demoted', onDemoted);
   paint();
   const ready = learnRole();
-  return { el, paint, ready, destroy: () => { off(); clearInterval(timer); } };
+  return {
+    el, paint, ready,
+    destroy: () => { off(); clearInterval(timer); if (typeof window !== 'undefined') window.removeEventListener('fajr:sync-demoted', onDemoted); },
+  };
 }
 
 // ---------- the pre-send check (spec §5.7) ----------

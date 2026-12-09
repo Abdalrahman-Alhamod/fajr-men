@@ -23,7 +23,13 @@
 // event repo.js dispatches whenever a transaction queues keys; the ones applyRemote causes are ignored) and every
 // 5 min while visible. While a retry is pending, only `online` and manual runs bypass it.
 // A run also asks for the device list, to learn this device's role when another main changed it: the first run after
-// start, every manual run, every 6th run otherwise, and right after the server refused a push as forbidden.
+// start, every manual run, every 6th run otherwise, and right after the server refused a push as forbidden. Every pull
+// page also carries the role (stored before the page is applied: a scanner applies records differently).
+// Demotion to scanner: a push refused with 403 forbidden_kind (a scanner may push only `day` records) drops the
+// queued keys that are not `day:` (repo.dropRefusedEdits: role scanner, pull again from seq 0 so the group's
+// versions replace the dropped edits), pushes the days again in the same run, and dispatches `fajr:sync-demoted`
+// ({dropped}) on window once (the header shows the notice). A second forbidden_kind in the same push step is
+// reported like any refused push (no loop).
 // The group lifecycle (create, join, invite, devices, recovery, leave) is at the end of this file.
 // Nothing here logs: tokens, keys and payloads never reach the console.
 
@@ -301,9 +307,8 @@ async function run(reason) {
   try {
     const keys = await importKeys(state.dataKey);
     const o = { server: state.server, token: state.token, fetch: deps.fetch, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout };
-    const push = { refused: null, tooLarge: 0 };
-    await pushAll(o, keys, state, counts, push);
-    await noteTooLarge(state, push);
+    const push = { refused: null, tooLarge: 0, demoted: false, dropped: 0 };
+    await pushStep(o, keys, state, counts, push);
     // A refused push (403 forbidden, 413, 422, 507) never stops the pull: this device keeps receiving the group.
     await pullAll(o, keys, state, counts);
     if (roleRuns === 0 || reason === 'manual' || push.refused?.code === 'forbidden') {
@@ -311,10 +316,7 @@ async function run(reason) {
       roleRuns = 0;
     }
     roleRuns = (roleRuns + 1) % ROLE_EVERY;
-    if (!push.refused && (await repo.listOutbox()).length) {
-      await pushAll(o, keys, state, counts, push);
-      await noteTooLarge(state, push);
-    }
+    if (!push.refused && (await repo.listOutbox()).length) await pushStep(o, keys, state, counts, push);
     if (push.refused) {
       await patchState(state, { lastPullAt: deps.now() }); // the pull itself succeeded
       throw push.refused;
@@ -388,19 +390,54 @@ async function learnRole(o, state) {
   let list;
   try { list = (await api.listDevices(o))?.devices; } catch (_) { return; }
   const me = Array.isArray(list) ? list.find((d) => d && d.me === true) : null;
-  if (!me || (me.role !== 'main' && me.role !== 'member') || me.role === state.role) return;
-  await patchState(state, { role: me.role });
-  state.role = me.role;
+  if (me) await storeRole(state, me.role);
+}
+
+const ROLES = ['main', 'member', 'scanner'];
+
+// Store a role the server reported for this device (the device list or a pull page) when it changed.
+async function storeRole(state, role) {
+  if (!ROLES.includes(role) || role === state.role) return;
+  await patchState(state, { role });
+  state.role = role;
 }
 
 // Codes of a push the server refuses for its content (not for who we are, nor for the rate): retrying the same rows
 // gets the same answer, so the run goes on (later batches, the pull) and reports the error.
 const REFUSED = new Set(['forbidden', 'too_large', 'bad_request', 'group_full']);
 
+// Push the outbox once. Refused as forbidden_kind (this device is now a scanner): drop the edits a scanner cannot
+// send, restart the pull from 0 (repo.dropRefusedEdits), and push what is left (the days) once more. A second
+// forbidden_kind (keys queued meanwhile) is kept queued and reported as a refused push: the next run tries again.
+async function pushStep(o, keys, state, counts, push) {
+  for (let i = 0; ; i++) {
+    push.demoted = false;
+    await pushAll(o, keys, state, counts, push);
+    await noteTooLarge(state, push);
+    if (!push.demoted) return;
+    if (i > 0) { push.refused = new api.SyncError('forbidden_kind', 403); return; }
+    const dropped = await repo.dropRefusedEdits(state);
+    const cur = await repo.getSyncState();
+    if (!cur || cur.group !== state.group || cur.token !== state.token) throw new Stopped();
+    state.role = cur.role;
+    state.lastSeq = cur.lastSeq;
+    // Said at once (a later failure of this run must not hide it), at most once per run.
+    if (dropped.length && !push.dropped) announceDemotion(dropped.length);
+    push.dropped += dropped.length;
+  }
+}
+
+// The notice of a demotion, at most once per run (ui/sync-status.js shows it).
+function announceDemotion(dropped) {
+  if (typeof window === 'undefined') return;
+  try { window.dispatchEvent(new CustomEvent('fajr:sync-demoted', { detail: { dropped } })); } catch (_) { /* its own */ }
+}
+
 // Push the outbox in batches bounded by rows and by body bytes; ack each batch after the server's 200. A key with
 // nothing to push is acked with its batch, and so is a `reset:` on a member (main only: the server refuses it).
 // A row larger than the server's cap for its kind is acked without sending (it can never be accepted) and counted
-// in `push.tooLarge`. A refused batch stays queued and is remembered in `push.refused`.
+// in `push.tooLarge`. A refused batch stays queued and is remembered in `push.refused`. A batch refused as
+// forbidden_kind stops the push (`push.demoted`): pushStep drops what a scanner cannot send, then pushes again.
 async function pushAll(o, keys, state, counts, push) {
   const entries = await repo.listOutbox();
   let rows = [], acks = [], size = ENVELOPE;
@@ -415,14 +452,16 @@ async function pushAll(o, keys, state, counts, push) {
         try { uploadProgress?.(acks.length); } catch (_) { /* the listener's failure is its own */ }
       }
     } catch (e) {
-      if (!(e instanceof api.SyncError && REFUSED.has(e.code))) throw e;
-      push.refused = e;
+      if (e instanceof api.SyncError && e.code === 'forbidden_kind') push.demoted = true;
+      else if (!(e instanceof api.SyncError && REFUSED.has(e.code))) throw e;
+      else push.refused = e;
     }
     rows = []; acks = []; size = ENVELOPE;
   };
   for (const e of entries) {
+    if (push.demoted) return;
     const rec = await repo.readForPush(e.key);
-    if (!rec || (rec.kind === 'reset' && state.role === 'member')) { acks.push(e); continue; }
+    if (!rec || (rec.kind === 'reset' && state.role !== 'main')) { acks.push(e); continue; }
     const updatedAt = Math.max(1, Math.ceil(Number(rec.updatedAt) || 0));
     const data = await seal(keys, { kind: rec.kind, id: rec.id, payload: rec.payload });
     if (data.length > (api.MAX_DATA[rec.kind] ?? 0)) { push.tooLarge++; acks.push(e); continue; }
@@ -441,6 +480,8 @@ async function pullAll(o, keys, state, counts) {
   for (;;) {
     const page = await api.pull(o, since);
     if (!page || !Array.isArray(page.rows) || !Number.isSafeInteger(page.next)) throw new api.SyncError('bad_answer', 200);
+    // Before applying: a scanner takes pulled records differently (repo-sync applyRemote).
+    if (page.role !== undefined) await storeRole(state, page.role);
     const items = [];
     for (const row of page.rows) {
       const item = await decode(keys, row);
@@ -640,7 +681,7 @@ export function createGroup({ server, deviceName, onProgress, signal } = /** @ty
  * @param {string} text  the scanned or typed code
  * @param {{deviceName: string, onProgress?: (p: {phase: 'ready'|'upload', done?: number, total?: number,
  *   recoveryCode?: string}) => void}} opts
- * @returns {Promise<{role: 'main'|'member', recoveryCode?: string}>}
+ * @returns {Promise<{role: 'main'|'member'|'scanner', recoveryCode?: string}>}
  */
 export function joinWithCode(text, { deviceName, onProgress } = /** @type {any} */ ({})) {
   return exclusive(async () => {
@@ -651,12 +692,12 @@ export function joinWithCode(text, { deviceName, onProgress } = /** @type {any} 
     await refuseSynced();
     await refuseDuplicates();
     const res = await api.join(apiOpts(code.server), { group: code.group, secret: code.secret, deviceName: name });
-    const role = res?.role === 'main' ? 'main' : 'member';
+    const role = res?.role === 'main' || res?.role === 'scanner' ? res.role : 'member';
     await repo.setSyncState(freshState({
       server: code.server, group: code.group, deviceId: res.deviceId, token: res.token, role, deviceName: name,
       dataKey: code.key,
     }));
-    const out = /** @type {{role: 'main'|'member', recoveryCode?: string}} */ ({ role });
+    const out = /** @type {{role: 'main'|'member'|'scanner', recoveryCode?: string}} */ ({ role });
     if (code.type === 'recovery' && typeof res.recovery === 'string') {
       out.recoveryCode = encodeRecovery({ server: code.server, group: code.group, secret: res.recovery, key: code.key });
       try { onProgress?.({ phase: 'ready', recoveryCode: out.recoveryCode }); } catch (_) { /* its own */ }
@@ -668,13 +709,15 @@ export function joinWithCode(text, { deviceName, onProgress } = /** @type {any} 
 }
 
 /**
- * A join code for a new phone (main only): valid 10 minutes, for one join.
+ * A join code for a new phone (main only): valid 10 minutes, for one join. The phone joins with `role` (default
+ * member; scanner: attendance only).
+ * @param {{role?: 'member'|'scanner'}} [opts]
  * @returns {Promise<{code: string, expiresAt: number}>}
  */
-export function createInvite() {
+export function createInvite({ role = 'member' } = {}) {
   return exclusive(async () => {
     const st = await requireState();
-    const res = await mainCall(st, () => api.createInvite(authed(st)));
+    const res = await mainCall(st, () => api.createInvite(authed(st), role === 'scanner' ? 'scanner' : 'member'));
     const code = encodeInvite({ server: st.server, group: st.group, secret: res.secret, key: st.dataKey, expiresAt: res.expiresAt });
     return { code, expiresAt: res.expiresAt };
   });
@@ -695,7 +738,7 @@ export function reissueRecovery() {
 /**
  * The group's devices (this one has `me: true`). Learns this device's role on the way. Not exclusive: it changes
  * nothing on the server.
- * @returns {Promise<{id: string, name: string, role: 'main'|'member', joinedAt: number, lastSeen: number, me: boolean}[]>}
+ * @returns {Promise<{id: string, name: string, role: 'main'|'member'|'scanner', joinedAt: number, lastSeen: number, me: boolean}[]>}
  */
 export async function listDevices() {
   try {
@@ -704,7 +747,7 @@ export async function listDevices() {
     const list = (await api.listDevices(authed(st)))?.devices;
     if (!Array.isArray(list)) throw lifecycleError('other');
     const me = list.find((d) => d && d.me === true);
-    if (me && (me.role === 'main' || me.role === 'member')) await setRoleIfSame(st, me.role);
+    if (me && ROLES.includes(me.role)) await setRoleIfSame(st, me.role);
     return list.map((d) => ({ id: d.id, name: d.name, role: d.role, joinedAt: d.joinedAt, lastSeen: d.lastSeen, me: !!d.me }));
   } catch (e) {
     throw asLifecycle(e);
@@ -729,10 +772,21 @@ export function promoteDevice(id) {
 
 /** @param {string} id (main only; this device itself too, while another main remains) @returns {Promise<void>} */
 export function demoteDevice(id) {
+  return setDeviceRole(id, 'member');
+}
+
+/**
+ * Give a device a role (main only; this device itself too, while another main remains: `last_main` otherwise).
+ * @param {string} id
+ * @param {'main'|'member'|'scanner'} role
+ * @returns {Promise<void>}
+ */
+export function setDeviceRole(id, role) {
   return exclusive(async () => {
+    if (!ROLES.includes(role)) throw lifecycleError('other');
     const st = await requireState();
-    await mainCall(st, () => api.setRole(authed(st), String(id), 'member'));
-    if (String(id) === st.deviceId) await setRoleIfSame(st, 'member');
+    await mainCall(st, () => api.setRole(authed(st), String(id), role));
+    if (String(id) === st.deviceId) await setRoleIfSame(st, role);
   });
 }
 
@@ -799,12 +853,15 @@ async function endGroup(call) {
   await refresh();
 }
 
-/** A main-only call; a 403 forbidden means this device is no longer main: learn it, then fail. */
+/**
+ * A main-only call; a 403 forbidden means this device is no longer main: a stored main becomes member (the next run
+ * learns whether it is a scanner), then fail.
+ */
 async function mainCall(st, fn) {
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof api.SyncError && e.code === 'forbidden') await setRoleIfSame(st, 'member').catch(() => {});
+    if (e instanceof api.SyncError && e.code === 'forbidden' && st.role === 'main') await setRoleIfSame(st, 'member').catch(() => {});
     throw e;
   }
 }

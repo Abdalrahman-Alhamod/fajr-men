@@ -9,7 +9,7 @@ import { render as renderToday } from '../../js/views/today.js';
 import { render as renderHonor } from '../../js/views/honor.js';
 import { render as renderReports } from '../../js/views/reports.js';
 import { todayYmd, addDays } from '../../js/core/dates.js';
-import { canResolveDuplicates, setSyncRole } from '../../js/ui/sync-gate.js';
+import { canResolveDuplicates, setSyncRole, syncRole, isScanner } from '../../js/ui/sync-gate.js';
 import { handleScanText, _resetScanGate, render as renderScan, SYNC_CODE_TEXT } from '../../js/views/scan.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
@@ -1059,4 +1059,42 @@ test('final #1: reports with no students yet draw the report when students arriv
       assertEqual(live.size, 0, 'removed with the view');
     } finally { window.addEventListener = add; window.removeEventListener = remove; }
   });
+});
+
+// ---------- device roles ----------
+
+test('sync gate (roles): a scanner is known to the views, a change of role is announced once, duplicates stay closed', () => {
+  const seen = [];
+  const on = (e) => seen.push(e.detail.role);
+  window.addEventListener('fajr:role', on);
+  try {
+    setSyncRole(null);
+    seen.length = 0;
+    setSyncRole('scanner');
+    setSyncRole('scanner');
+    assertEqual([syncRole(), isScanner(), canResolveDuplicates()], ['scanner', true, false]);
+    setSyncRole('member');
+    assertEqual(isScanner(), false);
+    setSyncRole('bogus');
+    assertEqual(syncRole(), null);
+    assertEqual(seen, ['scanner', 'member', null], 'one event per change');
+  } finally { window.removeEventListener('fajr:role', on); setSyncRole(null); }
+});
+
+test('sync dot (roles): a demotion shows the notice once, with the exact copy, and the role follows', async () => {
+  const api = stubApi({ state: MEMBER });
+  setSyncRole(null);
+  const ind = createSyncIndicator({ api, now: () => NOW });
+  const texts = () => [...document.querySelectorAll('.toast .toast-text')].map((t) => t.textContent)
+    .filter((t) => t === 'تغيّر دور هذا الجهاز إلى ماسح — أُلغيت تعديلاته غير المرسلة');
+  const before = texts().length;
+  try {
+    await ind.ready;
+    api.state = { ...MEMBER, role: 'scanner' };
+    window.dispatchEvent(new CustomEvent('fajr:sync-demoted', { detail: { dropped: 2 } }));
+    await waitFor(() => isScanner(), 'the scanner role');
+    assertEqual(texts().length, before + 1, 'one notice');
+  } finally { ind.destroy(); setSyncRole(null); }
+  window.dispatchEvent(new CustomEvent('fajr:sync-demoted', { detail: { dropped: 1 } }));
+  assertEqual(texts().length, before + 1, 'no notice after destroy');
 });
