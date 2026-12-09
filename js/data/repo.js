@@ -440,6 +440,45 @@ export function createStudent(fields = {}) {
 }
 
 /**
+ * Add many students at once (spreadsheet import, views/student-import.js): ONE transaction through createIn, so
+ * every student gets the same validation, a new id, `registeredOn` today, the device id and its outbox entry.
+ * The unique-name check runs inside the transaction (against the live students and the earlier items), so a
+ * student added meanwhile (another tab, a sync pull) refuses the whole import. Any failure saves nothing.
+ * @param {{name: string, halaqa?: string, parentPhone?: string, birthDate?: string}[]} items
+ * @returns {Promise<import('../types.js').Student[]>}
+ * @throws {Error} «يوجد طالب باسم «…» — لم يُضف أي طالب», or a createStudent error prefixed with the name
+ */
+export function importStudents(items = []) {
+  const list = Array.from(items || []);
+  if (!list.length) return Promise.resolve([]);
+  const now = Date.now();
+  return tx(['students', ...SYNC], 'readwrite', async (t) => {
+    const s = await syncIn(t);
+    const all = await req(t.objectStore('students').getAll());
+    const taken = new Set(all.filter((x) => !x.deleted).map((x) => nameKey(x.name)));
+    const ids = new Set(all.map((x) => x.id));
+    const at = s.stamp(now);
+    const made = [];
+    for (const item of list) {
+      const name = str(item?.name);
+      const key = nameKey(name);
+      if (key && taken.has(key)) throw new Error(`يوجد طالب باسم «${name}» — لم يُضف أي طالب`);
+      taken.add(key);
+      const id = newStudentId(ids);
+      ids.add(id);
+      const fields = { name, halaqa: item?.halaqa, parentPhone: item?.parentPhone, birthDate: item?.birthDate, id };
+      try {
+        made.push(await createIn(t, s, fields, at, { allowDuplicate: true })); // names checked above, in one pass
+      } catch (err) {
+        throw new Error(name ? `«${name}»: ${err.message} — لم يُضف أي طالب` : `${err.message} — لم يُضف أي طالب`);
+      }
+    }
+    await s.done();
+    return made;
+  });
+}
+
+/**
  * Change a student's fields (only the keys present in `patch`); stamps updatedAt/deviceId.
  * @param {string} id
  * @param {Partial<Pick<import('../types.js').Student, 'name'|'photo'|'parentPhone'|'birthDate'|'halaqa'|'registeredOn'>>} [patch]

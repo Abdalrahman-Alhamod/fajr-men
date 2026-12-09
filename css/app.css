@@ -1689,6 +1689,39 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .qp-actions > [hidden] { display: none; }
 .qp-status { min-block-size: 1.5em; font-weight: 600; color: var(--c-present-text); }
 
+/* ---------- student import (views/student-import.js) ---------- */
+.import-page { max-inline-size: 760px; margin-inline: auto; inline-size: 100%; }
+.import-intro { display: grid; justify-items: center; gap: 10px; text-align: center; line-height: 1.7; }
+.import-intro .card-title { margin: 0; }
+.import-intro-icon { display: grid; place-items: center; inline-size: 56px; block-size: 56px; border-radius: 50%; background: var(--c-gold-soft); color: var(--c-accent); }
+.import-intro-actions { display: grid; justify-items: center; gap: 4px; inline-size: 100%; margin-block-start: 4px; }
+.import-intro-actions .btn-primary { inline-size: min(100%, 320px); }
+.import-error { text-align: start; inline-size: 100%; }
+.import-head { display: grid; gap: 10px; }
+.import-file { display: flex; align-items: center; gap: 8px; min-inline-size: 0; font-weight: 600; }
+.import-file .icon { flex: none; color: var(--c-accent); }
+.import-file-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-map { display: grid; gap: 10px; }
+.import-map-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; color: var(--c-muted); font-size: .9375rem; }
+.import-map-pair { white-space: nowrap; }
+.import-map-missing { color: var(--c-absent-text); font-weight: 600; }
+.import-map-toggle { flex: none; color: var(--c-accent); }
+.import-map-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; padding-block-start: 10px; border-block-start: 1px solid var(--c-border); }
+.import-map-fields[hidden] { display: none; }
+.import-summary-box { display: grid; gap: 10px; }
+.import-summary { font-size: 1.125rem; font-weight: 700; }
+.import-summary-box .chips { flex-wrap: wrap; }
+.import-actions .btn-primary { flex: 1 1 200px; }
+.import-actions .btn:not(.btn-primary) { flex: 1 1 auto; }
+.import-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 16px; }
+.import-list > li + li { border-block-start: 1px solid var(--c-border); }
+.import-num { flex: none; min-inline-size: 2.5ch; padding-block-start: 2px; font-size: .8125rem; color: var(--c-faint); text-align: center; }
+.import-row .list-main { gap: 2px; }
+.import-row .badge { flex: none; margin-block-start: 2px; }
+.import-notes { display: grid; gap: 2px; }
+.import-note { font-size: .8125rem; color: var(--c-muted); }
+.import-row .field-warn .icon { width: 14px; height: 14px; }
+
 /* ---------- share dialog (boards / daily report as pages) + «عدد الطلاب في كل صورة» ---------- */
 .per-image { display: grid; gap: 4px; }
 .per-image-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

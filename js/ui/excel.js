@@ -112,3 +112,25 @@ export function exportStudentReport({ student, records, range, today, offset = 0
   const wb = buildStudentWorkbook({ student, records, range, today, offset });
   return save(wb, excelName(`حضور-${student.name}`, label), `حضور ${student.name} — ${label}`);
 }
+
+export const TEMPLATE_NAME = 'نموذج-الطلاب.xlsx';
+export const TEMPLATE_HEADERS = Object.freeze(['الاسم', 'الحلقة', 'هاتف ولي الأمر', 'تاريخ الميلاد']);
+
+/**
+ * The import template (views/student-import.js): one right-to-left sheet «الطلاب» with the four headers and
+ * one example row. The example phone and date are text cells, so the leading 0 shows as typed.
+ * @returns {object} SheetJS workbook
+ */
+export function buildTemplateWorkbook() {
+  const ws = sheet([[...TEMPLATE_HEADERS], ['أحمد محمد علي', 'حلقة النور', '0501234567', '2012-05-14']], [28, 18, 18, 16]);
+  for (const ref of ['C2', 'D2']) ws[ref].z = '@';
+  return book([['الطلاب', ws]]);
+}
+
+/**
+ * Share/download the import template نموذج-الطلاب.xlsx.
+ * @returns {Promise<'shared'|'downloaded'|false>}
+ */
+export function downloadImportTemplate() {
+  return shareOrDownload(toBlob(buildTemplateWorkbook()), TEMPLATE_NAME, 'نموذج الطلاب');
+}

@@ -1,6 +1,6 @@
 // Settings, in five tabs: عام (name, logo, theme, sound, vibration, calendar, halaqat) · المنشورات (what shared images
 // and WhatsApp messages hold, country code, templates) · الصور والبطاقات (photo visibility, card back links) · البيانات
-// (backup, restore replace/merge, reset with auto-backup, install, info) · المزامنة (views/settings-sync.js).
+// (backup, restore replace/merge, student import link, reset with auto-backup, install, info) · المزامنة (views/settings-sync.js).
 // Every change saves immediately; app.js hears 'fajr:settings' and re-applies theme/branding.
 // Does not import app.js (that would boot the app inside the browser tests).
 
@@ -804,6 +804,12 @@ export async function render(root, params = {}) {
             h('span', { class: 'muted' }, 'استبدال البيانات الحالية بملف نسخة احتياطية، أو دمجه معها.')),
           h('button', { type: 'button', class: 'btn', 'data-act': 'restore', onClick: () => { if (!busy) fileInput.click(); } },
             icon('upload'), h('span', null, 'استعادة'))),
+        h('div', { class: 'data-action' },
+          h('div', { class: 'data-action-text' },
+            h('strong', null, 'استيراد طلاب من Excel'),
+            h('span', { class: 'muted' }, 'إضافة قائمة طلاب من ملف Excel أو CSV دفعة واحدة، مع معاينة قبل الحفظ.')),
+          h('a', { href: '#/students/import', class: 'btn', 'data-act': 'import' },
+            icon('sheet'), h('span', null, 'استيراد'))),
         syncRole === 'member' ? null : h('div', { class: 'data-action is-danger' },
           h('div', { class: 'data-action-text' },
             h('strong', null, 'تصفير الحضور'),

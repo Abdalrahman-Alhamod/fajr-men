@@ -89,6 +89,7 @@ const ASSETS = [
   './js/views/settings-sync.js',
   './js/views/student-detail.js',
   './js/views/student-form.js',
+  './js/views/student-import.js',
   './js/views/students.js',
   './js/views/quick-photos.js',
   './js/views/today.js',

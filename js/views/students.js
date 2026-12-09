@@ -58,7 +58,8 @@ export async function render(root) {
         title: EMPTY_TEXT,
         action: h('div', { class: 'toolbar toolbar-center' },
           h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'),
-          h('a', { href: '#/scan', class: 'btn' }, icon('scan'), 'مسح بطاقة')),
+          h('a', { href: '#/scan', class: 'btn' }, icon('scan'), 'مسح بطاقة'),
+          h('a', { href: '#/students/import', class: 'btn', 'data-action': 'import' }, icon('sheet'), 'استيراد من Excel')),
       })));
       search = null;
       return;

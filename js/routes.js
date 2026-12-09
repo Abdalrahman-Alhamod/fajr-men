@@ -6,6 +6,7 @@ export const ROUTES = [
   { path: '/students', view: 'students', title: 'الطلاب', nav: 'students' },
   { path: '/students/photos', view: 'quick-photos', title: 'إضافة الصور بسرعة', nav: 'students', back: '#/students' },
   { path: '/students/new', view: 'student-form', title: 'طالب جديد', nav: 'students', back: '#/students' },
+  { path: '/students/import', view: 'student-import', title: 'استيراد الطلاب', nav: 'students', back: '#/students' },
   { path: '/student/:id', view: 'student-detail', title: 'الطالب', nav: 'students', back: '#/students' },
   { path: '/student/:id/edit', view: 'student-form', title: 'تعديل الطالب', nav: 'students', back: (p) => `#/student/${encodeURIComponent(p.id)}` },
   { path: '/today', view: 'today', title: 'تقرير اليوم', nav: 'today' },

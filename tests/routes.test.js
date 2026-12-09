@@ -8,6 +8,8 @@ test('static routes', () => {
   assert.deepEqual(m('#/scan'), { view: 'scan', nav: 'scan', params: {} });
   assert.deepEqual(m('#/students'), { view: 'students', nav: 'students', params: {} });
   assert.deepEqual(m('#/students/new'), { view: 'student-form', nav: 'students', params: {} });
+  assert.deepEqual(m('#/students/import'), { view: 'student-import', nav: 'students', params: {} });
+  assert.equal(matchRoute('#/students/import').route.back, '#/students');
   for (const p of ['today', 'honor', 'reports', 'cards', 'settings', 'install']) assert.equal(m('#/' + p).view, p);
 });
 
