@@ -2,7 +2,7 @@
 import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
 import { render as renderCards, qrCard, backLayout } from '../../js/views/cards.js';
-import { layoutOf, cardSlots, perPage, badgeBoxes, PRESET_VALUES } from '../../js/core/card-layouts.js';
+import { layoutOf, cardSlots, perPage, badgeBoxes, badgeBrandBox, PRESET_VALUES } from '../../js/core/card-layouts.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
 
@@ -172,4 +172,17 @@ test('cards sizes: a back that holds fewer contact codes says so, and leaves the
     await view(root);
     assert(root.querySelector('[data-back-note]').hidden, 'back off: no note');
   });
+});
+
+test('large portrait: the printed mosque name is at least 2.2 mm (lg-p, 4×3 in, custom)', () => {
+  const s = { id: 'F7K3M9', name: 'عبدالرحمن عبدالعزيز بن سالم القحطاني', halaqa: 'حلقة أبي بكر الصديق' };
+  const mosque = 'جامع الإمام محمد بن عبدالوهاب الكبير بحي النخيل';
+  for (const value of ['lg-p', 'in4x3-p', 'custom:90x110']) {
+    for (const photo of [true, false]) {
+      const card = qrCard(s, mosque, null, value, { photo, punch: true });
+      const size = parseFloat(card.querySelector('.badge-brand').style.fontSize);
+      const bb = badgeBrandBox(value, { photo, halaqa: true, punch: true });
+      assert(size >= 2.2 - 1e-9 && size >= bb.min - 1e-9, `${value} photo=${photo}: mosque name ${size} mm`);
+    }
+  }
 });

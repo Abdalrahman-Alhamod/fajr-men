@@ -487,3 +487,30 @@ test('landscape: the halaqa sits right by the name (≤ 2 mm apart), the same bo
     }
   }
 });
+
+// portrait badges larger than md-p (short side over 70 mm): the same 2.2 mm floor for the mosque name
+const BIG_PORTRAIT = [...PRESET_VALUES.filter((v) => v.endsWith('-p') && Math.min(layoutOf(v).cardW, layoutOf(v).cardH) > 70),
+  'custom:71x100', 'custom:72x100', 'custom:80x90', 'custom:90x110', 'custom:100x101', 'custom:100x140', 'custom:150x200', 'custom:186x266'];
+
+test('large portrait: the mosque name never prints below 2.2 mm, two lines of it always fit', () => {
+  assert.deepEqual(BIG_PORTRAIT.slice(0, 2), ['lg-p', 'in4x3-p']);
+  for (const v of BIG_PORTRAIT) {
+    const L = layoutOf(v);
+    assert.equal(L.key, v, `${v} is accepted`);
+    assert.equal(L.orient, 'p', v);
+    for (const o of COMBOS) {
+      const tag = `${v} ${JSON.stringify(o)}`;
+      const bb = badgeBrandBox(v, o);
+      assert.ok(bb.min >= 2.2 - 1e-9 && bb.max >= bb.min, `${tag}: brand ${bb.min}–${bb.max} mm`);
+      assert.ok(bb.lines >= 2, `${tag}: ${bb.lines} lines`);
+      assert.ok(bb.h >= 2 * bb.min * bb.lh - 1e-9, `${tag}: brand box ${bb.h.toFixed(2)} mm for 2 lines`);
+      // the «رجال الفجر» line goes first: only where the name still fits two lines at its largest size
+      if (bb.product) assert.ok(bb.h - 3.6 >= 2 * bb.max * bb.lh - 1e-9, `${tag}: product line`);
+      assert.deepEqual(hardRuleErrors(v, badgeBoxes(v, o), o), [], tag);
+    }
+  }
+  // md-p and the narrower sizes keep their brand sizes (golden)
+  for (const v of ['std-p', 'md-p', 'wide-p']) {
+    assert.ok(badgeBrandBox(v, { photo: true, halaqa: true, punch: true }).min < 2.2, v);
+  }
+});

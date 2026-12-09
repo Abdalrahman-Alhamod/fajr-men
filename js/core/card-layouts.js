@@ -278,8 +278,13 @@ const MIN_BRAND_W = 12; // narrowest text box for the mosque name in the brand p
 const MIN_SIDE_PANEL_W = 28; // landscape: narrower than this, the brand panel beside the photo becomes a row above it
 const LH_TAG_W = 14; // landscape 'LH': narrowest halaqa tag beside the photo (mm)
 const LH_MIN_PHOTO = 12; // landscape 'LH': a smaller photo is dropped
-/** Smallest printed mosque name on a landscape badge (mm); the «رجال الفجر» line goes before the name gets smaller. */
-export const LANDSCAPE_BRAND_MIN_MM = 2.2;
+/**
+ * Smallest printed mosque name (mm) on a landscape badge and on a portrait badge larger than md-p (short side over
+ * 70 mm); the «رجال الفجر» line goes before the name gets smaller, and a short panel grows to hold two lines of it.
+ */
+export const BRAND_MIN_MM = 2.2;
+/** @deprecated name of BRAND_MIN_MM from when only landscape badges had the floor */
+export const LANDSCAPE_BRAND_MIN_MM = BRAND_MIN_MM;
 const TOO_SMALL = 'المقاس صغير جداً على محتوى البطاقة';
 const QR_TOO_SMALL = 'رمز QR سيكون أصغر من أن يُقرأ';
 
@@ -322,7 +327,8 @@ function portrait(L, { photo, halaqa }, c) {
     if (a) return a;
     const qB = Math.min(cw, qrBottom - (top + ph) - 0.1);
     if (qB >= qrMin - 1e-9) {
-      const panel = { x: p, y: top, w: colW, h: 13.2 * (ph / 36) };
+      // the short panel: logo and two lines of the mosque name (at least c.brandMin when the size has a floor)
+      const panel = { x: p, y: top, w: colW, h: Math.max(13.2 * (ph / 36), c.brandMin ? ((2 * c.brandMin * 1.2 + 0.6) * 13.2) / 5.8 : 0) };
       const hal = halaqa ? { x: p, y: top + ph - 7, w: colW, h: 7 } : null; // up to 2 lines
       const y = panel.y + panel.h + 0.6;
       const name = { x: p, y, w: colW, h: (hal ? hal.y - 0.4 : top + ph) - y };
@@ -405,6 +411,12 @@ function landscape(L, { photo, halaqa }, c) {
 
 /** Where a card sits between the standard (0, short side 54 mm) and the large badge (1, 70 mm or more). */
 const scaleOf = (L) => clamp((Math.min(L.cardW, L.cardH) - 54) / 16, 0, 1);
+/**
+ * The mosque name's floor (mm), 0 for none: every landscape badge, and the portrait badges larger than md-p. The
+ * short side decides (over 70 mm, where fonts start to grow): `t` stops at 1 at 70 mm, so it cannot tell md-p
+ * from lg-p, and md-p keeps its hand-tuned brand sizes.
+ */
+const brandMinOf = (L) => (L.orient === 'l' || Math.min(L.cardW, L.cardH) > 70 + 1e-9 ? BRAND_MIN_MM : 0);
 
 /**
  * The boxes of one option set, without degrading: {b, arr, t, issue: null|'qr'|'small'}. `small`: use the
@@ -418,7 +430,7 @@ function compose(L, { photo, halaqa, punch }, small = false) {
   const c = {
     W, t, p: L.safeMm, top: punch ? BADGE_BAND_MM + 0.8 : L.safeMm, nameMin, nameNeed: 2 * nameMin * BADGE_NAME_LH,
     qrMin: qrBoxFor(Math.max(MIN_QR_MM, L.minSymbolMm)), idH: lerp(2.6, 2.8, t), idGap: lerp(1.6, 1.5, t),
-    headerH: lerp(9.5, 11, t) * grow,
+    headerH: lerp(9.5, 11, t) * grow, brandMin: brandMinOf(L),
     nameTop: (photo ? lerp(5.2, 6, t) : lerp(6.5, 8, t)) * grow, // the name's largest size before fitting its box
   };
   const r = (L.orient === 'l' ? landscape : portrait)(L, { photo, halaqa }, c);
@@ -443,7 +455,7 @@ function issueOf(L, b, arr, { halaqa, punch }, c) {
     if (boxOverlap(boxes[i], boxes[j])) return 'small';
   }
   if (b.name.h < c.nameNeed - 1e-9 || b.name.w < MIN_NAME_W - 1e-9) return 'small';
-  const bb = brandOf(b, arr, c.t, halaqa, L.orient === 'l');
+  const bb = brandOf(b, arr, c.t, halaqa, c.brandMin);
   if (bb.w < MIN_BRAND_W - 1e-9 || bb.h < bb.min * bb.lh - 1e-9) return 'small';
   return null;
 }
@@ -522,30 +534,31 @@ export function symbolMmInBox(boxMm, modules) {
   return (boxMm * modules) / (modules + 2 * QUIET);
 }
 
-/** Room for the mosque name in a panel arrangement (see badgeBrandBox); `land`: a landscape badge (2.2 mm floor). */
-function brandOf(b, arr, t, halaqa, land = false) {
+/** Room for the mosque name in a panel arrangement (see badgeBrandBox); `floor`: its smallest size (brandMinOf), 0 for none. */
+function brandOf(b, arr, t, halaqa, floor = 0) {
   const P = b.panel;
   if (arr === 'H' || arr === 'LH') {
     const f = P.h / lerp(9.5, 11, t);
     const logo = lerp(7, 8.5, t) * f;
-    const min = land ? LANDSCAPE_BRAND_MIN_MM : 1.7;
+    const min = floor || 1.7;
     return { mode: 'header', w: P.w - 4.8 - logo - 2, h: P.h - 1.6, max: Math.max(min, lerp(2.9, 3.4, t) * f), min, lines: 2, logo, gap: 2, lh: 1.25, product: false };
   }
   if (arr === 'B') {
     // the short panel beside the photo: a smaller logo leaves two clear lines for the name
     const f = P.h / 13.2;
-    return { mode: 'column', w: P.w - 2.4, h: P.h - 7.4 * f - 0.6, max: clamp(2.2 * f, 1.5, 4), min: 1.5, lines: 2, logo: 5.4 * f, gap: 0.6, lh: 1.2, product: false };
+    const min = floor || 1.5;
+    return { mode: 'column', w: P.w - 2.4, h: P.h - 7.4 * f - 0.6, max: Math.max(min, clamp(2.2 * f, 1.5, 4)), min, lines: 2, logo: 5.4 * f, gap: 0.6, lh: 1.2, product: false };
   }
   // 'A' (portrait, the halaqa pill inside the panel when shown) and 'L' (landscape, the pill under the name)
   const f = clamp(P.h / 26, 0.4, 1.6);
   const max = clamp(2.5 * f, 1.8, 4);
+  const min = floor || 1.6;
+  const top = Math.max(min, max);
   if (arr === 'A' && halaqa && b.halaqa) {
     const h = P.h - 1.4 - 7 * f - 7.4 - 0.9; // logo, then the 7.4 mm reserved for the pill
-    return { mode: 'column', w: P.w - 2.4, h, max, min: 1.6, lines: clamp(Math.floor(h / (1.6 * 1.25)), 1, 3), logo: 7 * f, gap: 0.9, lh: 1.25, product: false };
+    return { mode: 'column', w: P.w - 2.4, h, max: top, min, lines: clamp(Math.floor(h / (min * 1.25)), 1, 3), logo: 7 * f, gap: 0.9, lh: 1.25, product: false };
   }
   const h = P.h - (2.8 + 9 + 1.2) * f;
-  const min = land ? LANDSCAPE_BRAND_MIN_MM : 1.6;
-  const top = land ? Math.max(min, max) : max;
   const lines = clamp(Math.floor(h / (min * 1.28)), 1, 4);
   return { mode: 'column', w: P.w - 2.4, h, max: top, min, lines, logo: 9 * f, gap: 1.2 * f, lh: 1.28, product: h - 3.6 >= 2 * top * 1.28 - 1e-9 };
 }
@@ -561,5 +574,5 @@ function brandOf(b, arr, t, halaqa, land = false) {
 export function badgeBrandBox(value, opts = {}) {
   const r = resolve(layoutOf(value), opts);
   const { halaqa = true } = opts;
-  return brandOf(r.b, r.arr, r.t, !!halaqa, r.L.orient === 'l');
+  return brandOf(r.b, r.arr, r.t, !!halaqa, brandMinOf(r.L));
 }
