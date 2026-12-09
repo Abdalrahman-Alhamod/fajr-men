@@ -126,3 +126,22 @@ test('snapshotHash is stable for equal snapshots and ignores the stamp', async (
 });
 
 const GOLDEN = { pid: '9LTdECb6FHwj_DXlMhZ2jA', pkey: 'qkA6OpJq_2E3gFPdzOjbmw' };
+
+test('snapshot: a huge tie on the honor board is trimmed to fit 12 KB, keeping the child row', () => {
+  const many = Array.from({ length: 400 }, (_, i) => mk(`T${i}`, `طالب بإسم طويل جدا رقم ${i} `.repeat(3)));
+  const recs = many.map((s) => rec(s.id, '2026-12-01'));
+  const child = many[399];
+  const s = buildSnapshot({ student: child, students: many, records: recs, settings, today: '2026-12-09' });
+  assert.ok(new TextEncoder().encode(JSON.stringify(s)).length <= 12 * 1024);
+  assert.ok(s.honor.rows.length < 400 && s.honor.rows.length > 0);
+  assert.ok(s.honor.rows.some((r) => r.name === child.name));
+  assert.equal(s.honor.rank, 1);
+});
+
+test('snapshot: only a data:image/ logo is accepted', () => {
+  const { students, records } = fixture();
+  const snap = (mosqueLogo) => buildSnapshot({ student: students[0], students, records, settings: { ...settings, mosqueLogo }, today: '2026-12-09' });
+  assert.equal('logo' in snap('javascript:alert(1)'), false);
+  assert.equal('logo' in snap(new Uint8Array(3)), false);
+  assert.equal(snap('data:image/webp;base64,AAAA').logo, 'data:image/webp;base64,AAAA');
+});

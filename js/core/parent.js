@@ -40,7 +40,9 @@ function monthBlock(student, month, off, today, pre) {
 
 /**
  * The parent-page snapshot of `student`: current and previous month plus the month's honor board.
- * `settings.mosqueLogo` is used only when it is a data-URL string (the caller converts a Blob).
+ * `settings.mosqueLogo` is used only when it is a `data:image/` URL string (the caller converts a Blob).
+ * `honor.rank` is the child's rank for the month; a child with zero days gets attendees + 1.
+ * Over 12 KB the logo goes first, then honor rows from the end (the child's own row is kept).
  * @param {{student: import('../types.js').Student, students: import('../types.js').Student[],
  *   records: import('../types.js').Attendance[], settings: any, today: string, now?: number}} p
  */
@@ -58,6 +60,7 @@ export function buildSnapshot({ student, students, records, settings, today, now
   const board = topAttendees(students, records, range);
   const mine = everyone.find((x) => x.student.id === student.id);
   const rank = mine ? mine.rank : everyone.length + 1;
+  const rows = board.map((x) => ({ name: x.student.name, n: x.count }));
   const snap = {
     v: 1,
     name: student.name,
@@ -66,13 +69,19 @@ export function buildSnapshot({ student, students, records, settings, today, now
     cal,
     offset,
     months,
-    honor: { title: `لوحة الشرف — ${monthLabel(cur)}`, rows: board.map((x) => ({ name: x.student.name, n: x.count })), rank },
+    honor: { title: `لوحة الشرف — ${monthLabel(cur)}`, rows, rank },
     at: now,
   };
-  const logo = typeof settings.mosqueLogo === 'string' ? settings.mosqueLogo : '';
-  if (logo) {
-    const withLogo = { ...snap, logo };
-    if (enc.encode(JSON.stringify(withLogo)).length <= SNAPSHOT_MAX_BYTES) return withLogo;
+  const size = (o) => enc.encode(JSON.stringify(o)).length;
+  const logo = typeof settings.mosqueLogo === 'string' && settings.mosqueLogo.startsWith('data:image/') ? settings.mosqueLogo : '';
+  if (logo && size({ ...snap, logo }) <= SNAPSHOT_MAX_BYTES) return { ...snap, logo };
+  // Ties can make the board longer than its limit: trim from the end, keeping the child's own row.
+  const ownIdx = board.findIndex((x) => x.student.id === student.id);
+  let end = rows.length;
+  while (size(snap) > SNAPSHOT_MAX_BYTES && end > 0) {
+    end--;
+    if (end === ownIdx) continue;
+    rows.splice(end, 1);
   }
   return snap;
 }
