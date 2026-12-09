@@ -128,6 +128,53 @@ test('roles (scan): a scanner scanning an unknown card records nothing, creates 
   });
 });
 
+async function refused(p, what) {
+  let err = null;
+  try { await p; } catch (e) { err = e; }
+  assert(err, `${what}: refused`);
+  assertEqual(err.code, 'scanner_only', `${what}: code`);
+  assertEqual(err.message, SCANNER_ONLY_TEXT, `${what}: message`);
+}
+
+test('roles (repo guard): on a scanner (role in IndexedDB) student, photo and synced-setting writes are refused and store nothing', async () => {
+  await withDb(async () => {
+    const a = await repo.createStudent({ name: 'يوسف', halaqa: 'أ', registeredOn: addDays(todayYmd(), -3) });
+    const b = await repo.createStudent({ name: 'يوسف أحمد', registeredOn: addDays(todayYmd(), -3) });
+    const settingsBefore = await repo.getSettings();
+    await repo.setSyncState(stored(SCANNER));
+    // The UI's role (sync-gate) still says member: the demotion window. The repo decides from IndexedDB.
+    setSyncRole('member');
+    const studentsBefore = await repo.listStudents({ includeDeleted: true });
+    const photo = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' });
+    await refused(repo.createStudent({ name: 'جديد' }), 'createStudent');
+    await refused(repo.importStudents([{ name: 'مستورد' }]), 'importStudents');
+    await refused(repo.updateStudent(a.id, { name: 'يوسف علي' }), 'updateStudent');
+    await refused(repo.updateStudent(a.id, { photo }), 'updateStudent photo');
+    await refused(repo.deleteStudent(a.id), 'deleteStudent');
+    await refused(repo.renameHalaqa('أ', 'ب'), 'renameHalaqa');
+    await refused(repo.mergeStudents(a.id, b.id), 'mergeStudents');
+    await refused(repo.saveSettings({ mosqueName: 'مسجد آخر' }), 'saveSettings mosqueName');
+    await refused(repo.saveSettings({ countryCode: '966' }), 'saveSettings countryCode');
+    await refused(repo.saveSettings({ studentsPerImage: 20 }), 'saveSettings studentsPerImage');
+    await refused(repo.saveSettings({ theme: 'dark', mosqueName: 'x' }), 'a mixed patch');
+    const backup = await repo.exportBackup();
+    await refused(repo.importBackup(backup, 'merge'), 'importBackup merge');
+    assertEqual(await repo.listStudents({ includeDeleted: true }), studentsBefore, 'no student changed');
+    const after = await repo.getSettings();
+    for (const k of ['mosqueName', 'countryCode', 'studentsPerImage', 'theme']) assertEqual(after[k], settingsBefore[k], k);
+    assertEqual(await repo.listOutbox(), [], 'nothing queued');
+    // Device-local settings stay writable; attendance too.
+    const local = await repo.saveSettings({ theme: 'dark', sound: false, studentsSort: 'added', shareNames: false });
+    assertEqual([local.theme, local.sound, local.studentsSort], ['dark', false, 'added']);
+    assertEqual(await repo.markPresent(a.id, todayYmd(), 'manual'), 'added');
+    assert((await repo.listOutbox()).every((e) => e.key.startsWith('day:')), 'a day only');
+    // A member writes as before.
+    await repo.setSyncState({ role: 'member' });
+    assertEqual((await repo.saveSettings({ countryCode: '966' })).countryCode, '966');
+    assertEqual((await repo.updateStudent(a.id, { halaqa: 'ج' })).halaqa, 'ج');
+  });
+});
+
 test('roles (scan): with sync off or as a member an unknown card is still added', async () => {
   await withDb(async () => {
     assertEqual(await handleScanText(encodeStudentQr({ id: 'AB23CD', name: 'جديد' }), Date.now()), 'created');

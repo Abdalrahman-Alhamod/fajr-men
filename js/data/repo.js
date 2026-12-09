@@ -24,6 +24,8 @@ const NOT_FOUND = 'الطالب غير موجود';
 const FUTURE = 'لا يمكن تسجيل الحضور في تاريخ لاحق';
 const STOP_SYNC_FIRST = 'أوقف المزامنة أولاً';
 const MEMBER_RESET = 'إعادة ضبط الحضور من الجهاز الرئيسي فقط';
+/** Said when a «ماسح» device tries an edit only a «مشرف» may make (ui/sync-gate.js shows it on those screens). */
+export const SCANNER_ONLY_TEXT = 'هذا الجهاز للمسح فقط — اطلب من المشرف إجراء التعديل';
 
 const DEFAULTS = Object.freeze({
   mosqueName: '', mosqueLogo: null, primaryCalendar: 'hijri', hijriOffset: 0, theme: 'auto',
@@ -204,6 +206,20 @@ async function syncIn(t) {
   return ctx;
 }
 
+/**
+ * A scanner device («ماسح», the role stored in IndexedDB) records attendance only. The UI hides every other edit,
+ * but the role it knows can lag the stored one by a moment (a demotion learned by a pull): this guard refuses a
+ * student, photo or synced-setting write there, so it is never stored as an edit the server would refuse. The
+ * error has `code: 'scanner_only'`.
+ * @param {SyncTx} s
+ */
+function refuseOnScanner(s) {
+  if (s.state?.role !== 'scanner') return;
+  const e = new Error(SCANNER_ONLY_TEXT);
+  /** @type {any} */ (e).code = 'scanner_only';
+  throw e;
+}
+
 /** The per-key stamps of the synced settings (meta `stamps`); a key never changed while synced has none. */
 async function stampsIn(t) {
   return (await req(t.objectStore('meta').get('stamps'))) || { key: 'stamps', settings: {} };
@@ -343,6 +359,8 @@ export function saveSettings(patch = {}) {
     const s = await syncIn(t);
     const cur = await readSettingsIn(t);
     const { deviceId: _d, key: _k, ...rest } = patch;
+    // A scanner keeps its device-local settings; anything else is the mosque's.
+    if (Object.keys(rest).some((k) => !LOCAL_KEYS.includes(k))) refuseOnScanner(s);
     if ('mosqueLogo' in rest) rest.mosqueLogo = rest.mosqueLogo instanceof Blob && rest.mosqueLogo.size ? rest.mosqueLogo : null;
     if ('countryCode' in rest && !isValidCountryCode(rest.countryCode)) throw new Error('رمز الدولة غير صالح');
     if ('messageTemplates' in rest) rest.messageTemplates = cleanTemplates(rest.messageTemplates);
@@ -439,6 +457,7 @@ export function createStudent(fields = {}) {
   const now = Date.now();
   return tx(['students', ...SYNC], 'readwrite', async (t) => {
     const s = await syncIn(t);
+    refuseOnScanner(s);
     const student = await createIn(t, s, fields, s.stamp(now));
     await s.done();
     return student;
@@ -460,6 +479,7 @@ export function importStudents(items = []) {
   const now = Date.now();
   return tx(['students', ...SYNC], 'readwrite', async (t) => {
     const s = await syncIn(t);
+    refuseOnScanner(s);
     const all = await req(t.objectStore('students').getAll());
     const taken = new Set(all.filter((x) => !x.deleted).map((x) => nameKey(x.name)));
     const ids = new Set(all.map((x) => x.id));
@@ -500,6 +520,7 @@ export async function updateStudent(id, patch = {}) {
   }
   return tx(['students', ...SYNC], 'readwrite', async (t) => {
     const s = await syncIn(t);
+    refuseOnScanner(s);
     const store = t.objectStore('students');
     const cur = await req(store.get(String(id)));
     if (!cur || cur.deleted) throw new Error(NOT_FOUND);
@@ -541,6 +562,7 @@ export async function deleteStudent(id) {
 function deleteStudentTx(id) {
   return tx(['students', 'attendance', ...SYNC], 'readwrite', async (t) => {
     const s = await syncIn(t);
+    refuseOnScanner(s);
     const students = t.objectStore('students');
     const cur = await req(students.get(String(id)));
     if (!cur) throw new Error(NOT_FOUND);
@@ -570,6 +592,7 @@ export function renameHalaqa(oldName, newName) {
   return tx(['students', ...SYNC], 'readwrite', async (t) => {
     if (from === to) return 0;
     const sync = await syncIn(t);
+    refuseOnScanner(sync);
     const store = t.objectStore('students');
     let now = null;
     let n = 0;
@@ -892,6 +915,7 @@ export async function mergeStudents(aId, bId) {
   try {
     const result = await tx(['students', 'attendance', ...SYNC], 'readwrite', async (t) => {
       const s = await syncIn(t);
+      refuseOnScanner(s);
       const students = t.objectStore('students');
       const a = await req(students.get(String(aId)));
       const b = await req(students.get(String(bId)));
@@ -1058,6 +1082,7 @@ export async function previewMerge(obj) {
 function importTx(mode, incomingStudents, incomingAttendance, fileSettings, fileLogo) {
   return tx([...ALL, ...SYNC], 'readwrite', async (t) => {
     const sync = await syncIn(t);
+    refuseOnScanner(sync);
     // A replace while synced would push the deletion of everything the file lacks to every device.
     if (mode === 'replace' && sync.on) throw new Error(STOP_SYNC_FIRST);
     const local = await readSettingsIn(t);

@@ -1392,7 +1392,9 @@ test('roles: a scanner takes the group\'s student, photo and setting rows as the
     await s.device('B', 'scanner');
     // A local version newer than the server's (left from before the role change), not queued.
     assert((await s.run('B')).ok);
+    await repo.setSyncState({ role: 'member' }); // written while it was still a member
     await repo.updateStudent(st.id, { halaqa: 'محلي' });
+    await repo.setSyncState({ role: 'scanner' });
     await putRawOutboxClear(s.devs.B.name);
     await repo.setSyncState({ lastSeq: 0 });
     assert((await sync.syncNow({ reason: 'periodic' })).ok);
@@ -1478,10 +1480,13 @@ test('roles (fix 1): a scanner join uploads only its days: no notice, one full p
     assertEqual(l.fake.calls.filter((c) => c.path === '/v1/push').length, 1, 'one push (the day), never refused');
     assertEqual((await repo.listOutbox()).length, 0);
     assert(await repo.getStudent(st.id), 'got the group\'s student');
-    // Edits on a scanner queue nothing (the UI hides them; this is the safety net).
-    await repo.updateStudent(st.id, { halaqa: 'س' });
-    await repo.createStudent({ name: 'آخر' });
-    await repo.saveSettings({ mosqueName: 'لا' });
+    // Edits on a scanner are refused by the repo (the UI hides them; this is the safety net) and queue nothing.
+    for (const p of [repo.updateStudent(st.id, { halaqa: 'س' }), repo.createStudent({ name: 'آخر' }), repo.saveSettings({ mosqueName: 'لا' })]) {
+      let code = null;
+      try { await p; } catch (e) { code = e.code; }
+      assertEqual(code, 'scanner_only');
+    }
+    assertEqual((await repo.getStudent(st.id)).halaqa, '', 'not stored either');
     assertEqual((await repo.listOutbox()).length, 0, 'nothing queued');
     await repo.markPresent(st.id, todayYmd(), 'manual');
     assertEqual((await repo.listOutbox()).map((e) => e.key), [`day:${todayYmd()}`], 'scans are queued');

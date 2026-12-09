@@ -287,9 +287,15 @@ export async function render(root, params = {}) {
       // The country code is a synced setting: a scanner uses it for this message only.
       saveCountryCode: async (countryCode) => {
         if (isScanner()) { settings = { ...settings, countryCode }; return; }
-        const next = await saveSettings({ countryCode });
-        settings = next;
-        announceSettings(next);
+        try {
+          const next = await saveSettings({ countryCode });
+          settings = next;
+          announceSettings(next);
+        } catch (err) {
+          // Made a scanner a moment ago (the repo knew first): the same, for this message only.
+          if (err?.code !== 'scanner_only') throw err;
+          settings = { ...settings, countryCode };
+        }
       },
     });
   }

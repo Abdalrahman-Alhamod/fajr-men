@@ -127,7 +127,9 @@ export function openSharePages(spec) {
         const next = await saveSettings({ studentsPerImage: n });
         announceSettings(next);
         spec.onPerPage?.(next.studentsPerImage);
-      } catch (err) { console.error(err); }
+      } catch (err) {
+        if (err?.code !== 'scanner_only') console.error(err); // made a scanner meanwhile: for this share only
+      }
     }, 400);
   }
 

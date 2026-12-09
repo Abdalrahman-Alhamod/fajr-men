@@ -579,6 +579,13 @@ scanner (a card stub is a `student` record): «بطاقة غير معروفة ع
 before their registration are skipped and the diff line says «لن يُسجَّل …» (`repo.setDayAttendance` enforces it too).
 A scanner takes pulled `student`, `photo` and `setting` records as they are, without joining or queueing them back
 (it could not push them); days are joined as everywhere (`repo-sync.applyRemote`).
+The repo enforces it too, from the role stored in IndexedDB (the UI's role can lag it for a moment after a demotion):
+on a scanner `createStudent`, `importStudents`, `updateStudent` (photos included), `deleteStudent`, `renameHalaqa`,
+`mergeStudents`, `importBackup` and a `saveSettings` patch with any key outside `LOCAL_KEYS` throw
+`code: 'scanner_only'` («هذا الجهاز للمسح فقط — اطلب من المشرف إجراء التعديل») and write nothing, so no edit the server
+would refuse is ever stored. Device-local settings and attendance stay writable. The two synced settings a scanner's
+screens may set, `countryCode` (student page) and `studentsPerImage` (share pages), are used for that message or
+share only.
 
 ### 13.5 Known limitations
 

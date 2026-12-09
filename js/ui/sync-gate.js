@@ -4,9 +4,11 @@
 // (isScanner) redraw on it.
 
 import { h, icon, emptyState } from './dom.js';
+import { SCANNER_ONLY_TEXT } from '../data/repo.js';
 
-/** Shown where a scanner would edit: the edit-only screens, and above the settings it cannot change. */
-export const SCANNER_ONLY_TEXT = 'هذا الجهاز للمسح فقط — اطلب من المشرف إجراء التعديل';
+/** Shown where a scanner would edit: the edit-only screens, and above the settings it cannot change (the repo's
+ * refusal says the same). */
+export { SCANNER_ONLY_TEXT };
 /** The students list of a scanner that has none yet (it cannot add them). */
 export const SCANNER_EMPTY_TEXT = 'لا يوجد طلاب على هذا الجهاز بعد — زامن أو اطلب من المشرف إضافتهم';
 
