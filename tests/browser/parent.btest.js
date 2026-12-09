@@ -46,31 +46,43 @@ async function setup(role = 'main') {
   return { fake, group, dataKey, token: d.token };
 }
 
+// The publisher tests' clock: local noon of the day the test starts. A test moves it on by up to two hours, which
+// never crosses local midnight; from the real time it could, and a new day that starts a new month rightly changes
+// every snapshot (the page shows the current month), so "unchanged run" checks failed late in the evening of a
+// month's last day in any time zone. The fixture's "today" comes from the same clock.
+function noonToday() {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  return d.getTime();
+}
+
 // A day of the previous (Hijri) month: a scan there changes only that student's snapshot when the day is already a
 // session day (no new absences for the others, and the honor board is the current month's).
-function prevMonthDay() {
-  const cur = monthOf(todayYmd(), 'hijri', 0);
+function prevMonthDay(today) {
+  const cur = monthOf(today, 'hijri', 0);
   return monthRange(shiftMonth(cur, -1), 0).start;
 }
 
-async function threeStudents() {
-  const day = prevMonthDay();
+/** @param {number} [t] the test's clock (its local date is the fixture's today) */
+async function threeStudents(t = noonToday()) {
+  const today = todayYmd(new Date(t));
+  const day = prevMonthDay(today);
   const reg = addDays(day, -3);
   const a = await repo.createStudent({ name: 'أحمد علي', halaqa: 'النور', registeredOn: reg });
   const b = await repo.createStudent({ name: 'بلال سعيد', registeredOn: reg });
   const c = await repo.createStudent({ name: 'خالد عمر', registeredOn: reg });
   await repo.markPresent(b.id, day, 'manual');
-  await repo.markPresent(a.id, todayYmd(), 'scan');
+  await repo.markPresent(a.id, today, 'scan');
   return { a, b, c, day };
 }
 
 test('parent publish: the first run uploads every live student, an unchanged run nothing, a scan only that student', async () => {
   try {
     const s = await setup();
-    const { a, b, c, day } = await threeStudents();
+    let t = noonToday();
+    const { a, b, c, day } = await threeStudents(t);
     const gone = await repo.createStudent({ name: 'محذوف', registeredOn: addDays(day, -3) });
     await repo.deleteStudent(gone.id);
-    let t = Date.now();
     const opts = { fetch: s.fake.fetch, now: () => t };
 
     const r1 = await publishParents(opts);
@@ -109,8 +121,8 @@ test('parent publish: at most once every 30 minutes', async () => {
   try {
     assertEqual(PUBLISH_EVERY, 30 * 60_000);
     const s = await setup();
-    const { c, day } = await threeStudents();
-    const t0 = Date.now();
+    const t0 = noonToday();
+    const { c, day } = await threeStudents(t0);
     let t = t0;
     const opts = { fetch: s.fake.fetch, now: () => t };
     assertEqual((await publishParents(opts)).uploaded, 3);
@@ -128,14 +140,14 @@ test('parent publish: at most once every 30 minutes', async () => {
 test('parent publish: chunks of 100; a failed chunk is sent again next time, a refused pid never', async () => {
   try {
     const s = await setup();
-    const reg = addDays(todayYmd(), -3);
+    let t = noonToday();
+    const reg = addDays(todayYmd(new Date(t)), -3);
     await repo.importStudents(Array.from({ length: 103 }, (_, i) => ({ name: `طالب ${i + 1}`, registeredOn: reg })));
     const students = await repo.listStudents();
     // One pid is already another group's (a forged or colliding row): refused, and not asked again.
     const other = await parentIds(s.dataKey, students[0].id);
     s.fake.putParentRaw(other.pid, { group: 'another', data: 'x', updatedAt: 1 });
     s.fake.inject((call) => (call.method === 'PUT' && call.path === '/v1/parent' && call.n === 2 ? 'network' : undefined));
-    let t = Date.now();
     const opts = { fetch: s.fake.fetch, now: () => t };
     const r1 = await publishParents(opts);
     assertEqual([r1.uploaded, r1.changed], [100, 103], 'the first chunk went, the second failed');
@@ -180,8 +192,8 @@ test('parent publish: every role but a scanner publishes; off without sync; leav
 test('parent publish: two supervisors with the same data cost one write; a changed child, one more', async () => {
   try {
     const s = await setup();
-    const { c, day } = await threeStudents();
-    const t = Date.now();
+    const t = noonToday();
+    const { c, day } = await threeStudents(t);
     assertEqual((await publishParents({ fetch: s.fake.fetch, now: () => t })).uploaded, 3, 'the first supervisor');
     assertEqual(s.fake.parentWrites(), 3);
     // The second supervisor: the same group key and data, its own device and bookkeeping, a later clock.
@@ -202,8 +214,8 @@ test('parent publish: two supervisors with the same data cost one write; a chang
 test('parent publish: 507 group_full and 409 no_data fail quietly and go out again after the spacing', async () => {
   try {
     const s = await setup();
-    await threeStudents();
-    let t = Date.now();
+    let t = noonToday();
+    await threeStudents(t);
     const opts = { fetch: s.fake.fetch, now: () => t };
     for (const [status, error] of [[507, 'group_full'], [409, 'no_data']]) {
       s.fake.inject((call) => (call.path === '/v1/parent' ? { status, error } : undefined));
