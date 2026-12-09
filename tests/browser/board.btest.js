@@ -146,7 +146,7 @@ test('createImageShare: one render in flight, stale queued renders skipped, butt
 
 // ---------- views ----------
 import * as repo from '../../js/data/repo.js';
-import { todayYmd, addDays } from '../../js/core/dates.js';
+import { todayYmd, addDays, monthOf } from '../../js/core/dates.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 
 async function withDb(fn) {
@@ -157,6 +157,14 @@ async function withDb(fn) {
     repo.closeRepo();
     await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
   }
+}
+
+// On the first day of a month «yesterday» lies in the previous one, so the month's board would show a one-day tie
+// (wrongly ordered for these checks): use the calendar whose current month also holds yesterday.
+async function calendarHoldingYesterday() {
+  const t = todayYmd();
+  const same = (cal) => JSON.stringify(monthOf(t, cal, 0)) === JSON.stringify(monthOf(addDays(t, -1), cal, 0));
+  await repo.saveSettings({ primaryCalendar: same('hijri') ? 'hijri' : 'greg', hijriOffset: 0 });
 }
 
 async function seedSmall() {
@@ -192,6 +200,7 @@ test('today view: counter, present tiles, absent list; non-session day message',
 test('honor view: participants and top tabs; empty period message', async () => {
   await withDb(async () => {
     await seedSmall();
+    await calendarHoldingYesterday();
     const { render } = await import('../../js/views/honor.js');
     const root = document.createElement('div');
     await render(root, { tab: 'participants' });

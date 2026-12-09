@@ -7,7 +7,7 @@ import { shareToWhatsApp, messageParent, askCountryCode, CHOOSE_CHAT } from '../
 import { DEFAULT_TEMPLATES } from '../../js/core/whatsapp.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
-import { todayYmd, addDays } from '../../js/core/dates.js';
+import { todayYmd, addDays, monthOf } from '../../js/core/dates.js';
 import { XLSX_MIME } from '../../js/ui/excel.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,6 +63,14 @@ async function withDb(fn) {
     repo.closeRepo();
     await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
   }
+}
+
+// On the first day of a month «yesterday» lies in the previous one, so the month's board would show a one-day tie
+// (wrongly ordered for these checks): use the calendar whose current month also holds yesterday.
+async function calendarHoldingYesterday() {
+  const t = todayYmd();
+  const same = (cal) => JSON.stringify(monthOf(t, cal, 0)) === JSON.stringify(monthOf(addDays(t, -1), cal, 0));
+  await repo.saveSettings({ primaryCalendar: same('hijri') ? 'hijri' : 'greg', hijriOffset: 0 });
 }
 
 async function seed() {
@@ -240,6 +248,7 @@ test('today view: custom group header template is used', async () => {
 test('honor view: participants and top boards send the PNG + list text', async () => {
   await withDb(async (root) => {
     await seed();
+    await calendarHoldingYesterday();
     const { render } = await import('../../js/views/honor.js');
     await render(root, { tab: 'participants' });
     // The board keeps its period for the session (an earlier test may have stepped back): return to the current one.
