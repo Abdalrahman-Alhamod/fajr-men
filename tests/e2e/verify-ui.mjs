@@ -1,6 +1,6 @@
 // Dev tool: end-to-end UI verification of the running app in headless Chromium via CDP (no deps).
 // Usage: node tests/e2e/verify-ui.mjs [baseUrl=http://127.0.0.1:8765/] [outDir]
-//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages (subset
+//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import (subset
 //   of phases), MATRIX=calendars,boundaries,shapes,cards,layout (subset of the matrix phase),
 //   CHROME_BIN (browser binary; default chromium).
 // Needs a static server for the repo (e.g. python3 tests/serve.py 8765), `chromium` and `pdftoppm` (poppler) to
@@ -61,6 +61,10 @@
 //          DB) hold every present student exactly once, none shortened with «…»; the WhatsApp text names them all;
 //          «إرسال كملف PDF» gives an A4 PDF with one page per image (pdfinfo), images ≥ 200 dpi (pdfimages), page 1
 //          rasterized for review. Screenshots: the dialog at 390 light/dark and 1280, the 100-student pages.
+//  import — the students sort select («آخر تعديل»: a just-edited student first with «عُدّل الآن»; the order
+//          kept after a reload) and the import page: step 1, then a generated xlsx set on the real file input
+//          (CDP DOM.setFileInputFiles) → the preview's summary and statuses, the mapping selects opened; the a11y
+//          audit on each state. Screenshots at 390/1280 × light/dark.
 // Prints a PASS/FAIL line per check and VERIFY:PASS / VERIFY:FAIL at the end.
 import { spawn, spawnSync } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
@@ -71,7 +75,7 @@ import { chooseLayout as pickLayout } from './picker.mjs';
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir(), 'verify-ui-'));
 mkdirSync(outDir, { recursive: true });
-const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages').split(',').map((s) => s.trim()));
+const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import').split(',').map((s) => s.trim()));
 const CHROME = process.env.CHROME_BIN || 'chromium';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -252,7 +256,7 @@ const AUDIT = `(() => {
 })()`;
 
 // ---------------------------------------------------------------- phase: sweep -----------------------------
-const ROUTES = ['#/scan', '#/students', '#/students/new', '#/students/photos', '#/student/FAJR22', '#/student/FAJR22/edit', '#/today',
+const ROUTES = ['#/scan', '#/students', '#/students/new', '#/students/import', '#/students/photos', '#/student/FAJR22', '#/student/FAJR22/edit', '#/today',
   '#/honor', '#/honor?tab=top', '#/reports', '#/cards', '#/cards?id=FAJR22', '#/settings', '#/settings?tab=sync', '#/install'];
 const CONFIGS = [
   { name: '390-light', w: 390, h: 844, dark: false },
@@ -2954,6 +2958,106 @@ async function phasePages() {
   console.log(`pages: images, PDFs and screenshots in ${dir}`);
 }
 
+// ---------------------------------------------------------------- phase: import ----------------------------
+// A sheet with every status: 3 new (one with a bad phone: a warning only), one already a student (seeded), one
+// spelling variant of an earlier row (duplicate in the file), one without a name, one empty row (ignored).
+const IMPORT_SHEET_JS = `(() => {
+  const X = globalThis.XLSX;
+  const ws = X.utils.aoa_to_sheet([
+    ['الاسم', 'الحلقة', 'هاتف ولي الأمر', 'تاريخ الميلاد'],
+    ['عبدالإله سامي النفيعي', 'حلقة أبي بكر الصديق', '0501234567', '2013-04-20'],
+    ['ماجد فواز الحربي', 'حلقة جديدة', '12', ''],
+    ['أحمد خالد الزهراني', 'حلقة عمر بن الخطاب', '', ''],
+    ['عبدالاله سامي النفيعي', '', '', ''],
+    ['', 'حلقة عمر بن الخطاب', '0509999999', ''],
+    [],
+    ['طلال نايف الشهراني', '', '', '14/2/2012'],
+  ]);
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, ws, 'الطلاب');
+  const bytes = new Uint8Array(X.write(wb, { type: 'array', bookType: 'xlsx' }));
+  let bin = ''; for (const c of bytes) bin += String.fromCharCode(c);
+  return btoa(bin);
+})()`;
+
+async function phaseImport() {
+  const dir = join(outDir, 'import');
+  mkdirSync(dir, { recursive: true });
+  const confs = [
+    { name: '390-light', w: 390, h: 844, dark: false },
+    { name: '390-dark', w: 390, h: 844, dark: true },
+    { name: '1280-light', w: 1280, h: 800, dark: false },
+    { name: '1280-dark', w: 1280, h: 800, dark: true },
+  ];
+  for (const conf of confs) {
+    const b = await launch();
+    const tag = `import ${conf.name}`;
+    try {
+      await b.viewport(conf.w, conf.h, { dark: conf.dark });
+      await b.goto(SEED_ROUTE('#/students'));
+      await b.settled();
+      // Sort «آخر تعديل»: a student edited just now comes first, with «عُدّل» and a relative time.
+      await b.evaluate(`import('/js/data/repo.js').then((m) => m.updateStudent('FAJR22', { parentPhone: '0507654321' })).then(() => true)`);
+      await b.hash('#/today');
+      await b.hash('#/students');
+      await b.evaluate(`(() => { const s = document.querySelector('#view select[data-sort]'); s.value = 'edited'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+      await sleep(400);
+      const first = await b.evaluate(`(() => { const r = document.querySelector('#view .student-row');
+        return r ? r.textContent.replace(/\\s+/g, ' ').trim() : null; })()`);
+      check(`${tag}: «آخر تعديل» puts the edited student first with «عُدّل الآن»`, !!first && first.includes('عبدالله محمد العتيبي') && first.includes('عُدّل الآن'), String(first).slice(0, 120));
+      await b.evaluate(`window.scrollTo(0, 0); document.activeElement?.blur(); true`);
+      await sleep(200);
+      await b.screenshot(join(dir, `${conf.name}-sort-edited.png`));
+      await b.goto(base + '#/students');
+      await b.settled();
+      check(`${tag}: the sort order is kept after a reload`, await b.evaluate(`document.querySelector('#view select[data-sort]')?.value === 'edited'`));
+
+      // Step 1: choose a file.
+      await b.hash('#/students/import');
+      check(`${tag}: step 1 shows «اختيار ملف» and «تنزيل نموذج»`, await b.evaluate(`!!document.querySelector('#view [data-import-choose]') && !!document.querySelector('#view [data-import-template]')`));
+      await b.screenshot(join(dir, `${conf.name}-choose.png`), { full: true });
+      let p = a11yProblems(await b.evaluate(A11Y_AUDIT));
+      check(`a11y ${tag} choose`, !p.length, p.join('; '));
+
+      // Step 2: a generated xlsx on the real file input → the preview.
+      const file = join(dir, 'طلاب.xlsx');
+      writeFileSync(file, Buffer.from(await b.evaluate(IMPORT_SHEET_JS), 'base64'));
+      await setFile(b, '#view input[data-import-file]', file);
+      const shown = await b.waitFor(`!!document.querySelector('#view [data-import-summary]')`, 8000);
+      check(`${tag}: the chosen xlsx shows a preview`, shown);
+      await sleep(300);
+      const pv = await b.evaluate(`(() => ({
+        summary: document.querySelector('#view [data-import-summary]')?.textContent.trim(),
+        rows: document.querySelectorAll('#view [data-import-row]').length,
+        confirm: document.querySelector('#view [data-import-confirm]')?.textContent.trim(),
+        map: [...document.querySelectorAll('#view .import-map-pair')].map((e) => e.textContent).join(' · '),
+      }))()`);
+      check(`${tag}: preview counts (3 new, 3 skipped, 6 rows), the confirm label and the mapping line`,
+        pv.summary === 'سيُضاف ٣ طلاب · يُتخطّى ٣' && pv.rows === 6 && pv.confirm === 'إضافة ٣ طلاب'
+        && pv.map === 'الاسم: العمود أ · الحلقة: العمود ب · هاتف ولي الأمر: العمود ج · تاريخ الميلاد: العمود د', JSON.stringify(pv));
+      await b.evaluate(`window.scrollTo(0, 0); true`);
+      await b.screenshot(join(dir, `${conf.name}-preview.png`), { full: true });
+      p = a11yProblems(await b.evaluate(A11Y_AUDIT));
+      check(`a11y ${tag} preview`, !p.length, p.join('; '));
+      const a = await b.evaluate(AUDIT);
+      check(`${tag}: preview has no overflow and no Latin digits`, a.overflow <= 1 && !a.latin.length, `overflow ${a.overflow}; ${JSON.stringify(a.latin.slice(0, 5))}`);
+
+      // The mapping selects («تغيير»).
+      await b.click('#view .import-map-toggle');
+      await sleep(200);
+      check(`${tag}: «تغيير» opens the four column selects`, await b.evaluate(`document.querySelectorAll('#view select[data-map-field]').length === 4 && !document.getElementById('import-map-fields').hidden`));
+      await b.screenshot(join(dir, `${conf.name}-preview-mapping.png`), { full: true });
+      p = a11yProblems(await b.evaluate(A11Y_AUDIT));
+      check(`a11y ${tag} preview with the mapping open`, !p.length, p.join('; '));
+      check(`${tag}: no page JS errors`, !b.errors.length, b.errors.join(' | '));
+    } catch (err) {
+      check(`${tag}: completed without exception`, false, String(err?.stack || err));
+      await b.screenshot(join(dir, `zz-failure-${conf.name}.png`)).catch(() => {});
+    } finally { await b.close(); }
+  }
+  console.log(`import: screenshots in ${dir}`);
+}
+
 // ---------------------------------------------------------------- main -------------------------------------
 console.log(`verify-ui: ${base} → ${outDir}`);
 try {
@@ -2966,6 +3070,7 @@ try {
   if (only.has('matrix')) await phaseMatrix();
   if (only.has('backdate')) await phaseBackdate();
   if (only.has('pages')) await phasePages();
+  if (only.has('import')) await phaseImport();
 } catch (err) {
   check('verify-ui completed without exception', false, String(err?.stack || err));
 }

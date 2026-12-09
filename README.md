@@ -25,6 +25,8 @@
 - **روزنامة لكل طالب** بالتقويمين الهجري (أم القرى، مع تعديل ±١) والميلادي، مع النسبة وأطول مواظبة.
 - **تقرير اليوم** و**لوحتا شرف** (المشاركون / الأكثر حضوراً) أسبوعياً أو شهرياً، لكل الطلاب أو لحلقة، كصور جاهزة للنشر.
 - **تقارير Excel** حقيقية من اليمين لليسار (ملخص، جدول الحضور، سجل).
+- **استيراد الطلاب من Excel** (xlsx أو CSV) عند البدء، مع نموذج جاهز ومعاينة لما سيُضاف وما يُتخطّى قبل الحفظ.
+- **ترتيب قائمة الطلاب**: بالاسم، أو الأحدث إضافة، أو آخر تعديل (لإعادة طباعة بطاقات من تغيّرت صورهم)، أو الأكثر والأقل حضوراً.
 - **واتساب**: إرسال الصور والتقارير إلى أي مجموعة أو محادثة، ورسائل لأولياء الأمور بقوالب قابلة للتعديل.
 - **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك (القياسية المُوصى بها ١٠ في الورقة، ومقاسات أخرى، ومقاس مخصص)، عمودية أو أفقية، مع علامات القص، أو صور عالية الدقة (ZIP).
 - **هوية المسجد**: الاسم والشعار على اللوحات والبطاقات والتقارير.
@@ -135,7 +137,7 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 **Rijal al-Fajr** («رجال الفجر», "men of Fajr") is a free, offline-first Progressive Web App that records students'
 attendance at the dawn (Fajr) prayer by scanning a QR card per student. It computes fair attendance/absence, shows a
 monthly calendar per student (Hijri Umm al-Qura and Gregorian), produces honor boards and daily reports as images,
-exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL).
+imports the student list from an Excel/CSV file, exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL).
 
 **No accounts, no build step, no npm dependencies.** Plain HTML/CSS/ES modules; the data lives in the browser's
 IndexedDB on the supervisor's device; a service worker makes it work fully offline. **Optional multi-device sync**

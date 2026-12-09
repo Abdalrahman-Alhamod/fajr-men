@@ -9,6 +9,28 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.4.0] — 2026-12-09
+
+### Added
+- **Sort the students list.** One «ترتيب» select next to the student count: «الاسم» (default), «الأحدث إضافة»,
+  «آخر تعديل», «الأكثر حضوراً» and «الأقل حضوراً» (this month's attendance, the month shown on the list). It works
+  with the search, halaqa and photo filters, and each device remembers its choice (never synced or backed up).
+- In «آخر تعديل» each row says when it changed: «عُدّل قبل …», or «تغيّرت الصورة قبل …» when the last change was the
+  photo, so the students whose cards need reprinting are at the top.
+- **Import students from Excel** (`#/students/import`): from the empty students list («استيراد من Excel») or
+  Settings → «البيانات» («استيراد طلاب من Excel»). Reads an .xlsx or a CSV file (UTF-8, UTF-16 or the Arabic Windows
+  encoding), up to 5 MB and 2000 rows; an old .xls file is refused with a request to save it as xlsx. The columns
+  (name required; halaqa, parent phone and birth date optional) are found from the header row or, without one, from
+  the data; «تغيير» lets the user pick them. «تنزيل نموذج» downloads `نموذج-الطلاب.xlsx`, a ready template.
+- The preview shows every row before anything is saved: «سيُضاف ٤٢ طالباً · يُتخطّى ٣», with chips for «جديد»,
+  «موجود مسبقاً», «مكرر في الملف» and «بلا اسم», and warnings for a phone or birth date that is dropped. «إضافة …»
+  saves all the new students in one go or none at all, through the same checks as adding one by hand (unique
+  names included); they sync like any new student. The toast «أُضيف … طالباً» offers «طباعة بطاقاتهم».
+
+### Fixed
+- Saving the student form without changing anything no longer counts as an edit: the student keeps its «آخر تعديل»
+  time, the photo is not marked as changed, and nothing is queued for sync.
+
 ## [1.3.0] — 2026-12-09
 
 ### Added
