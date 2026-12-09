@@ -16,6 +16,7 @@ import { halaqaFilter } from '../ui/period-picker.js';
 import { openSharePages } from '../ui/share-pages.js';
 import { waButton } from '../ui/whatsapp-share.js';
 import { ensureSyncedBeforeSend } from '../ui/sync-status.js';
+import { isScanner } from '../ui/sync-gate.js';
 import { listStudents, listAttendance, getSettings, setDayAttendance } from '../data/repo.js';
 import { dailyReport, planDayAttendance, byName } from '../core/attendance.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
@@ -314,13 +315,17 @@ export async function render(root, params = {}) {
       const p = pool();
       const n = p.filter((s) => checked.has(s.id)).length;
       count.textContent = `الحاضرون: ${toArabicDigits(n)} من ${toArabicDigits(p.length)}`;
-      const plan = planDayAttendance(live, records, ymd, delta(), { moveRegistration: true });
+      // A scanner cannot move a registration (a student edit): those students are not recorded, and it says so.
+      const plan = planDayAttendance(live, records, ymd, delta(), { moveRegistration: !isScanner() });
       const parts = [];
       if (plan.add.length) parts.push(`يُضاف ${toArabicDigits(plan.add.length)}`);
       if (plan.remove.length) parts.push(`يُلغى ${toArabicDigits(plan.remove.length)}`);
+      const changes = parts.length > 0;
+      if (plan.skip.length) parts.push(`لن يُسجَّل ${toArabicDigits(plan.skip.length)} (قبل تاريخ تسجيلهم)`);
       diffText.textContent = parts.length ? parts.join(' · ') : 'لا تغييرات بعد';
-      diffText.classList.toggle('has-changes', parts.length > 0);
-      saveBtn.disabled = !parts.length;
+      diffText.dataset.skip = String(plan.skip.length);
+      diffText.classList.toggle('has-changes', changes);
+      saveBtn.disabled = !changes;
       notice.hidden = plan.wasSession || !plan.add.length;
     }
     // Only what the user changed: students checked / unchecked relative to what the screen showed.
@@ -375,9 +380,10 @@ export async function render(root, params = {}) {
     async function save() {
       if (saving) return;
       const change = delta();
-      const plan = planDayAttendance(live, records, ymd, change, { moveRegistration: true });
+      const scanner = isScanner();
+      const plan = planDayAttendance(live, records, ymd, change, { moveRegistration: !scanner });
       if (!plan.add.length && !plan.remove.length) return;
-      let moveRegistration = true;
+      let moveRegistration = !scanner; // a scanner: plan.move is empty, so no move notice and no «تقديم التسجيل»
       const body = [];
       if (!plan.wasSession && plan.add.length) {
         body.push(h('p', { class: 'notice notice-warn' }, icon('alert', 18), h('span', null, NEW_SESSION)));

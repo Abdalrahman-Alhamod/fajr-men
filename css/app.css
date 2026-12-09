@@ -1833,5 +1833,4 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .invite-role-option:has(input:checked) { border-color: var(--c-accent); background: var(--c-gold-soft); }
 .invite-role-option input { inline-size: 20px; block-size: 20px; margin: 0; accent-color: var(--c-accent); flex: none; }
 .invite-role-option label { flex: 1; font-weight: 600; cursor: pointer; }
-.sync-qr[aria-busy="true"] { opacity: .35; }
 .scanner-notice { margin: 0; }

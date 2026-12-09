@@ -747,13 +747,24 @@ export function syncPanel({ onRole } = {}) {
     async function choose(next) {
       role = next;
       const mine = ++seq;
-      qr.setAttribute('aria-busy', 'true');
+      // The QR on screen joins as the previous role: hidden until the new invite arrives.
+      clearInterval(timer);
+      qr.hidden = true;
+      left.hidden = true;
+      again.hidden = true;
       try {
         const fresh = await api.createInvite({ role: next });
         if (mine !== seq) return;
         inv = fresh;
         show();
-      } catch (err) { if (mine === seq) failed(err); } finally { if (mine === seq) qr.removeAttribute('aria-busy'); }
+      } catch (err) {
+        if (mine !== seq) return;
+        failed(err);
+        qr.hidden = false;
+        left.hidden = false;
+        inv = { ...inv, expiresAt: 0 }; // never show the previous role's QR: the expired state, with «رمز جديد»
+        paint();
+      }
     }
     const qr = h('div', { class: 'sync-qr sync-qr-lg', role: 'img', 'aria-label': 'رمز الانضمام', 'data-invite-qr': '' });
     const left = h('p', { class: 'sync-countdown', 'data-countdown': '' });
@@ -772,6 +783,8 @@ export function syncPanel({ onRole } = {}) {
       left.textContent = `ينتهي بعد ${countdownText(ms)}`;
     };
     const show = () => {
+      qr.hidden = false;
+      left.hidden = false;
       qr.classList.remove('is-expired');
       qr.innerHTML = qrSvg(inv.code, 4);
       qr.querySelector('svg')?.setAttribute('aria-hidden', 'true');
@@ -783,7 +796,7 @@ export function syncPanel({ onRole } = {}) {
     again.addEventListener('click', async () => {
       again.disabled = true;
       const mine = ++seq;
-      try { const fresh = await api.createInvite({ role }); if (mine === seq) { inv = fresh; show(); } } catch (err) { failed(err); } finally { again.disabled = false; }
+      try { const fresh = await api.createInvite({ role }); if (mine === seq) { inv = fresh; show(); } } catch (err) { if (mine === seq) failed(err); } finally { again.disabled = false; }
     });
     show();
     await modal({

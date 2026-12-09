@@ -806,6 +806,8 @@ export async function render(root, params = {}) {
 
   // ---------- البيانات ----------
   function dataCard() {
+    // Read fresh: the sync tab rebuilds this card (onRole) right after a change of role, before draw() catches up.
+    const scanner = isScanner() || syncRole === 'scanner';
     const last = h('span', { class: 'last-backup' });
     lastBackupNodes.push(last);
     return h('div', { class: 'card', 'data-data-card': '' },
@@ -830,7 +832,7 @@ export async function render(root, params = {}) {
             h('span', { class: 'muted' }, 'إضافة قائمة طلاب من ملف Excel أو CSV دفعة واحدة، مع معاينة قبل الحفظ.')),
           h('a', { href: '#/students/import', class: 'btn', 'data-act': 'import' },
             icon('sheet'), h('span', null, 'استيراد'))),
-        syncRole === 'member' || syncRole === 'scanner' || scanner ? null : h('div', { class: 'data-action is-danger' },
+        syncRole === 'member' || scanner ? null : h('div', { class: 'data-action is-danger' },
           h('div', { class: 'data-action-text' },
             h('strong', null, 'تصفير الحضور'),
             h('span', { class: 'muted' }, 'يحذف كل سجلات الحضور ويُبقي الطلاب. تُحفظ نسخة احتياطية تلقائياً قبل التصفير.')),

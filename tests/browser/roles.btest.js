@@ -6,6 +6,7 @@ import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
 import { render as renderStudents } from '../../js/views/students.js';
 import { render as renderSettings } from '../../js/views/settings.js';
+import { render as renderToday } from '../../js/views/today.js';
 import { render as renderImport } from '../../js/views/student-import.js';
 import { render as renderQuickPhotos } from '../../js/views/quick-photos.js';
 import { syncPanel, _setSyncApi, TEXT } from '../../js/views/settings-sync.js';
@@ -130,6 +131,48 @@ test('roles (scan): a scanner scanning an unknown card records nothing, creates 
 test('roles (scan): with sync off or as a member an unknown card is still added', async () => {
   await withDb(async () => {
     assertEqual(await handleScanText(encodeStudentQr({ id: 'AB23CD', name: 'جديد' }), Date.now()), 'created');
+    await repo.setSyncState(stored({ ...SCANNER, role: 'member' }));
+    setSyncRole('member');
+    assertEqual(await handleScanText(encodeStudentQr({ id: 'CD45EF', name: 'جديد ٢' }), Date.now() + 1), 'created');
+    assert(await repo.getStudent('CD45EF'), 'a member adds the card');
+    assert((await repo.listOutbox()).some((e) => e.key === 'student:CD45EF'), 'and sends it');
+  });
+});
+
+test('roles (day edit): a scanner never moves a registration; those students are skipped and only days go out', async () => {
+  await withDb(async () => {
+    const today = todayYmd();
+    const late = await repo.createStudent({ name: 'متأخر', registeredOn: today });
+    const early = await repo.createStudent({ name: 'قديم', registeredOn: addDays(today, -9) });
+    await repo.setSyncState(stored(SCANNER));
+    setSyncRole('scanner');
+    const day = addDays(today, -3);
+    const res = await repo.setDayAttendance(day, { add: [late.id, early.id] }, { moveRegistration: true });
+    assertEqual([res.added, res.moved, res.skipped], [1, 0, 1]);
+    const after = await repo.getStudent(late.id);
+    assertEqual([after.registeredOn, after.updatedAt], [late.registeredOn, late.updatedAt], 'the student is unchanged');
+    assertEqual((await repo.listOutbox()).map((e) => e.key), [`day:${day}`], 'only the day');
+  });
+});
+
+test('roles (day edit screen): a scanner gets no «تقديم التسجيل»; a student registered later is said to be skipped', async () => {
+  await withDb(async (root) => {
+    const today = todayYmd();
+    const day = addDays(today, -3);
+    const late = await repo.createStudent({ name: 'متأخر', registeredOn: today });
+    const early = await repo.createStudent({ name: 'قديم', registeredOn: addDays(today, -9) });
+    await repo.markPresent(early.id, day, 'manual'); // a session day
+    await repo.setSyncState(stored(SCANNER));
+    setSyncRole('scanner');
+    await renderToday(root, { date: day, edit: '1' });
+    const box = await waitFor(() => root.querySelector(`.pick-check[value="${late.id}"]`), 'the day edit');
+    box.click();
+    const diff = root.querySelector('[data-edit-diff]');
+    await waitFor(() => diff.dataset.skip === '1', 'the skip counted');
+    assert(diff.textContent.includes('قبل تاريخ تسجيلهم'), 'the skip is explained');
+    assert(root.querySelector('[data-day-edit] .btn-primary').disabled, 'nothing to save');
+    assert(!document.querySelector('.day-move-notice'), 'no move notice');
+    assertEqual((await repo.getStudent(late.id)).registeredOn, today);
   });
 });
 
@@ -306,6 +349,34 @@ test('roles (settings): a scanner promoted to member gets every tab back without
   });
 });
 
+test('roles (settings): a member turned scanner by the sync tab never shows restore or import, not even for a moment', async () => {
+  await withDb(async (root) => {
+    const member = { ...SCANNER, role: 'member' };
+    await repo.setSyncState(stored(member));
+    const api = stubApi({ state: member });
+    _setSyncApi(api);
+    setSyncRole('member');
+    await renderSettings(root, { tab: 'data' });
+    await waitFor(() => root.querySelector('[data-sync-panel]')?.dataset.state === 'member', 'member panel');
+    assert(root.querySelector('[data-act="restore"]'), 'a member restores');
+    const seen = [];
+    const mo = new MutationObserver(() => {
+      if (isScanner() && root.querySelector('[data-act="restore"], [data-act="import"]')) seen.push('flash');
+    });
+    mo.observe(root, { childList: true, subtree: true });
+    try {
+      api.state = SCANNER;
+      await repo.setSyncState({ role: 'scanner' });
+      api.emit({ state: 'idle' }); // the panel sees the new role, redraws, and tells settings (onRole)
+      await waitFor(() => root.querySelector('[data-sync-panel]').dataset.state === 'scanner', 'scanner panel');
+      await waitFor(() => !root.querySelector('[data-settings-tab="cards"]'), 'settings redrawn');
+      await sleep(50);
+    } finally { mo.disconnect(); }
+    assertEqual(seen, [], 'no restore or import while a scanner');
+    assert(!root.querySelector('[data-act="restore"]'));
+  });
+});
+
 // ---------- invite and device list (main) ----------
 
 async function mainPanel(api, fn) {
@@ -357,6 +428,52 @@ test('roles (invite): «مشرف» by default; choosing «ماسح» creates a n
     dlg.querySelector('[data-act="invite-new"]').click();
     await waitFor(() => api.calls.length === 5);
     assertEqual(api.calls[4], ['createInvite', { role: 'scanner' }]);
+  });
+});
+
+test('roles (invite): the old QR is hidden while the new role\'s invite is on its way; a late failure is not shown', async () => {
+  let release = null;
+  let failNext = false;
+  const api = stubApi({ state: MAIN });
+  const base = api.createInvite;
+  api.createInvite = async (opts) => {
+    if (release === null) return base(opts);
+    await new Promise((r) => { const go = release; release = () => { go?.(); r(); }; });
+    if (failNext) { const e = new Error('فشل قديم'); e.code = 'other'; throw e; }
+    return base(opts);
+  };
+  await mainPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-invite"]').click();
+    const dlg = await waitFor(() => openModal()?.querySelector('[data-invite-qr] svg') && openModal(), 'invite dialog');
+    const qr = dlg.querySelector('[data-invite-qr]');
+    release = () => {};
+    const scanner = dlg.querySelector('input[name="invite-role"][value="scanner"]');
+    scanner.checked = true;
+    scanner.dispatchEvent(new Event('change', { bubbles: true }));
+    await sleep(30);
+    assert(qr.hidden, 'the member QR is not shown while the scanner invite is made');
+    const done = release;
+    release = null;
+    done();
+    await waitFor(() => !qr.hidden && qr.querySelector('svg'), 'the scanner QR');
+    // «رمز جديد» fails late, after a newer choice: no error toast for it.
+    failNext = true;
+    release = () => {};
+    const again = dlg.querySelector('[data-act="invite-new"]');
+    again.hidden = false;
+    again.click();
+    await sleep(20);
+    const late = release;
+    release = null;
+    failNext = false;
+    const member = dlg.querySelector('input[name="invite-role"][value="member"]');
+    member.checked = true;
+    member.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => !qr.hidden && api.calls.at(-1)[1].role === 'member', 'the member QR');
+    failNext = true;
+    late();
+    await sleep(50);
+    assert(![...document.querySelectorAll('.toast .toast-text')].some((t) => t.textContent === 'فشل قديم'), 'no stale error');
   });
 });
 

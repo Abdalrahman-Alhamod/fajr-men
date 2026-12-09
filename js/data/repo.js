@@ -722,7 +722,8 @@ export async function setDayAttendance(ymd, delta, { moveRegistration = false, n
       const att = t.objectStore('attendance');
       const all = await req(students.getAll());
       const day = await req(att.index('date').getAll(ymd));
-      const plan = planDayAttendance(all, day, ymd, ids, { moveRegistration });
+      // A scanner pushes days only: moving a registration is a student edit, so those students are skipped.
+      const plan = planDayAttendance(all, day, ymd, ids, { moveRegistration: moveRegistration && s.state?.role !== 'scanner' });
       const changes = plan.move.length + plan.write.length + plan.remove.length;
       const t0 = changes ? s.stamp(nowDate.getTime()) : nowDate.getTime();
       const byId = new Map(all.map((s) => [s.id, s]));
