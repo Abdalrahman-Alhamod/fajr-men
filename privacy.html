@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>سياسة الخصوصية — رجال الفجر</title>
+  <meta name="description" content="ما يحفظه تطبيق «رجال الفجر» وأين: البيانات على جوالك، والمزامنة الاختيارية مشفّرة من طرف لطرف، وصفحة ولي الأمر، وكيف تحذف كل شيء. بلا حسابات ولا إعلانات ولا تتبّع.">
+  <link rel="canonical" href="https://abdalrahman-alhamod.github.io/fajr-men/privacy.html">
+  <meta name="theme-color" content="#0B1B33">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="رجال الفجر">
+  <meta property="og:title" content="سياسة الخصوصية — رجال الفجر">
+  <meta property="og:description" content="بياناتك على جوالك، والمزامنة مشفّرة من طرف لطرف، ولا حسابات ولا إعلانات ولا تتبّع.">
+  <meta property="og:url" content="https://abdalrahman-alhamod.github.io/fajr-men/privacy.html">
+  <meta property="og:image" content="https://abdalrahman-alhamod.github.io/fajr-men/about/img/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="about/about.css">
+  <style>
+    .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
+    .toc a { display: inline-flex; min-height: 44px; align-items: center; padding: 6px 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); text-decoration: none; color: var(--text); }
+    .summary { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); list-style: none; padding: 0; margin: 0 0 1.5em; }
+    .summary li { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+    .summary strong { display: block; }
+    .lang-sep { border: 0; border-top: 1px solid var(--border); margin-block: 56px 0; }
+    [lang="en"] { font-size: 1rem; }
+    [lang="en"] .prose h2 { letter-spacing: 0; }
+    .updated { color: #D6E0EE; font-size: .98rem; margin-top: 10px; position: relative; z-index: 1; }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">انتقل إلى المحتوى</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="about/"><img src="icons/icon.svg" width="38" height="38" alt=""><span>رجال الفجر</span></a>
+      <nav class="site-nav" aria-label="روابط الموقع">
+        <a href="guides/">الأدلة</a>
+        <a class="nav-wide" href="privacy.html" aria-current="page">الخصوصية</a>
+        <a class="btn btn-primary btn-sm" href="./">افتح التطبيق</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="wrap">
+        <span class="eyebrow">الخصوصية · Privacy</span>
+        <h1>سياسة الخصوصية</h1>
+        <p>«رجال الفجر» يحفظ بيانات المسجد على جوال المشرف. لا حسابات، ولا إعلانات، ولا تتبّع.</p>
+        <p class="updated">آخر تحديث: ١٠ ديسمبر ٢٠٢٦ · <a href="#english" style="color: var(--gold)">English version below</a></p>
+      </div>
+    </section>
+
+    <div class="section">
+      <div class="wrap prose">
+        <ul class="toc" aria-label="أقسام الصفحة">
+          <li><a href="#device">على جهازك</a></li>
+          <li><a href="#files">الملفات</a></li>
+          <li><a href="#sync">المزامنة</a></li>
+          <li><a href="#parent">صفحة ولي الأمر</a></li>
+          <li><a href="#never">ما لا نفعله</a></li>
+          <li><a href="#delete">حذف كل شيء</a></li>
+          <li><a href="#contact">التواصل</a></li>
+        </ul>
+
+        <h2 id="summary">باختصار</h2>
+        <ul class="summary">
+          <li><strong>على جوالك</strong>بيانات المسجد محفوظة في متصفح جوال المشرف، ولا تخرج منه دون المزامنة أو ضغطة منك.</li>
+          <li><strong>المزامنة اختيارية ومشفّرة</strong>تُشفَّر على الجوال قبل رفعها، فلا يقرؤها الخادم ولا صاحبه.</li>
+          <li><strong>صفحة ولي الأمر</strong>من يحمل البطاقة يرى حضور الطالب، ولا أحد غيره.</li>
+          <li><strong>لا حسابات ولا إعلانات</strong>ولا أداة قياس أو تتبّع في التطبيق، ولا ملفات تعريف ارتباط (كوكيز).</li>
+        </ul>
+
+        <h2 id="device">١. ما يُحفظ على جهازك</h2>
+        <p>يحفظ التطبيق بياناته في ذاكرة المتصفح على الجهاز نفسه (IndexedDB)، ولا يحتاج إلى حساب:</p>
+        <ul>
+          <li><strong>الطلاب:</strong> الاسم، والحلقة، وجوال ولي الأمر، وتاريخ الميلاد، وتاريخ التسجيل، والصورة. كلها اختيارية إلا الاسم.</li>
+          <li><strong>الحضور:</strong> من حضر في كل يوم، ووقت تسجيله.</li>
+          <li><strong>إعدادات المسجد:</strong> الاسم والشعار، والحلقات، والتقويم، وقوالب الرسائل، وروابط ظهر البطاقة، وخيارات المنشورات.</li>
+          <li><strong>المزامنة إن فعّلتها:</strong> مفتاح التشفير الخاص بالمسجد، ورمز هذا الجهاز، وما ينتظر الرفع.</li>
+        </ul>
+        <p>ويحفظ المتصفح أيضاً تفضيلات صغيرة لهذا الجهاز (مثل المظهر الفاتح أو الداكن) في localStorage، وملفات التطبيق نفسها ليعمل دون إنترنت.</p>
+        <p>لا يرسل التطبيق شيئاً من هذا إلى أي جهة إلا في حالتين: إذا فعّلت المزامنة (القسم ٣)، أو إذا ضغطت أنت زر الإرسال أو المشاركة.</p>
+
+        <h2 id="files">٢. النسخ الاحتياطية والتقارير: ملفات تحتفظ بها أنت</h2>
+        <ul>
+          <li><strong>النسخة الاحتياطية</strong> («نسخة احتياطية الآن») ملف واحد على جهازك فيه الطلاب وصورهم والحضور والإعدادات. أنت تختار أين تحفظه. <strong>الملف غير مشفّر</strong>، فاحفظه حيث تحفظ أوراق المسجد المهمة. ولا يحتوي على أسرار المزامنة (مفتاح المسجد ورمز الجهاز ورمز الاسترداد).</li>
+          <li><strong>التقارير والصور وملفات PDF وExcel</strong> تُصنع على الجهاز، ولا تخرج منه إلا حين تشاركها.</li>
+          <li><strong>واتساب:</strong> التطبيق يجهّز الصور والنص، وأنت تختار المحادثة وتضغط إرسال. لا يرسل شيئاً تلقائياً.</li>
+        </ul>
+
+        <h2 id="sync">٣. المزامنة الاختيارية</h2>
+        <p>إن فعّل المسجد المزامنة لتصبح البيانات واحدة على جوالات المشرفين، تمرّ البيانات بخادم صغير يعمل على Cloudflare Workers (خادم المشروع، أو خادم يشغّله المسجد بنفسه).</p>
+        <p><strong>قبل أن تغادر البيانات الجوال تُشفَّر عليه</strong> (AES-GCM بمفتاح لا يوجد إلا في جوالات المسجد ورمز الانضمام ورمز الاسترداد). حتى معرّفات السجلات تُحوَّل إلى رموز لا تدل على طالب ولا تاريخ.</p>
+        <table>
+          <thead><tr><th scope="col">ما يراه الخادم</th><th scope="col">ما لا يراه</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>
+                <ul>
+                  <li>معرّف عشوائي للمسجد، ومعرّفات مبهمة للسجلات، ونوع كل سجل (طالب، يوم، صورة، إعداد)، وحجمه، ووقت رفعه.</li>
+                  <li>البيانات المشفّرة نفسها.</li>
+                  <li>أسماء الأجهزة كما تكتبها (مثل «جوال المشرف ١») ونوعها (رئيسي، مشرف، ماسح)، ووقت انضمامها، وآخر ظهور لها (مرة في الساعة تقريباً).</li>
+                  <li>بصمة (hash) لرمز كل جهاز ولرمز الاسترداد، لا الرموز نفسها.</li>
+                  <li>عنوان IP لكل طلب.</li>
+                </ul>
+              </td>
+              <td>
+                <ul>
+                  <li>أسماء الطلاب.</li>
+                  <li>أرقام أولياء الأمور.</li>
+                  <li>الصور والشعار.</li>
+                  <li>الحضور والتواريخ.</li>
+                  <li>إعدادات المسجد ونصوص الرسائل.</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p><strong>عنوان IP</strong> يُستعمل للحماية من الإساءة فقط: يُعدّ به إنشاء المزامنات (في اليوم) ومحاولات الانضمام (في الساعة)، ويُحذف العدّاد بعد انتهاء مدته، أي خلال يوم على الأكثر. وقراءات صفحة ولي الأمر تُعدّ في ذاكرة الخادم المؤقتة دون حفظ. وتحتفظ Cloudflare، بصفتها مشغّل المنصة، بسجلات الطلبات وفق سياستها.</p>
+        <p><strong>مدة الحفظ:</strong> يبقى أحدث إصدار من كل سجل مشفّر ما دامت مزامنة المسجد قائمة. حين يحذف الجهاز الرئيسي المزامنة تُحذف السجلات وصفحات أولياء الأمور فوراً، وتُمسح أسماء الأجهزة، وتُحذف بقية آثارها خلال ٣٠ يوماً. ويحذف الخادم تلقائياً كل مزامنة لم يُرفع إليها شيء خلال ٧ أيام، وكل مزامنة لم تُستعمل نحو ١٨ شهراً. الجهاز الذي يخرج أو يُزال يبقى اسمه في قائمة الأجهزة ما دامت المزامنة قائمة؛ فاختر للأجهزة أسماء عامة لا أسماء أشخاص.</p>
+        <p>دون المزامنة لا يتصل التطبيق بهذا الخادم أبداً.</p>
+
+        <h2 id="parent">٤. صفحة ولي الأمر</h2>
+        <p>مع المزامنة يمكن أن يحمل ظهر بطاقة كل طالب رمزاً يفتح «صفحة ولي الأمر»: صفحة للقراءة فقط فيها اسم الطالب وحلقته، وحضوره في الشهر الحالي والسابق، ولوحة الشرف للشهر (الأسماء وعدد الأيام). لا تظهر فيها أرقام هواتف ولا صور.</p>
+        <ul>
+          <li>ترفع أجهزة المشرفين لكل طالب نسخة <strong>مشفّرة بمفتاح خاص بذلك الطالب</strong>، ولا يوجد هذا المفتاح إلا في الرمز المطبوع على البطاقة. الجزء الذي يحمل المفتاح في الرابط لا يُرسل إلى أي خادم، فلا يقرأ الخادم الصفحة.</li>
+          <li><strong>من يحمل البطاقة يرى حضور الطالب:</strong> ولي الأمر، أو أي شخص صوّر ظهرها أو وصلته صورتها. لا تنشروا صور ظهر البطاقات.</li>
+          <li><strong>لا يمكن سحب رمز مطبوع دون إعادة الطباعة:</strong> إيقاف «رمز ولي الأمر على ظهر البطاقة» يمنع طباعته من جديد فقط، والبطاقات المطبوعة تبقى تعمل ما دامت مزامنة المسجد قائمة. لإبطال كل الرموز احذفوا مزامنة المسجد، ثم أنشئوا مزامنة جديدة واطبعوا ظهور البطاقات من جديد.</li>
+          <li><strong>الطالب المحذوف</strong> تبقى صفحته على آخر ما رُفع لها حتى تُحذف مزامنة المسجد.</li>
+          <li>يحفظ جوال ولي الأمر آخر نسخة فتحها (مشفّرة كما هي) ليعرضها دون إنترنت.</li>
+        </ul>
+
+        <h2 id="never">٥. ما لا نفعله</h2>
+        <ul>
+          <li>لا إعلانات.</li>
+          <li>لا أداة قياس أو تحليلات أو تتبّع في التطبيق، ولا في صفحات التعريف والأدلة هذه.</li>
+          <li>لا ملفات تعريف ارتباط (كوكيز).</li>
+          <li>لا حسابات ولا كلمات مرور ولا بريد إلكتروني.</li>
+          <li>لا بيع ولا مشاركة لأي بيانات مع أي جهة.</li>
+          <li>الخطوط والمكتبات محفوظة داخل التطبيق نفسه، فلا يُحمَّل شيء من مواقع أخرى.</li>
+        </ul>
+        <p>جهات تقنية يمرّ بها التطبيق: <strong>GitHub Pages</strong> يستضيف ملفات التطبيق وهذه الصفحات، و<strong>Cloudflare</strong> تشغّل خادم المزامنة الاختيارية، و<strong>واتساب</strong> حين تختار أنت المشاركة. لكل منها سياسة خصوصية خاصة بها، وقد تسجّل عنوان IP لمن يزورها.</p>
+        <p>الشيفرة كلها منشورة ومفتوحة المصدر على <a href="https://github.com/Abdalrahman-Alhamod/fajr-men" rel="noopener">GitHub</a>، فيمكن لأي جهة التحقق مما في هذه الصفحة.</p>
+
+        <h2 id="delete">٦. كيف تحذف كل شيء</h2>
+        <ol>
+          <li><strong>إن كانت المزامنة مفعّلة:</strong> على الجهاز الرئيسي: الإعدادات ← المزامنة ← «خيارات متقدمة» ← <strong>«حذف مزامنة المسجد»</strong>. تُحذف النسخة المشفّرة وصفحات أولياء الأمور من الخادم، وتتوقف المزامنة على كل الجوالات. ولإخراج جوال واحد فقط: «الخروج من المزامنة».</li>
+          <li><strong>امسح بيانات الموقع على كل جوال:</strong>
+            <ul>
+              <li>أندرويد (Chrome): الإعدادات ← إعدادات الموقع ← كل المواقع ← <span class="ltr">abdalrahman-alhamod.github.io</span> ← «محو البيانات وإعادة ضبط الأذونات»، ثم احذف أيقونة التطبيق.</li>
+              <li>آيفون: احذف أيقونة التطبيق من الشاشة الرئيسية، ثم الإعدادات ← Safari ← متقدّم ← بيانات مواقع الويب ← احذف <span class="ltr">abdalrahman-alhamod.github.io</span>.</li>
+              <li>اللابتوب (Chrome أو Edge): رمز القفل بجانب العنوان ← إعدادات الموقع ← «محو البيانات».</li>
+            </ul>
+          </li>
+          <li><strong>احذف ملفات النسخ الاحتياطية</strong> والتقارير التي حفظتها أو أرسلتها بنفسك.</li>
+        </ol>
+        <div class="note"><p>مسح بيانات الموقع لا رجعة فيه: إن لم تكن عندك نسخة احتياطية فلن تعود البيانات.</p></div>
+        <p>ولحذف طالب واحد: صفحة الطالب ← «حذف». يُحذف مع سجلاته من الجهاز ومن جوالات المزامنة (وتبقى صفحة ولي الأمر الخاصة به كما في القسم ٤).</p>
+
+        <h2 id="children">٧. الأطفال</h2>
+        <p>يستعمل التطبيقَ المشرفون، لا الطلاب. البيانات يدخلها المشرف بإذن أهل الطلاب وإدارة المسجد، ويقرر المسجد ما يُدخَل (الصور وأرقام الهواتف اختيارية). وولي الأمر يرى صفحة ابنه فقط.</p>
+
+        <h2 id="contact">٨. التواصل والتغييرات</h2>
+        <p>للأسئلة والملاحظات: افتح بلاغاً في <a href="https://github.com/Abdalrahman-Alhamod/fajr-men/issues" rel="noopener">GitHub Issues</a>، <strong>دون أسماء الطلاب أو أرقامهم</strong>. وللثغرات الأمنية اتبع <a href="https://github.com/Abdalrahman-Alhamod/fajr-men/blob/main/SECURITY.md" rel="noopener">سياسة الأمان</a>.</p>
+        <p>إذا تغيّر شيء في هذه السياسة يُحدَّث تاريخ «آخر تحديث» أعلى الصفحة، وتبقى التغييرات ظاهرة في سجل المستودع.</p>
+      </div>
+    </div>
+
+    <hr class="lang-sep">
+
+    <div class="section" id="english" lang="en" dir="ltr">
+      <div class="wrap prose">
+        <h2 style="margin-top: 0">Privacy policy (English)</h2>
+        <p class="muted">Last updated: 10 December 2026. «رجال الفجر» (Fajr Men) keeps a mosque's data on the supervisor's phone. No accounts, no ads, no tracking.</p>
+
+        <h3>1. What is stored on your device</h3>
+        <p>The app stores its data in the browser on the device itself (IndexedDB), without any account: students (name, halaqa, parent's phone, birth date, registration date, photo; all optional except the name), attendance (who attended each day and when), the mosque's settings (name, logo, halaqas, calendar, message templates, card-back links, post options) and, if sync is on, the group's encryption key, this device's token and the outgoing queue. The browser also keeps small preferences of this device (such as the light or dark theme) in localStorage and the app's own files for offline use. Nothing leaves the device unless you turn on sync (section 3) or press a send or share button.</p>
+
+        <h3>2. Backups and reports are files you keep</h3>
+        <p>A backup («نسخة احتياطية الآن») is one file on your device with the students, their photos, attendance and settings; you choose where to keep it. <strong>It is not encrypted</strong>, so keep it as you would the mosque's records. It never contains the sync secrets (group key, device token, recovery code). Reports, images, PDF and Excel files are made on the device and leave it only when you share them. For WhatsApp the app prepares the images and text; you pick the chat and press send. Nothing is sent automatically.</p>
+
+        <h3>3. Optional sync</h3>
+        <p>When a mosque turns on sync, its phones exchange records through a small server on Cloudflare Workers (the project's server, or one the mosque runs itself). <strong>Records are encrypted on the phone before they leave it</strong> (AES-GCM, with a key that exists only on the mosque's phones and in the invite and recovery codes). Record ids are keyed hashes, so the server cannot tell which student or date a record belongs to.</p>
+        <ul>
+          <li><strong>The server sees:</strong> a random group id; opaque record ids, each record's kind (student, day, photo, setting), size and upload time; the ciphertext; device names as typed and their roles, join time and last-seen time (about hourly); hashes of the device tokens and of the recovery secret (not the secrets); and the IP address of each request.</li>
+          <li><strong>The server cannot see:</strong> student names, parents' phone numbers, photos or the logo, attendance or dates, settings or message texts.</li>
+          <li><strong>IP addresses</strong> are used only against abuse: group creation is counted per IP per day and join attempts per IP per hour; each counter is deleted when its window ends (within a day at most). Parent-page reads are counted in the server's memory only. Cloudflare, as the platform operator, keeps request logs under its own policy.</li>
+          <li><strong>Retention:</strong> the latest version of each encrypted record is kept while the group exists. When the main device deletes the group, its records and parent pages are deleted at once, device names are erased and the remaining traces are purged within 30 days. The server also deletes groups that never uploaded anything within 7 days and groups unused for about 18 months. A device that leaves or is removed stays listed by name while the group exists, so give devices generic names, not people's names.</li>
+        </ul>
+        <p>Without sync the app never contacts this server.</p>
+
+        <h3>4. The parent page</h3>
+        <p>With sync, each card's back can carry a QR code that opens a read-only page: the student's name and halaqa, attendance for this month and last, and the month's honor board (names and day counts). It shows no phone numbers and no photos.</p>
+        <ul>
+          <li>Supervisors' phones upload one snapshot per student, <strong>encrypted with that student's own key</strong>, which exists only in the printed QR. The part of the link that carries the key is never sent to any server, so the server cannot read the page.</li>
+          <li><strong>Anyone holding the card can view the student's attendance</strong>: the parent, or anyone who photographed its back or received such a photo. Do not post photos of card backs.</li>
+          <li><strong>There is no revocation without reprinting:</strong> turning the parent QR option off only stops printing it; printed cards keep working while the group exists. To invalidate every code, delete the group, create a new one and reprint the card backs.</li>
+          <li><strong>A deleted student's page</strong> keeps its last snapshot until the group is deleted.</li>
+          <li>The parent's phone keeps the last page it opened (still encrypted) to show it offline.</li>
+        </ul>
+
+        <h3>5. What we never do</h3>
+        <p>No ads. No analytics, telemetry or trackers in the app, nor on these about and guide pages. No cookies. No accounts, passwords or e-mail. No selling or sharing of data with anyone. Fonts and libraries ship inside the app; nothing is loaded from other sites. Third parties involved: <strong>GitHub Pages</strong> hosts the app and these pages, <strong>Cloudflare</strong> runs the optional sync server, and <strong>WhatsApp</strong> when you choose to share; each has its own privacy policy and may log the IP address of visitors. The full source code is public on <a href="https://github.com/Abdalrahman-Alhamod/fajr-men" rel="noopener">GitHub</a>, so anyone can verify this page.</p>
+
+        <h3>6. How to delete everything</h3>
+        <ol>
+          <li><strong>If sync is on:</strong> on the main device, Settings → Sync → «خيارات متقدمة» → <strong>«حذف مزامنة المسجد»</strong> (delete the group). The encrypted copy and the parent pages are deleted from the server and sync stops on every phone. To take only one phone out: «الخروج من المزامنة» (leave).</li>
+          <li><strong>Clear the site's data on each device:</strong> Android Chrome: Settings → Site settings → All sites → abdalrahman-alhamod.github.io → Clear &amp; reset, then remove the app icon. iPhone: remove the app icon from the home screen, then Settings → Safari → Advanced → Website Data → delete abdalrahman-alhamod.github.io. Laptop (Chrome or Edge): the lock icon next to the address → Site settings → Clear data.</li>
+          <li><strong>Delete any backup files</strong> and reports you saved or sent yourself.</li>
+        </ol>
+        <p>Clearing site data cannot be undone: without a backup the data is gone. To delete one student: the student's page → «حذف»; it is removed with its records from the device and the synced phones (its parent page stays as described in section 4).</p>
+
+        <h3>7. Children</h3>
+        <p>The app is used by supervisors, not by students. Supervisors enter data with the consent of the students' families and the mosque's administration, and the mosque decides what to enter (photos and phone numbers are optional). A parent sees only their own child's page.</p>
+
+        <h3>8. Contact and changes</h3>
+        <p>Questions and feedback: open an issue on <a href="https://github.com/Abdalrahman-Alhamod/fajr-men/issues" rel="noopener">GitHub Issues</a>, <strong>without students' names or numbers</strong>. For security issues, follow the <a href="https://github.com/Abdalrahman-Alhamod/fajr-men/blob/main/SECURITY.md" rel="noopener">security policy</a>. When this policy changes, the "last updated" date changes and the history stays visible in the repository.</p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-note" style="margin-top: 0; border-top: 0; padding-top: 0">
+        <span><a href="about/">رجال الفجر</a> · <a href="guides/">الأدلة</a> · <a href="https://github.com/Abdalrahman-Alhamod/fajr-men" rel="noopener">GitHub</a> · الإصدار <span class="ltr"><span data-app-version>1.5.0</span></span></span>
+        <span>مجاني ومفتوح المصدر بترخيص MIT</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

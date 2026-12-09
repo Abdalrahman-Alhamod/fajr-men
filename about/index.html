@@ -1,0 +1,405 @@
+<!doctype html>
+<!-- TODO(owner): put the YouTube link of the one-minute video and the channel links in SITE below. An empty value
+     hides its button or link; nothing else on the site needs filling. -->
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <script>
+    window.SITE = {
+      youtubeIntro: '',     // «شاهد كيف يعمل (دقيقة)», e.g. 'https://www.youtube.com/watch?v=…'
+      facebook: '',         // the Facebook page, e.g. 'https://www.facebook.com/…'
+      whatsappChannel: '',  // the WhatsApp channel, e.g. 'https://whatsapp.com/channel/…'
+    };
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>رجال الفجر — سجّل حضور الفجر بمسح بطاقة</title>
+  <meta name="description" content="تطبيق مجاني يسجّل حضور الشباب لصلاة الفجر بمسح بطاقة، ويصنع لوحات الشرف والتقارير لواتساب، ويعمل دون إنترنت. بلا حسابات ولا إعلانات، وبياناتك على جوالك.">
+  <link rel="canonical" href="https://abdalrahman-alhamod.github.io/fajr-men/about/">
+  <meta name="theme-color" content="#0B1B33">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="رجال الفجر">
+  <meta property="og:locale" content="ar_AR">
+  <meta property="og:title" content="رجال الفجر — سجّل حضور الفجر بمسح بطاقة">
+  <meta property="og:description" content="تطبيق مجاني يسجّل حضور الشباب لصلاة الفجر بمسح بطاقة، ويصنع لوحات الشرف والتقارير لواتساب، ويعمل دون إنترنت.">
+  <meta property="og:url" content="https://abdalrahman-alhamod.github.io/fajr-men/about/">
+  <meta property="og:image" content="https://abdalrahman-alhamod.github.io/fajr-men/about/img/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="شعار رجال الفجر وجوال يعرض تقرير اليوم">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="رجال الفجر — سجّل حضور الفجر بمسح بطاقة">
+  <meta name="twitter:description" content="مجاني، ويعمل دون إنترنت، وبياناتك على جوالك. بلا حسابات ولا إعلانات.">
+  <meta name="twitter:image" content="https://abdalrahman-alhamod.github.io/fajr-men/about/img/og.png">
+  <meta name="twitter:image:alt" content="شعار رجال الفجر وجوال يعرض تقرير اليوم">
+
+  <link rel="preload" href="../fonts/plex-arabic-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="about.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "رجال الفجر",
+    "alternateName": "Fajr Men",
+    "description": "تطبيق مجاني يسجّل حضور الشباب لصلاة الفجر بمسح بطاقة، ويصنع لوحات الشرف والتقارير لواتساب، ويعمل دون إنترنت.",
+    "url": "https://abdalrahman-alhamod.github.io/fajr-men/",
+    "applicationCategory": "EducationalApplication",
+    "operatingSystem": "Android, iOS, iPadOS, Windows, macOS, Linux, Web",
+    "browserRequirements": "iOS 15.4 or later, or a current Chrome, Edge, Firefox or Samsung Internet",
+    "inLanguage": "ar",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "license": "https://opensource.org/licenses/MIT",
+    "softwareVersion": "1.5.0",
+    "image": "https://abdalrahman-alhamod.github.io/fajr-men/about/img/og.png",
+    "screenshot": "https://abdalrahman-alhamod.github.io/fajr-men/about/img/today-light.webp",
+    "sameAs": ["https://github.com/Abdalrahman-Alhamod/fajr-men"]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">انتقل إلى المحتوى</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="../icons/icon.svg" width="38" height="38" alt=""><span>رجال الفجر</span></a>
+      <nav class="site-nav" aria-label="روابط الموقع">
+        <a href="../guides/">الأدلة</a>
+        <a class="nav-wide" href="../privacy.html">الخصوصية</a>
+        <a class="btn btn-primary btn-sm" href="../">افتح التطبيق</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 1. Hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <div class="hero-text">
+          <p class="hero-tagline">رجال الفجر — حضورٌ يُحفَظ، وهمّةٌ تُكافأ</p>
+          <h1 id="hero-title">سجّل حضور الفجر <em>بمسح بطاقة</em></h1>
+          <p class="hero-lead">تطبيق مجاني يسجّل حضور الشباب لصلاة الفجر بمسح بطاقة، ويصنع لوحات الشرف والتقارير لواتساب، ويعمل دون إنترنت.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="../">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7 12h10"/></svg>
+              افتح التطبيق مجاناً
+            </a>
+            <a class="btn btn-ghost" data-site="youtubeIntro" hidden rel="noopener">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M10 8.5v7l5.5-3.5z"/></svg>
+              شاهد كيف يعمل (دقيقة)
+            </a>
+          </div>
+          <ul class="hero-points">
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>أندرويد وآيفون واللابتوب</li>
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>بلا حسابات</li>
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>مفتوح المصدر</li>
+          </ul>
+        </div>
+        <div class="hero-phone">
+          <div class="phone">
+            <video autoplay muted loop playsinline preload="metadata" width="360" height="780"
+              poster="img/scan-demo.webp" aria-label="مسح ثلاث بطاقات عند الباب: يظهر الأخضر واسم كل طالب ويزيد عدد الحاضرين">
+              <source src="img/scan-demo.mp4" type="video/mp4">
+            </video>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Three cards -->
+    <section class="section" aria-labelledby="why-title">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow">لماذا «رجال الفجر»؟</span>
+          <h2 id="why-title">صُنع لمهمة واحدة: برنامج الفجر في مسجدك</h2>
+        </div>
+        <div class="pillars">
+          <article class="pillar">
+            <div class="pillar-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 13.5h6L10 21l9-11.5h-6L13 3"/></svg></div>
+            <h3>سريع عند الباب</h3>
+            <p>لا لمس للشاشة بين طالب وآخر.</p>
+            <ul>
+              <li>أخضر وصوت واهتزاز عند كل مسح.</li>
+              <li>أصفر لمن سُجّل اليوم من قبل، فلا يتكرر.</li>
+              <li>فلاش للإضاءة الخافتة، و«تسجيل يدوي» لمن نسي بطاقته.</li>
+            </ul>
+          </article>
+          <article class="pillar">
+            <div class="pillar-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v6a4 4 0 0 1-8 0V4M8 6H5a1 1 0 0 0-1 1 3 3 0 0 0 3 3h1M16 6h3a1 1 0 0 1 1 1 3 3 0 0 1-3 3h-1M12 14v3M8.5 20h7M9.5 17h5v3h-5z"/></svg></div>
+            <h3>عادل ومحفِّز</h3>
+            <p>لا يُحسب على أحد غياب ظالم، وكل مواظب يُرى.</p>
+            <ul>
+              <li>الغياب في الأيام التي فُتح فيها التحضير فقط، وبعد تاريخ تسجيل الطالب.</li>
+              <li>روزنامة لكل طالب بالهجري والميلادي، و«أطول مواظبة».</li>
+              <li>لوحتا شرف أسبوعية وشهرية، صور جاهزة بشعار المسجد.</li>
+            </ul>
+          </article>
+          <article class="pillar">
+            <div class="pillar-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3M9 12l2 2 4-4"/></svg></div>
+            <h3>آمن ومجاني</h3>
+            <p>بياناتك على جوالك، ولا حسابات ولا إعلانات.</p>
+            <ul>
+              <li>مجاني ومفتوح المصدر بترخيص MIT.</li>
+              <li>لا أداة تتبّع في التطبيق.</li>
+              <li>المزامنة اختيارية ومشفّرة من طرف لطرف، ونسخة احتياطية بتذكير أسبوعي.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. A day in the programme -->
+    <section class="section section-alt" aria-labelledby="day-title">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow">يوم في البرنامج</span>
+          <h2 id="day-title">من باب المسجد إلى جوال ولي الأمر</h2>
+          <p>الصور من بيانات تجريبية بأسماء غير حقيقية.</p>
+        </div>
+        <ol class="day">
+          <li>
+            <div class="shot-frame">
+              <img src="img/scan-dark.webp" width="520" height="1125" loading="lazy" decoding="async"
+                alt="شاشة المسح: بطاقة أمام الكاميرا، وشريط أخضر «تم تسجيل حضور…»، وحضر اليوم ١٨">
+            </div>
+            <span class="day-time"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5"/></svg>عند الباب</span>
+            <h3>امسح وانتهى</h3>
+            <p>يمرّ الشباب ببطاقاتهم أمام الجوال. أخضر وصوت يعني سُجّل، دون ضغط أي زر.</p>
+          </li>
+          <li>
+            <div class="shot-frame">
+              <picture>
+                <source srcset="img/today-dark.webp" media="screen and (prefers-color-scheme: dark)">
+                <img src="img/today-light.webp" width="520" height="1125" loading="lazy" decoding="async"
+                  alt="تقرير اليوم: حضر ١٧ من ٢٥، وزرّا «إرسال عبر واتساب» و«مشاركة»، ثم الحاضرون">
+              </picture>
+            </div>
+            <span class="day-time"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 18a5 5 0 0 0-10 0M12 2v7M4.2 10.2l1.4 1.4M2 18h2M20 18h2M18.4 11.6l1.4-1.4M22 22H2M8 6l4-4 4 4"/></svg>بعد الصلاة</span>
+            <h3>تقرير اليوم جاهز</h3>
+            <p>صور بشعار المسجد لمجموعة الحلقة في واتساب. أسماء الحاضرين، وعدد الغائبين دون أسمائهم.</p>
+          </li>
+          <li>
+            <div class="shot-frame">
+              <picture>
+                <source srcset="img/honor-top-dark.webp" media="screen and (prefers-color-scheme: dark)">
+                <img src="img/honor-top-light.webp" width="520" height="1125" loading="lazy" decoding="async"
+                  alt="لوحة الشرف «الأكثر حضوراً» لهذا الشهر، بالأسماء وعدد الأيام">
+              </picture>
+            </div>
+            <span class="day-time"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M16 3v4M8 3v4M4 10h16M9 14.5l2 2 4-4"/></svg>نهاية الأسبوع أو الشهر</span>
+            <h3>لوحة الشرف</h3>
+            <p>«المشاركون» و«الأكثر حضوراً»، تُنشر وتُطبع وتُعلَّق في المسجد، وتقرير Excel لكل حلقة.</p>
+          </li>
+          <li>
+            <div class="shot-frame">
+              <picture>
+                <source srcset="img/parent-dark.webp" media="screen and (prefers-color-scheme: dark)">
+                <img src="img/parent-light.webp" width="520" height="1125" loading="lazy" decoding="async"
+                  alt="صفحة ولي الأمر: اسم الطالب وحلقته، وروزنامة الشهر بالحاضر والغائب، ولوحة الشرف">
+              </picture>
+            </div>
+            <span class="day-time"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M11 18h2"/></svg>ولي الأمر</span>
+            <h3>يطمئن على ابنه</h3>
+            <p>يمسح ظهر البطاقة بكاميرا جواله، فيرى حضور هذا الشهر والشهر الماضي ولوحة الشرف.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 4. Start in three steps -->
+    <section class="section" aria-labelledby="start-title">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow">ابدأ في ٣ خطوات</span>
+          <h2 id="start-title">جاهز قبل فجر الغد</h2>
+          <p>في أول فتح يأخذك «تجهيز البرنامج» خطوة خطوة، وكل خطوة تُعلَّم وحدها حين تنتهي.</p>
+        </div>
+        <ol class="steps">
+          <li>
+            <span class="step-num" aria-hidden="true">١</span>
+            <div>
+              <h3>افتح الرابط وثبّته</h3>
+              <p>في Chrome على أندرويد أو Safari على آيفون، ثم «إضافة إلى الشاشة الرئيسية». لا حساب ولا تسجيل.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">٢</span>
+            <div>
+              <h3>جهّز البرنامج</h3>
+              <p>اسم المسجد وشعاره، ثم الطلاب «استيراد من Excel» أو واحداً واحداً، ثم اطبع البطاقات: ١٠ في ورقة A4.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">٣</span>
+            <div>
+              <h3>امسح عند الباب</h3>
+              <p>يفتح التطبيق على الكاميرا. وبعد الصلاة: «اليوم» ثم «إرسال عبر واتساب».</p>
+            </div>
+          </li>
+        </ol>
+        <a class="btn btn-soft" href="../guides/mosque.html">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M14 3v5h5M8.5 12.5h7M8.5 16h5"/></svg>
+          دليل المسجد: من الصفر إلى أول فجر
+        </a>
+      </div>
+    </section>
+
+    <!-- 5. For parents -->
+    <section class="section section-alt" aria-labelledby="parents-title">
+      <div class="wrap split">
+        <div>
+          <span class="eyebrow">لأولياء الأمور</span>
+          <h2 id="parents-title">امسح ظهر بطاقة ابنك، وتابع حضوره</h2>
+          <p>على ظهر بطاقة كل طالب رمز خاص به. يوجّه ولي الأمر كاميرا جواله إليه، فتفتح «صفحة ولي الأمر».</p>
+          <ul class="checks">
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>لا تطبيق ولا حساب: كاميرا الجوال تكفي.</span></li>
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>حضور هذا الشهر والشهر الماضي، ولوحة الشرف.</span></li>
+            <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>لا تظهر في الصفحة أرقام هواتف ولا صور.</span></li>
+          </ul>
+          <p class="muted">الصفحة متاحة إذا فعّل المسجد المزامنة. ومن يحمل البطاقة يرى حضور الطالب، فلا تُنشر صورة ظهرها.</p>
+          <a class="btn btn-soft" href="../guides/parent.html">دليل ولي الأمر</a>
+        </div>
+        <div class="shot-frame">
+          <picture>
+            <source srcset="img/parent-dark.webp" media="screen and (prefers-color-scheme: dark)">
+            <img src="img/parent-light.webp" width="520" height="1125" loading="lazy" decoding="async"
+              alt="صفحة ولي الأمر على الجوال: الحضور ١٤ من ٢٠ يوماً، وأطول سلسلة ٩ أيام">
+          </picture>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Privacy -->
+    <section class="section privacy-band" aria-labelledby="privacy-title">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow" style="color: var(--gold)">الخصوصية</span>
+          <h2 id="privacy-title">بيانات المسجد عند المسجد</h2>
+          <p>لا يُرسل التطبيق شيئاً إلا إذا فعّلت المزامنة أو ضغطت أنت زر الإرسال.</p>
+        </div>
+        <ul class="privacy-items">
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M5 20a7 7 0 0 1 14 0M4 4l16 16"/></svg>لا حسابات</li>
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M5.6 5.6l12.8 12.8"/></svg>لا إعلانات</li>
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M11 18h2"/></svg>بياناتك على جوالك</li>
+          <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5zM12 15v2"/></svg>المزامنة مشفّرة من طرف لطرف</li>
+        </ul>
+        <a class="btn btn-ghost" href="../privacy.html">سياسة الخصوصية</a>
+      </div>
+    </section>
+
+    <!-- 7. FAQ -->
+    <section class="section" aria-labelledby="faq-title">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow">أسئلة شائعة</span>
+          <h2 id="faq-title">قبل أن تبدأ</h2>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>هل هو مجاني؟</summary>
+            <div class="answer"><p>نعم، مجاني بالكامل، ومفتوح المصدر بترخيص MIT. لا اشتراك، ولا إعلانات، ولا مزايا مدفوعة.</p></div>
+          </details>
+          <details>
+            <summary>هل يعمل على آيفون؟</summary>
+            <div class="answer"><p>نعم. على آيفون وآيباد بنظام iOS 15.4 أو أحدث عبر Safari، وعلى أندرويد عبر Chrome، وعلى اللابتوب عبر Chrome أو Edge. يُفضّل تثبيته على الشاشة الرئيسية.</p></div>
+          </details>
+          <details>
+            <summary>هل يحتاج إلى إنترنت؟</summary>
+            <div class="answer"><p>في أول فتح فقط. بعدها يعمل المسح والتقارير ولوحات الشرف دون إنترنت. الإرسال إلى واتساب والمزامنة يحتاجان إنترنت.</p></div>
+          </details>
+          <details>
+            <summary>ماذا لو ضاع الجوال؟</summary>
+            <div class="answer"><p>خذ نسخة احتياطية أسبوعياً (الإعدادات ← البيانات ← «نسخة احتياطية الآن») واحفظها خارج الجوال، والتطبيق يذكّرك بعد ٧ أيام. ومع المزامنة تكون البيانات كاملة على كل جوالات المسجد.</p></div>
+          </details>
+          <details>
+            <summary>كم مشرفاً يمكن أن يعمل معاً؟</summary>
+            <div class="answer"><p>بالمزامنة الاختيارية يعمل حتى ٢٠ جوالاً معاً: جوال ينشئها، والبقية تنضم بمسح رمز من شاشته. كل جوال يكون «مشرفاً» يعمل كل شيء، أو «ماسحاً» يسجّل الحضور فقط، وفيه ثلاثة تبويبات: المسح، واليوم، والطلاب.</p></div>
+          </details>
+          <details>
+            <summary>هل يرى أحد بيانات المسجد؟</summary>
+            <div class="answer"><p>دون المزامنة لا تخرج البيانات من الجوال. ومع المزامنة تُشفَّر على الجوال قبل رفعها، فلا يقرأ الخادم ولا صاحبه أسماء الطلاب ولا أرقام أولياء الأمور ولا الحضور. ما يراه الخادم: أسماء الأجهزة كما تكتبها، وعناوين IP. التفاصيل في <a href="../privacy.html">سياسة الخصوصية</a>.</p></div>
+          </details>
+          <details>
+            <summary>كيف أطبع البطاقات؟</summary>
+            <div class="answer"><p>من «تجهيز البرنامج» أو من الطلاب ← «أدوات» ← «طباعة البطاقات». المقاس القياسي ١٠ بطاقات في ورقة A4، ومقاسات أخرى في «خيارات الطباعة». اطبع بمقياس ١٠٠٪، وجرّب مسح بطاقة قبل القص. ولاحقاً «طباعة الجديدة» تطبع فقط من أُضيف أو تغيّرت صورته منذ آخر طباعة.</p></div>
+          </details>
+          <details>
+            <summary>ماذا لو نسي الطالب بطاقته؟</summary>
+            <div class="answer"><p>«تسجيل يدوي» في شاشة المسح، ثم اختر اسمه.</p></div>
+          </details>
+          <details>
+            <summary>هل يرسل التقارير إلى واتساب تلقائياً؟</summary>
+            <div class="answer"><p>لا. التطبيق يجهّز الصور والنص، وأنت تختار المجموعة وتضغط إرسال. لا يرسل شيئاً من خلف ظهرك.</p></div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt closing" aria-labelledby="closing-title">
+      <div class="wrap">
+        <h2 id="closing-title">جرّبه مع حلقة واحدة هذا الأسبوع</h2>
+        <p class="muted">افتح الرابط، وثبّته، وجهّز البرنامج في نصف ساعة.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="../">افتح التطبيق مجاناً</a>
+          <a class="btn btn-soft" href="../guides/kit.html">حزمة المسجد للطباعة</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 8. Footer -->
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div>
+          <div class="footer-brand"><img src="../icons/icon.svg" width="44" height="44" alt="" loading="lazy">رجال الفجر</div>
+          <p>حضورٌ يُحفَظ، وهمّةٌ تُكافأ.</p>
+        </div>
+        <div>
+          <h2 class="footer-title">الأدلة</h2>
+          <ul class="footer-links">
+            <li><a href="../guides/mosque.html">دليل المسجد</a></li>
+            <li><a href="../guides/scanner.html">بطاقة المتطوّع «الماسح»</a></li>
+            <li><a href="../guides/parent.html">دليل ولي الأمر</a></li>
+            <li><a href="../guides/kit.html">حزمة المسجد</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2 class="footer-title">المشروع</h2>
+          <ul class="footer-links">
+            <li><a href="https://github.com/Abdalrahman-Alhamod/fajr-men" rel="noopener">GitHub</a></li>
+            <li><a href="https://github.com/Abdalrahman-Alhamod/fajr-men/blob/main/docs/USER-GUIDE.md" rel="noopener">دليل المستخدم الكامل</a></li>
+            <li><a href="../privacy.html">الخصوصية</a></li>
+            <li hidden><a data-site="facebook" rel="noopener">صفحة فيسبوك</a></li>
+            <li hidden><a data-site="whatsappChannel" rel="noopener">قناة واتساب</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-note">
+        <span>مجاني ومفتوح المصدر بترخيص MIT · الإصدار <span class="ltr"><span data-app-version>1.5.0</span></span></span>
+        <span>الصور في هذه الصفحة من بيانات تجريبية.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Links from SITE (top of this file): an empty value keeps its button or link hidden.
+    document.querySelectorAll('[data-site]').forEach(function (a) {
+      var url = (window.SITE && window.SITE[a.getAttribute('data-site')]) || '';
+      if (!/^https:\/\//.test(url)) return;
+      a.href = url;
+      a.hidden = false;
+      if (a.parentElement && a.parentElement.tagName === 'LI') a.parentElement.hidden = false;
+    });
+    // Respect «reduce motion»: show the still instead of the looping video.
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.querySelectorAll('video[autoplay]').forEach(function (v) { v.removeAttribute('autoplay'); v.pause(); });
+    }
+  </script>
+</body>
+</html>

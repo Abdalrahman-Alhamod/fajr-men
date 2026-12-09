@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>video</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  /* Layers of the how-to videos (marketing/tools/video.mjs), each rendered to a PNG:
+     bg      the night sky, the brand line and the phone with an empty screen (the clip goes into the screen)
+     fg      transparent, only the camera island (drawn over the clip)
+     caption transparent, the on-screen text of one shot
+     card    a full-frame card: intro (logo), text (a line or a list revealed item by item), outro (logo + link)
+     screen  the same cards at phone size (390×844 CSS px), for the raw clip
+     Hash JSON: {mode, fmt: '9x16'|'16x9'|'screen', w, h, title?, caption?, kind?, items?, upto?, line?, url?} */
+  body { width: var(--W); height: var(--H); }
+  body.clear, body.clear html { background: transparent !important; }
+  .layer { position: absolute; inset: 0; }
+  .abs { position: absolute; }
+  .phone-abs { position: absolute; }
+  .phone-abs .screen { background: #000; }
+  .cap { position: absolute; display: grid; place-items: center; text-align: center; }
+  .cap p { font-weight: 700; color: #fff; line-height: 1.3; text-shadow: 0 4px 26px rgba(0, 0, 0, .55); text-wrap: balance; }
+  .cap p::after { content: ''; display: block; width: 22%; height: .11em; margin: .28em auto 0; border-radius: 99px; background: var(--g-dawn); }
+  .side { position: absolute; display: grid; align-content: center; gap: 28px; }
+  .side h1 { font-weight: 700; color: #fff; line-height: 1.3; text-wrap: balance; }
+  .card { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; gap: var(--gap); padding: 0 8%; }
+  .card .logo { width: var(--logo); height: var(--logo); border-radius: 22%; box-shadow: 0 14px 50px rgba(0, 0, 0, .45); }
+  .card .nm { font-size: var(--name); font-weight: 700; color: #fff; line-height: 1.15; }
+  .card .ln { font-size: var(--line); font-weight: 700; color: var(--gold); line-height: 1.35; text-wrap: balance; }
+  .card .big { font-size: var(--big); font-weight: 700; color: #fff; line-height: 1.3; text-wrap: balance; text-shadow: 0 4px 26px rgba(0, 0, 0, .5); }
+  .card .url { white-space: nowrap; font-size: var(--url); font-weight: 500; color: var(--cream); direction: ltr; unicode-bidi: isolate; padding: .35em 1em; border-radius: 999px; background: rgba(255, 255, 255, .1); border: 1.5px solid rgba(242, 181, 68, .5); }
+  .items { display: grid; gap: var(--gap); justify-items: start; }
+  .item { display: flex; align-items: center; gap: .6em; font-size: var(--big); font-weight: 700; color: #fff; transition: none; }
+  .item.off { opacity: .14; }
+  .item i { flex: none; width: 1.15em; height: 1.15em; border-radius: 50%; background: var(--g-dawn); display: grid; place-items: center; }
+  .item i::after { content: ''; width: .32em; height: .56em; border: solid #0B1B33; border-width: 0 .12em .12em 0; transform: translateY(-.08em) rotate(45deg); }
+  .foot-brand { position: absolute; left: 50%; transform: translateX(-50%); }
+  .foot-brand img { width: var(--fb); height: var(--fb); }
+  .foot-brand .name { font-size: calc(var(--fb) * .5); }
+</style>
+</head>
+<body>
+<div class="sky" id="sky"><img class="watermark" id="wm" src="../../brand/logo-white.svg" alt=""><div class="horizon"></div></div>
+<div class="layer" id="root"></div>
+<script>
+  const p = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+  const { w: W, h: H } = p;
+  const s = document.documentElement.style;
+  s.setProperty('--W', W + 'px'); s.setProperty('--H', H + 'px');
+  const root = document.getElementById('root');
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const logoImg = (cls = 'logo') => { const i = el('img', cls); i.src = '../../brand/logo-color.svg'; i.alt = ''; return i; };
+  const brandRow = (size) => {
+    const b = el('div', 'brand'); b.style.gap = size * 0.3 + 'px';
+    const i = logoImg(''); i.style.width = i.style.height = size + 'px';
+    const n = el('span', 'name', 'رجال الفجر'); n.style.fontSize = size * 0.5 + 'px';
+    b.append(i, n); return b;
+  };
+  const tall = p.fmt !== '16x9';
+  const clear = p.mode === 'fg' || p.mode === 'caption';
+  if (clear) { document.getElementById('sky').remove(); document.body.classList.add('clear'); document.documentElement.style.background = 'transparent'; }
+  const wm = document.getElementById('wm');
+  if (wm) wm.style.cssText = tall ? `width:${W * 0.95}px; left:50%; transform:translateX(-50%); bottom:${-W * 0.3}px; opacity:.05`
+    : `width:${H * 0.9}px; right:${-H * 0.2}px; bottom:${-H * 0.3}px; opacity:.05`;
+
+  // ---- geometry: where the phone and the caption go ----
+  const PH = 844 / 390, BAR = 0.115, PAD = 0.026; // screen height / width, status strip, bezel (of the screen width)
+  let L;
+  if (p.fmt === '9x16') {
+    const top = 430, bottom = H - 36;
+    const pw = Math.floor((bottom - top) / (PH + BAR + 2 * PAD));
+    const x = Math.round((W - pw * (1 + 2 * PAD)) / 2), y = top;
+    L = { pw, px: x, py: y, cap: { x: 50, y: 150, w: W - 100, h: top - 165 }, brand: { y: 52, size: 76 } };
+  } else if (p.fmt === '16x9') {
+    const top = 40, bottom = H - 40;
+    const pw = Math.floor((bottom - top) / (PH + BAR + 2 * PAD));
+    const x = Math.round((W - pw * (1 + 2 * PAD)) / 2), y = top;
+    const sideW = x - 140;
+    L = { pw, px: x, py: y, cap: { x: 70, y: 120, w: sideW, h: H - 240 }, side: { x: W - 70 - sideW, y: 0, w: sideW, h: H } };
+  }
+  if (L) {
+    const pad = L.pw * PAD;
+    const sx = L.px + pad, sy = L.py + pad;
+    window.__layout = { x: Math.round(sx), y: Math.round(sy), w: L.pw, h: Math.round(L.pw * (PH + BAR)), bar: Math.round(L.pw * BAR), r: Math.round(L.pw * 0.115) };
+  }
+
+  const phone = (withIsland) => {
+    const d = el('div', 'phone phone-abs');
+    d.style.cssText = `--pw:${L.pw}px; left:${L.px}px; top:${L.py}px`;
+    d.innerHTML = '<div class="screen"><div class="bar" style="background:#000"></div><div style="aspect-ratio:390/844"></div></div>';
+    if (withIsland) d.querySelector('.bar').append(el('div', 'island'));
+    root.append(d);
+  };
+
+  const fitText = (node, box, max, min) => { // shrink until it fits the box
+    let f = max; node.style.fontSize = f + 'px';
+    while (f > min && (node.scrollHeight > box.h || node.scrollWidth > box.w)) { f -= 2; node.style.fontSize = f + 'px'; }
+  };
+
+  if (p.mode === 'bg') {
+    phone(false);
+    if (p.fmt === '9x16') {
+      const b = brandRow(L.brand.size); b.classList.add('foot-brand'); b.style.top = L.brand.y + 'px'; root.append(b);
+    } else {
+      const side = el('div', 'side'); side.style.cssText = `left:${L.side.x}px; top:${L.side.y}px; width:${L.side.w}px; height:${L.side.h}px; justify-items:start`;
+      const t = el('h1', null, p.title || ''); t.style.fontSize = '64px';
+      t.style.maxHeight = '600px';
+      side.append(brandRow(92), t);
+      root.append(side);
+      fitText(t, { w: L.side.w, h: 520 }, 64, 40);
+    }
+  } else if (p.mode === 'fg') {
+    // only the island, at the place it has on the bg phone
+    const d = el('div', 'phone phone-abs');
+    d.style.cssText = `--pw:${L.pw}px; left:${L.px}px; top:${L.py}px; background:none; box-shadow:none`;
+    d.innerHTML = '<div class="screen" style="background:none"><div class="bar" style="background:none"><div class="island"></div></div><div style="aspect-ratio:390/844"></div></div>';
+    root.append(d);
+  } else if (p.mode === 'caption') {
+    const c = el('div', 'cap'); c.style.cssText = `left:${L.cap.x}px; top:${L.cap.y}px; width:${L.cap.w}px; height:${L.cap.h}px`;
+    const t = el('p', null, p.caption || ''); c.append(t); root.append(c);
+    document.fonts.ready.then(() => fitText(t, L.cap, tall ? 72 : 66, 40));
+  } else if (p.mode === 'card' || p.mode === 'screen') {
+    // unit: 1 = a 1080-wide portrait frame
+    const u = p.mode === 'screen' ? W / 1080 * 1.25 : tall ? W / 1080 : H / 1080 * 0.82;
+    const set = (k, v) => s.setProperty(k, v * u + 'px');
+    set('--logo', 300); set('--name', 112); set('--line', 60); set('--big', 78); set('--url', p.mode === 'screen' ? 32 : 40); set('--gap', 44); set('--fb', 76);
+    const card = el('div', 'card');
+    if (p.kind === 'intro') {
+      card.append(logoImg(), el('div', 'nm', 'رجال الفجر'), el('div', 'ln', 'حضورٌ يُحفَظ، وهمّةٌ تُكافأ'));
+    } else if (p.kind === 'outro') {
+      card.append(logoImg(), el('div', 'nm', 'رجال الفجر'));
+      if (p.line) card.append(el('div', 'ln', p.line));
+      card.append(el('div', 'url', p.url || 'abdalrahman-alhamod.github.io/fajr-men'));
+    } else {
+      if (p.items && p.items.length > 1) {
+        const list = el('div', 'items');
+        p.items.forEach((t, i) => { const it = el('div', 'item' + (p.upto != null && i > p.upto ? ' off' : '')); it.append(el('i'), el('span', null, t)); list.append(it); });
+        card.append(list);
+      } else {
+        card.append(el('div', 'big', p.caption || ''));
+      }
+      const b = brandRow(76 * u); b.classList.add('foot-brand'); b.style.bottom = 90 * u + 'px'; root.append(b);
+    }
+    root.prepend(card);
+  }
+  Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]).then(() => setTimeout(() => { window.__ready = true; }, 50));
+</script>
+</body>
+</html>

@@ -72,3 +72,79 @@ and «آخر المسجَّلين» are the real result. No app code is changed 
 
 The parent QR on the printed backs in `cards-sheet-back.png` points at the local server used for the run (as the app
 does on a local copy); it is a picture of the layout, not a working link.
+
+## Videos (`video.mjs`)
+
+The how-to videos of `marketing/copy/video-scripts/` (scripts 01–10), driven in the app along each shot list and
+framed like the mockups. Silent: the owner adds the voice.
+
+```sh
+# all videos the pipeline can drive, against the checkout to show (served on --base, started if needed)
+node marketing/tools/video.mjs --root /path/to/checkout --base http://127.0.0.1:8790/ --cdp-port 9790
+node marketing/tools/video.mjs --only 01,06            # some of them
+node marketing/tools/video.mjs --only 06 --compose-only # re-frame the existing raw clip (captions, layout) without recording
+```
+
+Output in `marketing/assets/video/`, per video `NN-slug`:
+
+| File | What |
+|---|---|
+| `NN-slug-raw.mp4` | the app alone, 780×1688 (390×844 at DPR 2), H.264 yuv420p, 30 fps, no sound |
+| `NN-slug-9x16.mp4` | 1080×1920: brand line and caption in the top third, the phone below (Reels, Shorts, WhatsApp status) |
+| `NN-slug-16x9.mp4` | 1920×1080: the phone in the middle, the title on the right, the caption on the left (YouTube, landing page) |
+| `NN-slug-thumb.png` | 1280×720 YouTube thumbnail (the `thumb` template of `social.html` with the video title and a still) |
+| `NN-slug.ar.srt` | the script's subtitles, copied from `copy/video-scripts/` |
+
+How it works:
+
+- **Timeline.** A 1 s logo intro, then every row of the script's «جدول اللقطات» for exactly its time span, then a
+  2 s logo + link outro (unless the last row already is the logo and link). The raw clip, both framed versions and
+  the `.ar.srt` share this timeline. The `.ar.srt` files in `copy/video-scripts/` were shifted by +1 s for the
+  intro (December 2026), so their times are the clip's times.
+- **Captions** are the «النص على الشاشة» column, read from the script at run time, rendered as images by Chromium
+  (`templates/video.html`; correct Arabic shaping), not by ffmpeg. Change the wording in the `.md`, re-run.
+- **On screen** per row: the `VIDEOS` table at the top of `video.mjs` (taps with a visible touch dot, typing,
+  smooth scrolls). Scans are real: the demo students named in the script get today's attendance removed, their
+  app-rendered cards pass a fake camera on a timeline (`lib/camera.mjs` `buildCameraTimeline`) and the app decodes
+  them (green, then yellow for the same card again, red for a QR that is not a card). The headless camera has no
+  torch and needs no sound tap, so in video 06 «الفلاش» and «اضغط لتفعيل الصوت» are un-hidden to show them.
+- **Rows the browser cannot film** (a real door, hands, the phone's install/print/share sheets, WhatsApp itself)
+  become a text card with the caption on the brand background; the log lists them. Put real footage over them in
+  the editor if you film it. Videos 02 (install) and 08 (two phones joining a sync group) are phone footage only
+  and are skipped. A row that needs a screen the served version lacks (e.g. 1.8 «أدوات» on 1.7) makes the video
+  skip with the reason.
+- A row whose actions take longer than its time span is cut at the end of the span (logged with `!`).
+
+### What the owner adds
+
+1. **Voice-over**: record the «التعليق الصوتي» column on a phone (voice memo app), in a quiet room, one take per
+   row is fine. Read along the `.ar.srt` (each cue is one line of the voice-over at its time in the clip).
+2. **Lay it under the clip** in CapCut (phone) or DaVinci Resolve (laptop): import `NN-slug-9x16.mp4` (or
+   `-16x9`), put the voice on the audio track and move each line to start at its cue time (the SRT times line up
+   with the clip; the first second is the logo). Optionally import the `.ar.srt` as captions to burn in (Reels,
+   WhatsApp status) or upload it separately (YouTube → subtitles).
+3. Export 1080p, 30 fps. The 15 s cut of video 01 for ads: 0:06–0:21 of the clip.
+
+## The public pages (about/, guides/, privacy.html)
+
+The landing page `about/`, the guides `guides/` and `privacy.html` are plain HTML/CSS served by GitHub Pages next to
+the app (`https://abdalrahman-alhamod.github.io/fajr-men/about/`, `…/guides/`, `…/privacy.html`). They load the
+app's fonts from `fonts/` and nothing from other sites. Shared style: `about/about.css`; guide layout and print:
+`guides/guides.css`.
+
+After regenerating the marketing images (`all.mjs`), refresh the site in three commands:
+
+```sh
+node marketing/tools/site-images.mjs     # images → about/img, guides/img (WebP); template xlsx; app QR; version stamp
+node marketing/tools/print-guides.mjs    # guides → marketing/print/{mosque,scanner,parent,kit,mosque-kit}.pdf
+node marketing/tools/check-site.mjs      # every local link, image and anchor resolves; <img> sizes and alt
+```
+
+| Script | Output | Notes |
+|---|---|---|
+| `site-images.mjs` | `about/img/`: `og.png`, `scan-demo.mp4` + poster `scan-demo.webp`, the four «يوم في البرنامج» screens. `guides/img/`: `{name}-{light,dark}.webp` by the `shots.mjs` names, `cards-sheet-{front,back}.webp`, `card-back.webp` (one card cut from the back sheet), `app-qr.svg`. `guides/files/students-template.xlsx` | ImageMagick + ffmpeg. The template and QR are built with the app's own code (`js/ui/excel.js`, `js/ui/qr.js`); the version comes from `js/version.js` and is written into every `[data-app-version]` and the JSON-LD. `--root <checkout>` takes those from another checkout. Screens not generated yet are listed as «pending»: their slots stay hidden (the `<img>` hides its figure on error) until a later run |
+| `print-guides.mjs` | `marketing/print/*.pdf` | Chromium `printToPDF` with each page's CSS `@page` (A4; the parent sheet A5). `mosque-kit.pdf` joins the kit in the order its intro lists (poppler `pdfseparate`/`pdfunite`). Static server on **8791**, DevTools on **9791** (`--base`, `--cdp-port`) |
+| `check-site.mjs` | report | offline; external links are listed, not fetched; the site's own absolute URLs (canonical, `og:image`) are checked as files |
+
+**For the owner:** the one-minute video and the Facebook / WhatsApp channel links go in the `SITE` object at the top
+of `about/index.html` (marked `TODO(owner)`). An empty value hides its button or link.

@@ -66,3 +66,53 @@ export function buildCameraFeed(dir, cards, { gap = 1.0, hold = 2.2, lead = 1.2,
 }
 
 export function writeB64(file, b64) { writeFileSync(file, Buffer.from(b64, 'base64')); return file; }
+
+/**
+ * A camera feed on a timeline (for the how-to videos): each event {png, at, hold} slides a card in at `at` seconds
+ * (0.35 s), holds it `hold` s, slides it out. The feed lasts `duration` s and shows the empty room around the cards,
+ * so the video can keep the camera on screen (Chromium loops the file: make it longer than the scene).
+ * Smaller and slower than buildCameraFeed by default (`size` 480, 15 fps) because the videos are long.
+ * Returns { file, events: [{...event, centred: seconds the card is still and centred}] }.
+ */
+export function buildCameraTimeline(dir, events, { duration, size = 480, fps = 15 } = {}) {
+  const bg = join(dir, 'cam-tl-bg.png');
+  const k = size / CAM;
+  run('magick', ['-size', `${size}x${size}`, 'xc:#0a1424',
+    '(', '-size', `${Math.round(size)}x${Math.round(size)}`, 'radial-gradient:#5a4a5c-none', '-geometry', `+${Math.round(120 * k)}-${Math.round(180 * k)}`, ')', '-compose', 'screen', '-composite',
+    '(', '-size', `${Math.round(size * 0.7)}x${Math.round(size * 0.7)}`, 'radial-gradient:#6b4a33-none', '-geometry', `-${Math.round(160 * k)}+${Math.round(300 * k)}`, ')', '-compose', 'screen', '-composite',
+    '-blur', `0x${Math.round(18 * k)}`, '-attenuate', '0.25', '+noise', 'Gaussian', bg]);
+  const slide = 0.35;
+  const H = Math.round(470 * k);
+  const inputs = ['-loop', '1', '-framerate', String(fps), '-i', bg];
+  let filter = '[0:v]format=rgba[b0];';
+  const out = [];
+  events.forEach((ev, i) => {
+    inputs.push('-loop', '1', '-framerate', String(fps), '-i', ev.png);
+    const a = ev.at, b = a + slide, c = b + (ev.hold ?? 1.8), d = c + slide;
+    out.push({ ...ev, centred: b });
+    const ang = [-0.05, 0.04, -0.025][i % 3];
+    filter += `[${i + 1}:v]scale=-1:${H},format=rgba,rotate=${ang}:c=none:ow=rotw(${ang}):oh=roth(${ang})[c${i}];`;
+    const yIn = `(H-h)/2-${Math.round(25 * k)}`; const yOff = `H+20`;
+    const y = `if(lt(t,${b}),${yOff}+(${yIn}-(${yOff}))*(t-${a})/${slide},if(lt(t,${c}),${yIn}+${(4 * k).toFixed(1)}*sin(t*3),${yIn}+(${yOff}-(${yIn}))*(t-${c})/${slide}))`;
+    filter += `[b${i}][c${i}]overlay=x='(W-w)/2+${(6 * k).toFixed(1)}*sin(t*2)':y='${y}':enable='between(t,${a},${d})'[b${i + 1}];`;
+  });
+  filter += `[b${events.length}]format=yuv420p[out]`;
+  const file = join(dir, 'camera-timeline.y4m');
+  run('ffmpeg', ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', filter, '-map', '[out]', '-t', duration.toFixed(2), '-r', String(fps), '-f', 'yuv4mpegpipe', file]);
+  return { file, events: out };
+}
+
+/** A QR code that is not a card of the app (a made-up shop link) on a plain white card, as PNG base64. Runs in the app page. */
+export const FOREIGN_QR_PNG_JS = (text = 'https://example.com/menu') => `(async () => {
+  if (!globalThis.qrcode) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = '/vendor/qrcode.js'; s.onload = res; s.onerror = rej; document.head.append(s); });
+  const { qrMatrix } = await import('/js/ui/qr.js');
+  const { size, dark } = qrMatrix(${JSON.stringify(text)});
+  const cell = 12, q = 4, W = 520, Hh = 330, side = (size + 2 * q) * cell;
+  const c = document.createElement('canvas'); c.width = W; c.height = Math.max(Hh, side + 40);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fbfbf7'; g.beginPath(); g.roundRect(0, 0, c.width, c.height, 26); g.fill();
+  const ox = (W - side) / 2, oy = (c.height - side) / 2;
+  g.fillStyle = '#fff'; g.fillRect(ox, oy, side, side); g.fillStyle = '#111';
+  for (let r = 0; r < size; r++) for (let col = 0; col < size; col++) if (dark(r, col)) g.fillRect(ox + (col + q) * cell, oy + (r + q) * cell, cell, cell);
+  return c.toDataURL('image/png').split(',')[1];
+})()`;
