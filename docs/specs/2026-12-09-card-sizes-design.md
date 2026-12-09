@@ -30,7 +30,6 @@ a different holder.
 ## Non-goals
 
 - Paper other than A4.
-- Rotating cards on the sheet to fit more per page.
 - Changing sticker sizes.
 - Visual redesign of the card. The content stays the same: logo, mosque name, photo, name, halaqa, QR and id.
 - The wider UX rethink, which is a separate project.
@@ -47,14 +46,13 @@ a different holder.
 
 | Key | Label | Size | Note |
 |---|---|---|---|
-| `std` | «قياسية (بطاقة بنكية)» | 54 × 85.6 | **recommended**. Cheapest and most available holders; 9 per sheet portrait |
+| `std` | «قياسية (بطاقة بنكية)» | 54 × 85.6 | **recommended**. Cheapest and most available holders; 10 per sheet |
 | `md` | «متوسطة» | 70 × 100 | today's «كبيرة» |
 | `lg` | «كبيرة ٩×١١ سم» | 84 × 104 | **new**. Fits ~90 × 110 holders, which is the owner's |
 | `in4x3` | «٤×٣ إنش» | 76 × 102 | **new**. Very common imported holder |
 | `wide` | «٦٩×٩٥» | 69 × 95 | today's «٨ بطاقات», landscape by default |
 
-Each size has portrait and landscape. A6 is left out: only one fits per A4 sheet without rotation, and «مقاس
-مخصص» covers it.
+Each size has portrait and landscape. A6 is left out of the presets (2 per sheet at best); «مقاس مخصص» covers it.
 
 **Custom size:**
 - The user enters the holder's inside opening, **W 45–190, H 45–270 mm**.
@@ -79,6 +77,23 @@ Each size has portrait and landscape. A6 is left out: only one fits per A4 sheet
   - the id under the QR.
 - The punch-mark option («علامة ثقب الشريط») applies to both orientations (see Punch band). Today's `card`
   kind (`cr80`, `8`) merges into landscape badges.
+
+### Sheet packing: use all the paper (owner's request, 2026-12-09)
+
+- **Goal:** the most cards per A4 sheet for every size, to save paper and ink.
+- **Rotation on the sheet:** a card may be placed rotated 90° on the sheet. Its design and orientation stay the
+  same: a portrait badge is still a portrait badge once cut.
+- **Mixed packing:** a sheet may hold horizontal strips of upright cards plus strips of rotated cards. The packer
+  tries every split and keeps the one with the most cards; on a tie, the fewest strips.
+  - Example: 54 × 85.6 portrait gives 10 per sheet (rotated, 2 × 5), against 9 today.
+- **Guillotine-friendly:** cards share their edges, with no gaps. Every cut runs straight across a strip, and the
+  strips are stacked, so a paper cutter still works.
+- **Margins:** at least 5 mm from the paper edge (printer limit), down from 8 mm. Crop marks go in whatever
+  margin remains, and are left out at an edge with under 3 mm of room. The shared edges are the cut lines anyway.
+- **Back side:** it mirrors the front's exact slots, rotations included, so duplex printing lines up.
+- **Shown counts:** the per-page count shown in the picker is the packed count.
+- **Tests:** the packed count for every preset × orientation is pinned. No slot overlaps another or leaves the
+  printable area. The Firefox print test decodes every QR on a mixed sheet.
 
 ### Punch band (decided after the builder check)
 
