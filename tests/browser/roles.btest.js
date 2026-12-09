@@ -9,6 +9,7 @@ import { render as renderSettings } from '../../js/views/settings.js';
 import { render as renderToday } from '../../js/views/today.js';
 import { render as renderImport } from '../../js/views/student-import.js';
 import { render as renderQuickPhotos } from '../../js/views/quick-photos.js';
+import { render as renderSetup } from '../../js/views/setup.js';
 import { syncPanel, _setSyncApi, TEXT } from '../../js/views/settings-sync.js';
 import { handleScanText, _resetScanGate, describeScan, UNKNOWN_CARD_TEXT, PARENT_CODE_TEXT, render as renderScan } from '../../js/views/scan.js';
 import { parentIds, parentUrl } from '../../js/core/parent.js';
@@ -343,7 +344,7 @@ test('roles (duplicates): a scanner never gets «دمج» even if the gate would
 
 test('roles (routes): the edit-only routes are marked, and a scanner sees the notice there', async () => {
   const edit = ROUTES.filter((r) => r.edit).map((r) => r.path).sort();
-  assertEqual(edit, ['/student/:id/edit', '/students/import', '/students/new', '/students/photos']);
+  assertEqual(edit, ['/setup', '/student/:id/edit', '/students/import', '/students/new', '/students/photos']);
   assert(!matchRoute('#/student/AB').route.edit && matchRoute('#/student/AB/edit').route.edit);
   assertEqual(SCANNER_ONLY_TEXT, 'هذا الجهاز للمسح فقط — اطلب من المشرف إجراء التعديل');
   const { render: renderForm } = await importBooting('../../js/views/student-form.js');
@@ -356,13 +357,15 @@ test('roles (routes): the edit-only routes are marked, and a scanner sees the no
       ['edit', () => renderForm(root, { id: s.id })],
       ['import', () => renderImport(root)],
       ['photos', () => renderQuickPhotos(root, {})],
+      ['setup', () => renderSetup(root, {})],
     ]) {
       await fresh(root);
       await draw();
       assert(root.textContent.includes(SCANNER_ONLY_TEXT), `${label}: the notice`);
       assert(!root.querySelector('form, input[type="file"]'), `${label}: no form`);
       const back = root.querySelector('.empty-action a');
-      assertEqual(back?.getAttribute('href'), label === 'edit' ? `#/student/${s.id}` : '#/students', `${label}: a way back`);
+      const backTo = label === 'edit' ? `#/student/${s.id}` : label === 'setup' ? '#/scan' : '#/students';
+      assertEqual(back?.getAttribute('href'), backTo, `${label}: a way back`);
     }
     setSyncRole('member');
     await fresh(root);

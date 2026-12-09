@@ -104,6 +104,9 @@ test('ux (banner): setSuppressed hides a due reminder and showing it again needs
 });
 
 test('ux (banner): the app hides the reminder on #/scan and on a «ماسح», shows it on اليوم when due', async () => {
+  // The frame's database has no students: with «تجهيز البرنامج» dismissed the launch stays on the scan screen.
+  await repo.initRepo('fajr-attendance');
+  try { await repo.saveSettings({ setupDismissed: true }); } finally { repo.closeRepo(); }
   const f = await loadFrame('/index.html#/scan');
   let frameRepo = null, sid = null;
   try {
@@ -135,6 +138,7 @@ test('ux (banner): the app hides the reminder on #/scan and on a «ماسح», s
     await until(() => !banner().hidden, 'back once the device is not a scanner');
   } finally {
     if (frameRepo && sid) await frameRepo.deleteStudent(sid);
+    if (frameRepo) await frameRepo.saveSettings({ setupDismissed: false });
     f.remove();
   }
 });

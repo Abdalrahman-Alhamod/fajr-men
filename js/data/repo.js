@@ -47,9 +47,12 @@ const DEFAULTS = Object.freeze({
   syncServer: '',
   // Order of the students list: name | added | edited | most | least (device-local; unknown reads as name).
   studentsSort: 'name',
+  // «تجهيز البرنامج» (device-local): the setup list was hidden (no first-run landing), and when the cards were last
+  // printed (1.7.0: the «تم» on the list).
+  setupDismissed: false, cardsPrintedAt: null,
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'cardParentQr', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'cardParentQr', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort', 'setupDismissed', 'cardsPrintedAt'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
 const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
 // Settings synced between the devices of a mosque, one `setting:<name>` record each (resetAt travels as `reset:`).

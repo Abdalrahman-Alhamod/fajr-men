@@ -55,7 +55,7 @@
 /**
  * App settings: one row `{key: 'app', ...}` in the IndexedDB store `settings` (repo.getSettings fills defaults).
  * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks, cardHalaqa,
- * cardPunchMark, cardBack, cardParentQr, shareTime, shareNames, waAllNames, syncServer, studentsSort) never go into a backup file and survive a
+ * cardPunchMark, cardBack, cardParentQr, shareTime, shareNames, waAllNames, syncServer, studentsSort, setupDismissed, cardsPrintedAt) never go into a backup file and survive a
  * replace-restore.
  * @typedef {object} Settings
  * @property {string} mosqueName                 shown on boards, reports, cards, Excel title
@@ -85,6 +85,8 @@
  * @property {boolean} waAllNames                every name in the WhatsApp message, no «… و٣٠ آخرون» (local; default false)
  * @property {string} syncServer                the sync server entered before creating a group (local; default '')
  * @property {'name'|'added'|'edited'|'most'|'least'} studentsSort order of the students list (local; default 'name'; unknown reads as name)
+ * @property {boolean} setupDismissed          «إخفاء قائمة التجهيز» was pressed: no first-run landing on #/setup (local; default false)
+ * @property {number|null} cardsPrintedAt       when the cards were last printed (local; default null)
  */
 
 /**

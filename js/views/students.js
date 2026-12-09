@@ -14,6 +14,7 @@ import { studentStats, sessionDays, presenceIndex } from '../core/attendance.js'
 import { todayYmd, monthOf, monthRange } from '../core/dates.js';
 import { toArabicDigits, countLabel, timeAgo } from '../core/format.js';
 import { duplicateGroups } from '../core/names.js';
+import { photosDeclined } from '../core/setup.js';
 import { duplicatesNotice } from '../ui/duplicates.js';
 import { isScanner, onScannerChange, syncLink, SCANNER_EMPTY_TEXT } from '../ui/sync-gate.js';
 
@@ -105,7 +106,7 @@ export async function render(root) {
     }, label, h('span', { class: 'chip-count num' })));
     const photosBar = h('div', { class: 'students-photo-bar' },
       h('div', { class: 'chips', role: 'group', 'aria-label': 'تصفية حسب الصورة' }, photoChips),
-      missing && !scanner ? h('a', { href: '#/students/photos', class: 'btn btn-sm students-quick-photo', 'data-action': 'quick-photos' },
+      missing && !scanner && !photosDeclined(settings.photoDisplay) ? h('a', { href: '#/students/photos', class: 'btn btn-sm students-quick-photo', 'data-action': 'quick-photos' },
         icon('camera', 18), 'إضافة الصور بسرعة') : null);
     const countEl = h('span', { class: 'list-meta-count', 'aria-live': 'polite' });
     const sortSel = h('select', {

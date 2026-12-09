@@ -16,6 +16,7 @@ import { filterStudents } from '../core/search.js';
 import { todayYmd, addDays, formatHijri, formatGreg } from '../core/dates.js';
 import { toArabicDigits } from '../core/format.js';
 import { isSyncCodeText, isParentQrText } from '../core/qr-payload.js';
+import { isScanner, onScannerChange } from '../ui/sync-gate.js';
 
 /** Banner for a sync join/recovery code shown to the attendance camera (it is not a student card). */
 export const SYNC_CODE_TEXT = 'هذا رمز انضمام للمزامنة — افتحه من الإعدادات ← المزامنة';
@@ -238,9 +239,18 @@ export async function render(root) {
       h('a', { href: '#/today', class: 'btn btn-sm btn-ghost' }, 'تقرير اليوم', icon('forward', 16))),
     recentList);
 
-  root.append(h('section', { class: 'page scan-page' },
-    h('div', { class: 'scan-main' }, head, stage, actions),
-    recentSection));
+  // No students yet (a new install): a slim way to «تجهيز البرنامج». The camera still starts, since cards printed on
+  // another phone add their students when scanned. A «ماسح» cannot set up, so it never sees it.
+  const emptyCard = h('div', { class: 'scan-empty', 'data-scan-empty': '', hidden: true },
+    h('span', { class: 'scan-empty-text' }, icon('users', 20), 'لا يوجد طلاب بعد'),
+    h('a', { href: '#/setup', class: 'btn btn-sm btn-primary' }, 'تجهيز البرنامج'));
+  const paintEmpty = () => { emptyCard.hidden = state.students.size > 0 || isScanner(); };
+
+  const scanPage = h('section', { class: 'page scan-page' },
+    h('div', { class: 'scan-main' }, head, stage, actions, emptyCard),
+    recentSection);
+  root.append(scanPage);
+  onCleanup(onScannerChange(paintEmpty, { el: scanPage }));
 
   // ----- today's data -----
   const fmtDate = (ymd, c) => toArabicDigits(c === 'hijri' ? formatHijri(ymd, offset) + 'هـ' : formatGreg(ymd) + 'م');
@@ -258,6 +268,7 @@ export async function render(root) {
     paintDate();
     paintCount();
     paintRecent();
+    paintEmpty();
   }
 
   function paintDate() {
@@ -313,6 +324,7 @@ export async function render(root) {
         ...state.recent.filter((r) => r.student.id !== student.id)].slice(0, RECENT_MAX);
       paintCount();
       paintRecent();
+      paintEmpty();
     }
     showBanner(status, status === 'invalid' || status === 'failed' || status === 'sync-code' || status === 'parent-code' ? null : student);
   }

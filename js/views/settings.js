@@ -27,6 +27,8 @@ import { perImageControl } from '../ui/share-pages.js';
 import { SOCIAL_KEYS, MAX_SOCIAL_CHARS, cleanSocialLinks } from '../core/social.js';
 import { syncPanel } from './settings-sync.js';
 import { isScanner, onScannerChange, scannerOnlyNotice } from '../ui/sync-gate.js';
+import { isStandalone } from '../ui/pwa.js';
+import { setupStatus } from '../core/setup.js';
 
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const RECORDS = { one: 'سجل حضور واحد', two: 'سجلا حضور', few: 'سجلات حضور', many: 'سجل حضور' };
@@ -225,6 +227,7 @@ export async function render(root, params = {}) {
       },
     }, icon(t.icon, 18), h('span', { class: t.short ? 'tab-long' : null }, t.label), t.short ? h('span', { class: 'tab-short', 'aria-hidden': 'true' }, t.short) : null));
     mount(page,
+      scanner ? null : setupRow(students, syncState),
       h('div', { class: 'segmented is-block settings-tabs', role: 'tablist', 'aria-label': 'أقسام الإعدادات' }, tabBtns),
       ...panelEls,
       scanner ? null : fileInput);
@@ -254,6 +257,18 @@ export async function render(root, params = {}) {
   }
   function paintLastBackup() {
     for (const n of lastBackupNodes) n.textContent = lastBackupText();
+  }
+
+  // ---------- «تجهيز البرنامج» ----------
+  // Always the first row (above the tabs): the way back to the setup list, with how many required items are done.
+  function setupRow(students, syncState) {
+    const st = setupStatus({ settings, students, syncOn: !!syncState, standalone: isStandalone() });
+    const ready = st.done === st.total;
+    return h('a', { href: '#/setup', class: 'card setup-row', 'data-setup-row': '' },
+      h('span', { class: 'info-icon', 'aria-hidden': 'true' }, icon(ready ? 'check' : 'sunrise', 20)),
+      h('span', { class: 'setup-row-text' }, 'تجهيز البرنامج'),
+      h('span', { class: ['badge', ready ? 'badge-present' : 'badge-gold'] }, `${num(st.done)} من ${num(st.total)}`),
+      h('span', { class: 'row-chevron', 'aria-hidden': 'true' }, icon('forward', 18)));
   }
 
   // ---------- عام ----------

@@ -15,7 +15,7 @@ import { devtoolsPage, DEVTOOLS_PORT_FLAG } from './devtools.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:8765/';
 const outDir = process.argv[3] || null;
-const ROUTES = ['#/scan', '#/students', '#/students/new', '#/students/photos', '#/today', '#/honor', '#/reports', '#/cards', '#/settings', '#/install'];
+const ROUTES = ['#/scan', '#/students', '#/students/new', '#/students/photos', '#/today', '#/honor', '#/reports', '#/cards', '#/settings', '#/setup', '#/install'];
 
 const profile = mkdtempSync(join(tmpdir(), 'offline-'));
 const chrome = spawn(process.env.CHROME_BIN || 'chromium', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',

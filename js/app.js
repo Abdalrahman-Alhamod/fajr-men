@@ -1,6 +1,6 @@
 // App entry: boots the repository, applies the theme, renders the shell and runs the hash router.
 
-import { initRepo, getSettings, requestPersistence, DB_CLOSED_TEXT } from './data/repo.js';
+import { initRepo, getSettings, listStudents, requestPersistence, DB_CLOSED_TEXT } from './data/repo.js';
 import { h, icon, mount, emptyState, toast } from './ui/dom.js';
 import { createBackupBanner } from './ui/backup-banner.js';
 import { setPageTitle, getLeaveGuard, setLeaveGuard } from './ui/shell.js';
@@ -12,6 +12,7 @@ import { registerServiceWorker } from './ui/pwa.js';
 import { startSync } from './data/sync.js';
 import { createSyncIndicator } from './ui/sync-status.js';
 import { onScannerChange, isScanner } from './ui/sync-gate.js';
+import { landOnSetup } from './core/setup.js';
 
 export { APP_VERSION } from './version.js';
 
@@ -233,7 +234,19 @@ function renderFatal() {
       h('button', { type: 'button', class: 'btn btn-primary btn-block', onClick: () => location.reload() }, 'إعادة المحاولة'))));
 }
 
+// First run: a new install opened on its start address goes to «تجهيز البرنامج» (core/setup.js has the exact rule).
+// The cheap checks go first: a deep link, a dismissed setup or a «ماسح» reads no students here.
+async function maybeLandOnSetup(search) {
+  const guard = { hash: location.hash, search, scanner: isScanner(), dismissed: !!appState.settings?.setupDismissed, hasStudents: false };
+  if (!landOnSetup(guard)) return;
+  try {
+    if (!landOnSetup({ ...guard, hasStudents: (await listStudents()).length > 0 })) return;
+  } catch (err) { console.error(err); return; }
+  history.replaceState(null, '', location.pathname + location.search + '#/setup');
+}
+
 async function boot() {
+  const launchSearch = location.search; // before maybeSeed drops a ?seed flag
   try {
     await initRepo();
     appState.settings = await getSettings();
@@ -250,6 +263,7 @@ async function boot() {
   applyTheme();
   await renderBrand();
   renderNav();
+  await maybeLandOnSetup(launchSearch); // the role is known (syncIndicator.ready), the first view is not drawn yet
   const root = document.getElementById('view');
   router = createRouter({
     match: matchRoute,

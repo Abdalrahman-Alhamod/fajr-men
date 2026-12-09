@@ -13,6 +13,14 @@ test('static routes', () => {
   for (const p of ['today', 'honor', 'reports', 'cards', 'settings', 'install']) assert.equal(m('#/' + p).view, p);
 });
 
+test('#/setup: «تجهيز البرنامج» under the settings nav, back to settings', () => {
+  const r = matchRoute('#/setup');
+  assert.equal(r.route.view, 'setup');
+  assert.equal(r.route.title, 'تجهيز البرنامج');
+  assert.equal(r.route.nav, 'settings');
+  assert.equal(r.route.back, '#/settings');
+});
+
 test('student routes carry id and highlight students nav', () => {
   assert.deepEqual(m('#/student/AB12'), { view: 'student-detail', nav: 'students', params: { id: 'AB12' } });
   assert.deepEqual(m('#/student/AB%2012/edit'), { view: 'student-form', nav: 'students', params: { id: 'AB 12' } });
