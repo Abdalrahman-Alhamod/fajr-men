@@ -36,6 +36,7 @@ const ASSETS = [
   './js/core/ids.js',
   './js/core/merge.js',
   './js/core/pages.js',
+  './js/core/parent.js',
   './js/core/pdf.js',
   './js/core/pow.js',
   './js/core/qr-payload.js',
