@@ -610,3 +610,38 @@ test('roles: PATCH accepts scanner, keeps the last-main guard, pull carries the 
   await call(env, 'POST', '/v1/push', { token: m.token, body: [row('a', 100)] });
   assert.equal((await call(env, 'GET', '/v1/pull?since=0', { token: g.token })).json.role, 'scanner');
 });
+
+test('roles: empty invite body (even with a JSON content type) is a member invite', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const res = await handle(
+    new Request('https://sync.test/v1/invites', {
+      method: 'POST',
+      headers: { 'CF-Connecting-IP': '10.0.0.1', Authorization: `Bearer ${g.token}`, 'Content-Type': 'application/json' },
+    }),
+    env,
+  );
+  assert.equal(res.status, 200);
+  const inv = await res.json();
+  assert.equal((await join(env, g.group, inv.secret)).json.role, 'member');
+});
+
+test('roles: scanner cannot invite or rotate recovery; last main cannot be demoted; scanner reset is 403', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const s = await scanner(env, g);
+  assert.equal((await call(env, 'POST', '/v1/invites', { token: s.token })).status, 403);
+  assert.equal((await call(env, 'POST', '/v1/recovery', { token: s.token })).status, 403);
+  assert.equal((await call(env, 'POST', '/v1/push', { token: s.token, body: [row('r', 100, 'AAAA', 'reset')] })).status, 403);
+  // g is the only main: demoting it is refused.
+  for (const role of ['member', 'scanner']) {
+    const r = await call(env, 'PATCH', `/v1/devices/${g.deviceId}`, { token: g.token, body: { role } });
+    assert.equal(r.status, 409);
+    assert.deepEqual(r.json, { error: 'last_main' });
+  }
+  // Two mains: demoting one is fine, then the remaining one is the last.
+  const m = await member(env, g);
+  await call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'main' } });
+  assert.equal((await call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'scanner' } })).status, 200);
+  assert.equal((await call(env, 'PATCH', `/v1/devices/${g.deviceId}`, { token: g.token, body: { role: 'member' } })).status, 409);
+});

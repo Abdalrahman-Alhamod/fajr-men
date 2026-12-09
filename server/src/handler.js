@@ -106,12 +106,13 @@ function clientIp(req) {
   return ipKey(req.headers.get('CF-Connecting-IP') || 'unknown');
 }
 
-/** @param {Request} req */
-async function readJson(req) {
+/** @param {Request} req @param {any} [whenEmpty] value for an empty or whitespace-only body; without it an empty body is a 422 */
+async function readJson(req, whenEmpty) {
   const len = Number(req.headers.get('Content-Length') || 0);
   if (len > MAX_BODY) throw new HttpError(413, 'too_large');
   const text = await req.text();
   if (text.length > MAX_BODY) throw new HttpError(413, 'too_large');
+  if (whenEmpty !== undefined && !text.trim()) return whenEmpty;
   try {
     return JSON.parse(text);
   } catch {
@@ -362,7 +363,7 @@ async function joinRoute(req, env, now) {
 async function inviteRoute(req, env, me, now) {
   mainOnly(me);
   // The body is optional: an invite without one is a plain member invite.
-  const b = Number(req.headers.get('Content-Length') || 0) === 0 && !req.headers.has('Content-Type') ? {} : await readJson(req);
+  const b = await readJson(req, {});
   const role = b?.role ?? 'member';
   if (!b || typeof b !== 'object' || (role !== 'member' && role !== 'scanner')) throw bad();
   const secret = randomSecret(16);
