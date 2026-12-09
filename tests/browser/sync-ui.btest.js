@@ -343,7 +343,9 @@ test('sync tab: the sole main leaving gets the guidance; a main-only call refuse
     dlg.querySelector('[data-action="ok"]').click();
     await waitFor(() => !openModal());
     panel.querySelector('[data-act="sync-invite"]').click();
+    (await waitFor(openModal, 'invite dialog')).querySelector('input[name="invite-role"][value="member"]').click();
     await waitFor(() => panel.dataset.state === 'member', 'redrawn as member');
+    await waitFor(() => !openModal(), 'the invite dialog closes');
     assert(document.querySelector('#toasts')?.textContent.includes('لم يعد هذا الجهاز رئيسياً'), 'the toast says why');
     assert(!panel.querySelector('[data-act="sync-invite"]'));
   });
@@ -444,6 +446,8 @@ test('sync tab: the invite QR decodes to a join code; the countdown runs out and
     panel.querySelector('[data-act="sync-invite"]').click();
     const dlg = await waitFor(openModal, 'invite dialog');
     assertEqual(dlg.querySelector('.modal-title').textContent, 'إضافة جهاز');
+    dlg.querySelector('input[name="invite-role"][value="member"]').click();
+    await waitFor(() => dlg.querySelector('[data-invite-qr] svg'), 'the QR');
     assert(dlg.textContent.includes('امسح هذا الرمز من الجوال الجديد: الإعدادات ← المزامنة ← انضمام بمسح الرمز'), 'invite text');
     assertEqual(dlg.querySelector('[data-countdown]').textContent, 'ينتهي بعد ٩:٣٢');
     const text = await decodeQr(dlg.querySelector('[data-invite-qr]'));

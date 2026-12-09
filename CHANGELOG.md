@@ -17,8 +17,8 @@ must run 1.5.0 before it can become a «ماسح»: on an older app the main sho
 مرة، وبعدها اجعله ماسحاً».
 
 ### Added
-- **Device roles in sync: «مشرف» and «ماسح».** «إضافة جهاز» asks «نوع الجهاز:» before the QR: «مشرف — كل شيء» (the
-  default, as before) or «ماسح — تسجيل الحضور فقط»; each choice makes its own invite. The main's «الأجهزة» list shows
+- **Device roles in sync: «مشرف» and «ماسح».** «إضافة جهاز» asks «نوع الجهاز:» before the QR: «مشرف — كل شيء» or
+  «ماسح — تسجيل الحضور فقط»; the QR appears only once one is tapped, and each choice makes its own invite. The main's «الأجهزة» list shows
   each phone's role («رئيسي», «مشرف», «ماسح») and turns a phone into one or the other («جعله ماسحاً» / «جعله مشرفاً»).
 - A «ماسح» phone scans, marks and cancels attendance by hand, views every list and report, sends reports and prints
   cards. It cannot add, edit, delete or merge students, import, change photos, change the mosque's synced settings,

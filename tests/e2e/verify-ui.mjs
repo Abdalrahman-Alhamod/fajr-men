@@ -3190,7 +3190,14 @@ async function phaseRoles() {
       await audit(A, `${tag} main device list`);
 
       await A.click('[data-sync-panel] [data-act="sync-invite"]');
-      await A.waitFor(`!!document.querySelector('.modal [data-invite-qr] svg')`, 10000);
+      // A click during the dialog's entry animation lands where the radio was a frame ago: wait for it to settle.
+      await A.waitFor(`!!document.querySelector('.modal [data-invite-role]') && document.getAnimations()
+        .filter((a) => a.effect?.target?.closest?.('.modal-overlay')).every((a) => a.playState === 'finished')`, 5000);
+      check(`roles ${tag}: the invite dialog makes no QR before «مشرف» or «ماسح» is chosen`, await A.evaluate(`(() => {
+        const q = document.querySelector('.modal [data-invite-qr]');
+        return !document.querySelector('.modal [data-invite-role] input:checked') && !!q && q.hidden && !q.querySelector('svg'); })()`));
+      await A.screenshot(join(dir, `${tag}-main-invite-choice.png`));
+      await audit(A, `${tag} main invite dialog before a choice`);
       await A.click('.modal [data-invite-role] input[value="scanner"]');
       const shown = await A.waitFor(`(() => { const q = document.querySelector('.modal [data-invite-qr]');
         return !!document.querySelector('.modal [data-invite-role] input[value="scanner"]:checked') && !!q && !q.hidden && !!q.querySelector('svg'); })()`, 10000);

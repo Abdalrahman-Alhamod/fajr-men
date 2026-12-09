@@ -47,11 +47,11 @@ The typical case is a volunteer at the door. They should only scan attendance. T
 **Invite.** The invite dialog on a main device gains one choice before the QR is shown:
 
 ```
-نوع الجهاز:  (•) مشرف — كل شيء     ( ) ماسح — تسجيل الحضور فقط
+نوع الجهاز:  ( ) مشرف — كل شيء     ( ) ماسح — تسجيل الحضور فقط
 ```
 
-- The default is «مشرف».
-- The QR is created only after the choice is made. A change of choice creates a new invite.
+- Nothing is preselected: a main device must say which kind of phone it is adding.
+- The QR is created only after the choice is made (meanwhile «جارٍ تجهيز الدعوة…», announced politely). A change of choice creates a new invite.
 
 **Device list (main).**
 - Each device shows its role badge: «رئيسي», «مشرف» or «ماسح».

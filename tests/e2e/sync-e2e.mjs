@@ -35,6 +35,9 @@ const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir
 mkdirSync(outDir, { recursive: true });
 const CHROME = process.env.CHROME_BIN || 'chromium';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Resolves once the open dialog's entry animation is over (or after 5 s). */
+const modalSettled = (b) => b.waitFor(`!!document.querySelector('.modal') && document.getAnimations()
+  .filter((a) => a.effect?.target?.closest?.('.modal-overlay')).every((a) => a.playState === 'finished')`, 5000);
 const T0 = Date.now();
 
 let failed = 0;
@@ -289,8 +292,11 @@ async function main() {
 
     // ---- 2. A adds a device, B joins by pasting the code read from the QR ----
     await A.click('[data-sync-panel] [data-act="sync-invite"]');
+    await A.waitFor(`!!document.querySelector('.modal [data-invite-role]')`, 10000);
+    await modalSettled(A); // a click during the entry animation lands where the radio was a frame ago
+    await A.click('.modal [data-invite-role] input[value="member"]');
     await A.waitFor(`!!document.querySelector('.modal [data-invite-qr] svg')`, 10000);
-    await sleep(500); // dialog entry animation
+    await sleep(300);
     const invite = await readInviteQr(A, '02-a-invite.png');
     check('2. the invite QR decodes', invite.length > 20);
     await A.key('Escape');
@@ -386,8 +392,11 @@ async function main() {
     // ---- 6. phone C joins as «ماسح» ----
     await A.hash('#/settings?tab=sync');
     await A.click('[data-sync-panel] [data-act="sync-invite"]');
+    await A.waitFor(`!!document.querySelector('.modal [data-invite-role]')`, 10000);
+    await modalSettled(A); // a click during the entry animation lands where the radio was a frame ago
+    await A.click('.modal [data-invite-role] input[value="member"]');
     await A.waitFor(`!!document.querySelector('.modal [data-invite-qr] svg') && !!document.querySelector('.modal [data-invite-role] input[value="member"]:checked')`, 10000);
-    await sleep(500);
+    await sleep(300);
     const memberCode = await readInviteQr(A, '10-a-invite-member.png');
     await A.click('.modal [data-invite-role] input[value="scanner"]');
     await A.waitFor(`(() => { const q = document.querySelector('.modal [data-invite-qr]'); return !!q && !q.hidden && !!q.querySelector('svg'); })()`, 10000);

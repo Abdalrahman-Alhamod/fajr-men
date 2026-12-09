@@ -483,7 +483,8 @@ With sync off (no `meta.sync` row) nothing below runs and the data stays as befo
 - Create and join refuse while live students share a name (`duplicates`), so a group never starts with a pair.
 - **Roles (v1.5.0)**: `main` («رئيسي»), `member` («مشرف») and `scanner` («ماسح»), stored and enforced by the server
   (design: [`specs/2026-12-09-device-roles-design.md`](specs/2026-12-09-device-roles-design.md)). The invite dialog
-  asks «نوع الجهاز:» first («مشرف — كل شيء» by default, «ماسح — تسجيل الحضور فقط»); each choice creates its own invite
+  asks «نوع الجهاز:» first, nothing chosen («مشرف — كل شيء» / «ماسح — تسجيل الحضور فقط»); no invite or QR exists until a
+  choice is tapped («جارٍ تجهيز الدعوة…» in a polite live region meanwhile), and each choice creates its own invite
   (`createInvite({role})`), and the QR is hidden while the new one is on its way. The device list shows a role badge
   per device and «جعله ماسحاً» / «جعله مشرفاً» (`setDeviceRole`, PATCH; `last_main` guard). A scanner pushes `day`
   records only; anything else is refused whole with 403 `forbidden_kind`.

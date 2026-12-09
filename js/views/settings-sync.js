@@ -723,53 +723,32 @@ export function syncPanel({ onRole } = {}) {
     load();
     return h('div', { class: 'card sync-card' },
       cardTitle('device', TEXT.devices),
-      h('button', { type: 'button', class: 'btn btn-primary btn-block', 'data-act': 'sync-invite', onClick: (e) => openInvite(e.currentTarget, load) }, icon('plus'), TEXT.addDevice),
+      h('button', { type: 'button', class: 'btn btn-primary btn-block', 'data-act': 'sync-invite', onClick: () => openInvite(load) }, icon('plus'), TEXT.addDevice),
       list);
   }
 
-  // The invite: «نوع الجهاز» first (مشرف by default); each choice makes its own invite, so the QR on screen always
-  // joins as the role checked.
-  async function openInvite(b, after) {
-    b.disabled = true;
-    let role = 'member';
-    let inv;
-    try { inv = await api.createInvite({ role }); } catch (err) { b.disabled = false; failed(err); return; }
-    b.disabled = false;
+  // The invite: «نوع الجهاز» first, nothing chosen. No invite is created and no QR shown until «مشرف» or «ماسح» is
+  // tapped; each choice makes its own invite, so the QR on screen always joins as the role checked.
+  async function openInvite(after) {
+    let role = null;
+    let inv = null;
+    let seq = 0;
+    let timer = 0;
+    let closeDialog = null;
     const choice = h('fieldset', { class: 'invite-role', 'data-invite-role': '' },
       h('legend', { class: 'field-label' }, TEXT.inviteRole),
       [['member', TEXT.inviteMember], ['scanner', TEXT.inviteScanner]].map(([value, text]) => {
-        const input = h('input', { type: 'radio', name: 'invite-role', value, checked: value === role });
+        const input = h('input', { type: 'radio', name: 'invite-role', value });
         input.addEventListener('change', () => { if (input.checked) choose(value); });
         // The whole row is the label: a touch target of the row's size, not the 20 px radio.
         return h('label', { class: 'invite-role-option' }, input, h('span', null, text));
       }));
-    let seq = 0;
-    async function choose(next) {
-      role = next;
-      const mine = ++seq;
-      // The QR on screen joins as the previous role: hidden until the new invite arrives.
-      clearInterval(timer);
-      qr.hidden = true;
-      left.hidden = true;
-      again.hidden = true;
-      try {
-        const fresh = await api.createInvite({ role: next });
-        if (mine !== seq) return;
-        inv = fresh;
-        show();
-      } catch (err) {
-        if (mine !== seq) return;
-        failed(err);
-        qr.hidden = false;
-        left.hidden = false;
-        inv = { ...inv, expiresAt: 0 }; // never show the previous role's QR: the expired state, with «رمز جديد»
-        paint();
-      }
-    }
-    const qr = h('div', { class: 'sync-qr sync-qr-lg', role: 'img', 'aria-label': 'رمز الانضمام', 'data-invite-qr': '' });
-    const left = h('p', { class: 'sync-countdown', 'data-countdown': '' });
+    // Said while an invite is on its way (an empty, polite live region otherwise).
+    const status = h('p', { class: 'sync-invite-status', role: 'status', 'aria-live': 'polite', 'data-invite-status': '' });
+    const qr = h('div', { class: 'sync-qr sync-qr-lg', role: 'img', 'aria-label': 'رمز الانضمام', 'data-invite-qr': '', hidden: true });
+    const text = h('p', { class: 'sync-invite-text', hidden: true }, TEXT.inviteText);
+    const left = h('p', { class: 'sync-countdown', 'data-countdown': '', hidden: true });
     const again = h('button', { type: 'button', class: 'btn btn-primary', hidden: true, 'data-act': 'invite-new' }, TEXT.newCode);
-    let timer = 0;
     const paint = () => {
       const ms = inv.expiresAt - api.now();
       if (ms <= 0) {
@@ -783,7 +762,9 @@ export function syncPanel({ onRole } = {}) {
       left.textContent = `ينتهي بعد ${countdownText(ms)}`;
     };
     const show = () => {
+      status.textContent = '';
       qr.hidden = false;
+      text.hidden = false;
       left.hidden = false;
       qr.classList.remove('is-expired');
       qr.innerHTML = qrSvg(inv.code, 4);
@@ -793,18 +774,46 @@ export function syncPanel({ onRole } = {}) {
       timer = setInterval(paint, 1000);
       paint();
     };
-    again.addEventListener('click', async () => {
-      again.disabled = true;
+    // A new invite for `role`. The QR on screen (another role's, or an expired one) is hidden until it arrives.
+    async function make() {
       const mine = ++seq;
-      try { const fresh = await api.createInvite({ role }); if (mine === seq) { inv = fresh; show(); } } catch (err) { if (mine === seq) failed(err); } finally { again.disabled = false; }
+      clearInterval(timer);
+      qr.hidden = true;
+      text.hidden = true;
+      left.hidden = true;
+      again.hidden = true;
+      status.textContent = 'جارٍ تجهيز الدعوة…';
+      try {
+        const fresh = await api.createInvite({ role });
+        if (mine !== seq) return;
+        inv = fresh;
+        show();
+      } catch (err) {
+        if (mine !== seq) return;
+        status.textContent = '';
+        // No longer main (or no longer synced): the tab is redrawn, the dialog has nothing left to offer.
+        if (err?.code === 'forbidden' || err?.code === 'not_synced') closeDialog?.(null);
+        failed(err);
+        // Never a QR for another role: nothing but «رمز جديد» (try this role again) under the choice.
+        again.hidden = false;
+      }
+    }
+    function choose(next) {
+      role = next;
+      make();
+    }
+    again.addEventListener('click', async () => {
+      if (!role) return;
+      again.disabled = true;
+      try { await make(); } finally { again.disabled = false; }
     });
-    show();
     await modal({
       title: TEXT.addDevice,
-      body: h('div', { class: 'sync-invite' }, choice, qr, h('p', { class: 'sync-invite-text' }, TEXT.inviteText), left, again),
+      body: h('div', { class: 'sync-invite' }, choice, status, qr, text, left, again),
       actions: [{ label: 'تم', value: 'done', kind: 'ghost' }],
-      onOpen(d) { d.classList.add('sync-modal'); },
+      onOpen(d, close) { d.classList.add('sync-modal'); closeDialog = close; },
     });
+    seq++;
     clearInterval(timer);
     after?.();
   }

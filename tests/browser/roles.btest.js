@@ -398,36 +398,79 @@ async function mainPanel(api, fn) {
   }
 }
 
-test('roles (invite): «مشرف» by default; choosing «ماسح» creates a new invite with that role', async () => {
+test('roles (invite): nothing is chosen and no invite is made until «مشرف» or «ماسح» is tapped; each choice makes its own', async () => {
+  let release = null;
   const api = stubApi({ state: MAIN });
+  const base = api.createInvite;
+  api.createInvite = async (opts) => {
+    if (release !== null) await new Promise((r) => { release = r; });
+    return base(opts);
+  };
   await mainPanel(api, async (panel) => {
     panel.querySelector('[data-act="sync-invite"]').click();
-    const dlg = await waitFor(() => openModal()?.querySelector('[data-invite-qr] svg') && openModal(), 'invite dialog');
+    const dlg = await waitFor(openModal, 'invite dialog');
+    await sleep(50);
     const radios = [...dlg.querySelectorAll('input[name="invite-role"]')];
     assertEqual(radios.map((r) => r.value), ['member', 'scanner']);
-    assertEqual(radios.map((r) => r.checked), [true, false], 'مشرف by default');
+    assertEqual(radios.map((r) => r.checked), [false, false], 'no role chosen yet');
     const labels = [...dlg.querySelectorAll('[data-invite-role] label')].map((l) => l.textContent.trim());
     assertEqual(labels, ['مشرف — كل شيء', 'ماسح — تسجيل الحضور فقط']);
     assert(dlg.textContent.includes('نوع الجهاز'), 'the choice is named');
+    assertEqual(api.calls, [], 'no invite before a choice');
+    const qr = dlg.querySelector('[data-invite-qr]');
+    assert(qr.hidden && !qr.querySelector('svg'), 'no QR before a choice');
+    assert(dlg.querySelector('[data-countdown]').hidden, 'no countdown before a choice');
+    const status = dlg.querySelector('[data-invite-status]');
+    assertEqual(status.getAttribute('aria-live'), 'polite');
+    // The first choice: a visible «جارٍ تجهيز الدعوة…» while the invite is on its way.
+    release = () => {};
+    radios[0].click();
+    await waitFor(() => status.textContent === 'جارٍ تجهيز الدعوة…', 'the status says it is being made');
+    assert(status.offsetParent !== null && status.getBoundingClientRect().height > 0, 'the status is visible');
+    assert(qr.hidden, 'still no QR');
+    const go = release;
+    release = null;
+    go();
+    await waitFor(() => !qr.hidden && qr.querySelector('svg'), 'the member QR');
+    assertEqual(status.textContent, '', 'the status is cleared');
     assertEqual(api.calls, [['createInvite', { role: 'member' }]]);
-    const first = dlg.querySelector('[data-invite-qr]').innerHTML;
-    radios[1].checked = true;
-    radios[1].dispatchEvent(new Event('change', { bubbles: true }));
+    const first = qr.innerHTML;
+    radios[1].click();
     await waitFor(() => api.calls.length === 2, 'a second invite');
     assertEqual(api.calls[1], ['createInvite', { role: 'scanner' }]);
-    await waitFor(() => dlg.querySelector('[data-invite-qr] svg') && dlg.querySelector('[data-invite-qr]').innerHTML !== first, 'a new QR');
-    radios[0].checked = true;
-    radios[0].dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => qr.querySelector('svg') && qr.innerHTML !== first, 'a new QR');
+    radios[0].click();
     await waitFor(() => api.calls.length === 3, 'back to member');
     assertEqual(api.calls[2], ['createInvite', { role: 'member' }]);
     // «رمز جديد» after expiry keeps the chosen role.
-    radios[1].checked = true;
-    radios[1].dispatchEvent(new Event('change', { bubbles: true }));
+    radios[1].click();
     await waitFor(() => api.calls.length === 4);
+    await waitFor(() => !qr.hidden);
     dlg.querySelector('[data-act="invite-new"]').hidden = false;
     dlg.querySelector('[data-act="invite-new"]').click();
     await waitFor(() => api.calls.length === 5);
     assertEqual(api.calls[4], ['createInvite', { role: 'scanner' }]);
+  });
+});
+
+test('roles (invite): a refused first choice (e.g. «حدّث خادم المزامنة أولاً») shows no QR and offers a retry', async () => {
+  const api = stubApi({ state: MAIN });
+  const base = api.createInvite;
+  api.createInvite = async (opts) => {
+    if (opts?.role === 'scanner') { const e = new Error('حدّث خادم المزامنة أولاً'); e.code = 'server_outdated'; throw e; }
+    return base(opts);
+  };
+  await mainPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-invite"]').click();
+    const dlg = await waitFor(openModal, 'invite dialog');
+    dlg.querySelector('input[name="invite-role"][value="scanner"]').click();
+    await waitFor(() => [...document.querySelectorAll('.toast .toast-text')].some((t) => t.textContent === 'حدّث خادم المزامنة أولاً'), 'the toast');
+    const qr = dlg.querySelector('[data-invite-qr]');
+    assert(!qr.querySelector('svg'), 'no QR');
+    assertEqual(dlg.querySelector('[data-invite-status]').textContent, '');
+    assert(!dlg.querySelector('[data-act="invite-new"]').hidden, '«رمز جديد» to retry');
+    dlg.querySelector('input[name="invite-role"][value="member"]').click();
+    await waitFor(() => qr.querySelector('svg'), 'a member QR');
   });
 });
 
@@ -444,7 +487,9 @@ test('roles (invite): the old QR is hidden while the new role\'s invite is on it
   };
   await mainPanel(api, async (panel) => {
     panel.querySelector('[data-act="sync-invite"]').click();
-    const dlg = await waitFor(() => openModal()?.querySelector('[data-invite-qr] svg') && openModal(), 'invite dialog');
+    const dlg = await waitFor(openModal, 'invite dialog');
+    dlg.querySelector('input[name="invite-role"][value="member"]').click();
+    await waitFor(() => dlg.querySelector('[data-invite-qr] svg'), 'the member QR');
     const qr = dlg.querySelector('[data-invite-qr]');
     release = () => {};
     const scanner = dlg.querySelector('input[name="invite-role"][value="scanner"]');
@@ -452,6 +497,7 @@ test('roles (invite): the old QR is hidden while the new role\'s invite is on it
     scanner.dispatchEvent(new Event('change', { bubbles: true }));
     await sleep(30);
     assert(qr.hidden, 'the member QR is not shown while the scanner invite is made');
+    assertEqual(dlg.querySelector('[data-invite-status]').textContent, 'جارٍ تجهيز الدعوة…');
     const done = release;
     release = null;
     done();
