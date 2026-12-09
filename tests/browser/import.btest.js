@@ -266,6 +266,29 @@ test('import: the success toast goes away when the user leaves the students list
   });
 });
 
+test('import: the success toast stays while the list route has a query and goes on leaving it', async () => {
+  await withDb(async (root) => {
+    await mount(root);
+    await choose(root, xlsxFile([['الاسم'], ['ماجد']]));
+    root.querySelector('[data-import-confirm]').click();
+    await waitFor(() => location.hash === '#/students', 'saved');
+    const t = lastToast();
+    location.hash = '#/students?sort=name';
+    await sleep(150);
+    assert(t.isConnected, 'still shown on the list with a query');
+    location.hash = '#/today';
+    await waitFor(() => !t.isConnected, 'removed on leaving the list');
+  });
+});
+
+test('import: the file name is isolated for bidi', async () => {
+  await withDb(async (root) => {
+    await mount(root);
+    await choose(root, xlsxFile([['الاسم'], ['ماجد']], 'طلاب حلقة النور.xlsx'));
+    assert(root.querySelector('.import-file-name bdi, bdi.import-file-name'), 'file name wrapped in <bdi>');
+  });
+});
+
 // Bytes of `text` in the Arabic Windows code page (the inverse of the browser's own windows-1256 decoder).
 function cp1256(text) {
   const table = new TextDecoder('windows-1256').decode(Uint8Array.from({ length: 256 }, (_, i) => i));

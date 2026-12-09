@@ -8,6 +8,7 @@ import { onDataChange } from '../ui/shell.js';
 import { announceDataChange } from '../ui/backup-flow.js';
 import { downloadImportTemplate } from '../ui/excel.js';
 import { listStudents, importStudents } from '../data/repo.js';
+import { matchRoute } from '../routes.js';
 import { todayYmd } from '../core/dates.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
 import {
@@ -203,7 +204,7 @@ export async function render(root) {
       },
     }, 'تغيير');
     const head = h('div', { class: 'card import-head' },
-      h('p', { class: 'import-file' }, icon('sheet', 18), h('span', { class: 'import-file-name', dir: 'auto' }, file.name)),
+      h('p', { class: 'import-file' }, icon('sheet', 18), h('bdi', { class: 'import-file-name' }, file.name)),
       h('div', { class: 'import-map', 'data-import-map': '' },
         h('p', { class: 'import-map-line' }, h('span', null, line), toggle),
         fieldsBox),
@@ -290,7 +291,7 @@ export async function render(root) {
         action: { label: 'طباعة بطاقاتهم', onClick: () => { done.remove(); location.hash = '#/cards'; } },
       });
       const onLeave = () => {
-        if (location.hash === '#/students') return;
+        if (matchRoute(location.hash).route?.path === '/students') return;
         done.remove();
         window.removeEventListener('hashchange', onLeave);
       };

@@ -2997,14 +2997,14 @@ async function phaseImport() {
       await b.goto(SEED_ROUTE('#/students'));
       await b.settled();
       // Sort «آخر تعديل»: a student edited just now comes first, with «عُدّل» and a relative time.
-      await b.evaluate(`import('/js/data/repo.js').then((m) => m.updateStudent('FAJR22', { parentPhone: '0507654321' })).then(() => true)`);
+      const editedName = await b.evaluate(`import('/js/data/repo.js').then(async (m) => { await m.updateStudent('FAJR22', { parentPhone: '0507654321' }); return (await m.getStudent('FAJR22')).name; })`);
       await b.hash('#/today');
       await b.hash('#/students');
       await b.evaluate(`(() => { const s = document.querySelector('#view select[data-sort]'); s.value = 'edited'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
       await sleep(400);
       const first = await b.evaluate(`(() => { const r = document.querySelector('#view .student-row');
         return r ? r.textContent.replace(/\\s+/g, ' ').trim() : null; })()`);
-      check(`${tag}: «آخر تعديل» puts the edited student first with «عُدّل الآن»`, !!first && first.includes('عبدالله محمد العتيبي') && first.includes('عُدّل الآن'), String(first).slice(0, 120));
+      check(`${tag}: «آخر تعديل» puts the edited student first with «عُدّل الآن»`, !!first && first.includes(editedName) && first.includes('عُدّل الآن'), String(first).slice(0, 120));
       await b.evaluate(`window.scrollTo(0, 0); document.activeElement?.blur(); true`);
       await sleep(200);
       await b.screenshot(join(dir, `${conf.name}-sort-edited.png`));
