@@ -45,7 +45,9 @@ about 18 months, plus expired invites and old rate-limit rows.
 
 ## Migrations
 
-Fresh installs use `schema.sql` only. An existing database needs `migrations/0002_roles.sql` run once, BEFORE deploying the Worker.
+Fresh installs use `schema.sql` only (it already has every table). An existing database needs each migration it has
+not had yet, in order, run once BEFORE deploying the Worker that uses it: `migrations/0002_roles.sql` (app 1.5.0),
+then `migrations/0003_parent.sql` (app 1.6.0).
 First make sure your **local** `wrangler.toml` has your real `database_id` (the committed file has the placeholder
 `REPLACE_WITH_YOUR_D1_ID`; `npx wrangler d1 list` shows the id). The order for the device roles release (app 1.5.0),
 from this `server/` folder:
@@ -65,6 +67,22 @@ Why this order: the new Worker reads and writes the new columns, so it fails aga
 though: it ignores an invite's `role` (and does not echo it) and refuses `role: 'scanner'` in a PATCH, so the app
 refuses a scanner invite or «جعله ماسحاً» with «حدّث خادم المزامنة أولاً» until the Worker is updated. Old apps keep
 working with the new Worker (an invite without a role is a member invite; no `caps` means no capabilities).
+
+### 0003: the parent page (app 1.6.0)
+
+Again, your real `database_id` in your **local** `wrangler.toml` first. Then, from this `server/` folder:
+
+```sh
+npx wrangler d1 execute fajr-sync --remote --file=migrations/0003_parent.sql   # 1. the database
+npx wrangler deploy                                                            # 2. the Worker
+#   3. then publish the app (1.6.0)
+```
+
+It creates the `parent` table (`pid`, `group_id`, `data`, `updated_at`) and its `group_id` index. It uses
+`IF NOT EXISTS`, so running it twice is harmless. Why this order: the new Worker deletes a group's `parent` rows
+along with the group (on `DELETE /v1/groups/me` and in the daily cleanup), so those fail against a database without
+the table. The 1.6.0 app is safe against an older Worker: everything syncs as before, and only its parent uploads fail
+(the old Worker answers 404 for the route); parents see «لم تُنشر بيانات بعد» until the Worker is updated.
 
 ## Secrets: read this before you push
 
@@ -109,6 +127,7 @@ Constants at the top of `src/handler.js`:
 | Join attempts | 30 per IP per hour; 60 wrong secrets per group per hour (valid secrets are never blocked) |
 | Rows written per device | 5,000 per hour, in memory per Worker instance (best effort) |
 | Requests per device | 300 per 10 minutes, counted in memory per Worker instance (best effort, no D1 writes) |
+| Parent snapshots | 100 per `PUT`, 20,000 base64url chars each; public `GET` 60 per minute per IP (in memory, best effort) |
 
 Per-IP counters use the full IPv4 address and the /64 prefix of an IPv6 address.
 
@@ -135,6 +154,8 @@ passes the CORS preflight of an older Worker. The server stores it per device (`
 | `DELETE /v1/groups/me` (main) | | `{ok: true}` |
 | `POST /v1/push` | `[{key, kind, updatedAt, data}]` | `{accepted, seq}` |
 | `GET /v1/pull?since=<seq>&limit=<n>` | | `{rows: [{key, kind, updatedAt, data, seq}], next, done, role}` (`role`: the caller's current role) |
+| `PUT /v1/parent` | `{items: [{pid, data, updatedAt}]}` (≤ 100 items; `pid` 22 base64url chars; `data` ≤ 20,000 base64url chars) | `{accepted, refused}` (`refused`: the pids owned by another group, not written) |
+| `GET /v1/parent/:pid` (**no auth**) | | `{data, updatedAt}`, or 404 `not_found`; 60 per minute per IP |
 
 Push stores a row only when its `updatedAt` is strictly greater than the stored one (ties keep the stored row).
 Duplicate keys in one batch keep the newest. A key never changes kind: a row whose kind differs from the stored
@@ -144,6 +165,14 @@ than `limit` rows are returned; follow `next` until `done`. A batch containing a
 main is refused whole with 403 `forbidden`. A scanner may push `day` rows only: a batch from a scanner with any other
 kind is refused whole with 403 `forbidden_kind`.
 
+Parent snapshots (v1.6): `PUT /v1/parent` upserts each item only when its `updatedAt` is newer than the stored one,
+and never writes over another group's `pid` (it is listed in `refused`, and retrying gets the same answer). Any role
+may call it; the app publishes from `main` devices only, at most every 30 minutes, and only the snapshots that
+changed. The rows count against the device's hourly write budget. `GET /v1/parent/:pid` needs no token (the parent's
+phone has none); the answer is ciphertext only the card's QR can open, sent with `Cache-Control: no-store`. Its
+per-IP limit is kept in memory per Worker instance, so a read never costs a D1 write. Deleting a group deletes its
+`parent` rows.
+
 Roles: `main` (everything, plus invites, recovery, the device list and role changes), `member` («مشرف»: pushes
 `student`, `photo`, `day`, `setting`) and `scanner` («ماسح»: pushes `day` only).
 
@@ -151,7 +180,7 @@ Roles: `main` (everything, plus invites, recovery, the device list and role chan
 |---|---|
 | 401 | `unauthorized` (missing/unknown token, wrong join secret) |
 | 403 | `removed`, `forbidden` (not main), `forbidden_kind` (a scanner pushed a kind other than `day`) |
-| 404 | `no_group` (unknown group, or the group was deleted) |
+| 404 | `no_group` (unknown group, or the group was deleted), `not_found` (unknown route, or no snapshot for that `pid`) |
 | 409 | `last_main`, `update_required` (the device's app must be updated before it can be a scanner) |
 | 410 | `invite_used`, `invite_expired` |
 | 413 | `too_large` |

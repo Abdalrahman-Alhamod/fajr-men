@@ -9,6 +9,39 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.6.0] — 2026-12-09
+
+**Before you update:** migrate and redeploy the sync server first: put your real `database_id` in your local
+`server/wrangler.toml`, run `npx wrangler d1 execute fajr-sync --remote --file=migrations/0003_parent.sql`, then
+`npx wrangler deploy`, then publish the app (docs/SYNC-SERVER.md §1). A 1.6.0 app against an older server syncs as
+before; only the parent page stays empty («لم تُنشر بيانات بعد») until the server is updated.
+
+### Added
+- **The parent page.** With sync on, the back of each student's card carries that student's own QR, «صفحة ولي الأمر»
+  with «امسحه بكاميرا الجوال لمتابعة حضور ابنك». A parent scans it with any phone camera and gets a read-only page
+  (`parent.html`), with no app and no account: the child's name and halaqa, the current and previous month's
+  calendar (✓ حاضر · ✗ غائب · — لا تحضير) with the month's attendance and longest streak, the month's honor board
+  with the child marked «ابنك» (or «ترتيب ابنك: …»), and «آخر تحديث: …». Light and dark follow the phone.
+- The page is end-to-end encrypted with a key per student that exists only in that QR: the server stores ciphertext
+  only. **Whoever holds the card sees the student's attendance** («من يحمل البطاقة يرى حضور الطالب»).
+- The page keeps the last copy on the parent's phone and shows it offline. Before the first upload it says «لم تُنشر
+  بيانات بعد — يظهر الحضور بعد أول مزامنة للمشرفين»; a broken link, or a deleted group, says «الرابط غير صالح أو انتهت
+  صلاحيته».
+- The «رئيسي» phone uploads the pages after it syncs, at most once every 30 minutes, and only those that changed.
+  «مشرف» and «ماسح» phones upload nothing for it, so the server's free limits do not shrink as phones are added.
+- A card switch, «رمز ولي الأمر على ظهر البطاقة» («من يحمل البطاقة يرى حضور الطالب»): on by default with sync, kept
+  on this phone only, hidden without sync. «طباعة الوجه الخلفي» can be turned on with the parent QR alone.
+- The scanner ignores the parent QR: «هذا رمز ولي الأمر (ظهر البطاقة) — امسح الوجه الأمامي», nothing recorded.
+- Sync server: `PUT /v1/parent` (a device token; at most 100 snapshots, newer wins, another group's id refused) and
+  `GET /v1/parent/:pid` (no auth, `Cache-Control: no-store`, 60 per minute per IP); deleting a group deletes its
+  snapshots. Migration `server/migrations/0003_parent.sql`.
+
+### Changed
+- **Card backs are per student.** Each back is printed exactly behind its own student's front, on full and partial
+  sheets and on turned slots. With the parent QR on, the standard size keeps 2 of the 4 contact QRs («هذا المقاس يتسع
+  لـ ٢ من ٤ رموز تواصل»); «متوسطة» and larger keep all 4.
+- The «يتسع لـ X من Y» note now also shows when no contact QR fits.
+
 ## [1.5.0] — 2026-12-09
 
 **Before you update:** the sync server must be migrated and redeployed first (`server/migrations/0002_roles.sql`,

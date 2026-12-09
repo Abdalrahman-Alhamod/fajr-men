@@ -78,10 +78,10 @@ Deployment, as in the roles spec: migration, then Worker deploy, then docs.
 
 ## Client: publishing snapshots
 
-- The publisher (`js/data/parent-publish.js`) runs after a successful sync run, at most once every 10 minutes, and only on devices with sync on.
-- It builds the snapshot of every live student whose card is printable, hashes each plaintext, and uploads only the snapshots whose hash changed since the last upload. Hashes are kept in device-local meta. An empty change set costs nothing.
-- **Write budget:** about one upload per student per active day. 300 students gives about 300 writes a day per group, within the D1 free limits for many mosques. The design notes the scale path: snapshots could be batched per group if limits get tight.
-- Which device publishes doesn't matter. They all compute the same snapshot from converged data, so newest-wins is safe.
+- The publisher (`js/data/parent-publish.js`) runs after a successful sync run, only on devices with sync on, and **only on a «رئيسي» (`main`) device** — every group has at least one (the `last_main` guard). Members («مشرف») and scanners («ماسح») never publish. It runs **at most once every 30 minutes** per device.
+- It builds the snapshot of every live student whose card is printable, hashes each plaintext (ignoring the `at` stamp), and uploads only the snapshots whose hash changed since the last upload. Hashes are kept in device-local meta. An empty change set costs nothing. The group-wide work (session days, presence, the month's ranking) is computed once per run and shared by every student's snapshot.
+- **Write budget:** a scan on a new day changes every student's snapshot, because the honor board is inside each one. With one publishing device and a 30-minute spacing, a scanning morning costs about one or two uploads per student: 300 students gives about 300–600 writes a day per group, within the D1 free limits for many mosques. Letting every device publish every 10 minutes (the first draft) would have multiplied that by the number of phones and by three, for no gain: parents do not need minute freshness. The scale path, if limits get tight: batch the snapshots per group.
+- **Freshness:** the page is as recent as the main device's last sync, plus up to 30 minutes. A scan on a member or scanner phone shows once it has reached the main device. All devices compute the same snapshot from converged data, so newest-wins on the server stays safe if a group has several main devices.
 
 ## Client: the card back
 

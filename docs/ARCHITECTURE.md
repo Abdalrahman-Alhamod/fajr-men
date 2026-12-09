@@ -41,6 +41,7 @@ index.html ── js/app.js (boot, theme, shell, brand, router wiring, ?seed dev
                 ├── js/data/repo.js → js/data/db.js  the ONLY reader/writer of IndexedDB (+ repo-sync.js)
                 │      │ uses
                 └── js/core/*.js                    pure logic: no DOM, no IndexedDB, no globals (node-tested)
+parent.html ── js/parent/main.js (the read-only parent page, v1.6.0: core modules only, no shell, no IndexedDB; §14)
 sw.js  (service worker: precache + offline + update flow)          vendor/ (jsQR, qrcode, SheetJS: classic scripts)
 server/ (optional sync server: Cloudflare Worker + D1; imports js/core/pow.js and js/core/sync-crypto.js)
 ```
@@ -60,11 +61,11 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/report.js` | Excel sheet rows (summary, grid, log, single student), report title, "all time" range. |
 | `core/merge.js` | Merge two data sets (newest `updatedAt` wins, earliest `registeredOn`, `resetAt` rule) and count what a merge would remove (preview). |
 | `core/backup.js` | Backup format v1: build, validate, file name, reminder rule, logo data-URL check. |
-| `core/ids.js`, `core/qr-payload.js` | Student ids (6 chars, no look-alikes) and the QR text `FAJR1|<id>|<name>`. |
+| `core/ids.js`, `core/qr-payload.js` | Student ids (6 chars, no look-alikes) and the QR text `FAJR1|<id>|<name>`; `isParentQrText` (a `…/parent.html#…` link, any host: the scanner names it instead of recording). |
 | `core/search.js` | Arabic-normalized search (hamza/alef/ta-marbuta/harakat folding), halaqa filters and `sortStudents` (the students list orders: name, added, edited, most / least present this month; ties by name; card stubs last when edited). |
 | `core/student-import.js` | Spreadsheet import, pure (no DOM, storage or `XLSX` global): header detection in the first 5 rows (known Arabic/English headers after normalization) or, without headers, the first mostly-text column of the first 20 rows as the name; cell cleaning (phone from the displayed text, 6–15 digits; birth date from an Excel serial, `YYYY-MM-DD`, `D/M/YYYY`, `D-M-YYYY`, not in the future); `buildPreview` gives each non-empty row a status (`new`, `exists`, `dup`, `noname`, by `nameKey`) and its warnings; the limits (2000 rows, 5 MB) and the user-facing messages. |
 | `core/scan-gate.js` | 3-second cooldown per QR text for the camera loop. |
-| `core/card-layouts.js` | The card geometry, in millimetres: sizes and orientations, custom sizes, sheet packing (slots, some turned), crop marks, pages, badge content boxes, printed QR size. |
+| `core/card-layouts.js` | The card geometry, in millimetres: sizes and orientations, custom sizes, sheet packing (slots, some turned), crop marks, pages, badge content boxes, printed QR size, and the back of a card (`backGrid`, `backLayout` with the optional parent QR; moved here from `views/cards.js` in 1.6.0, which re-exports them). |
 | `core/whatsapp.js` | wa.me links, phone normalization to international digits, message templates and message texts. |
 | `core/zip.js` | Store-only ZIP writer (CRC-32, UTF-8 names, Blob parts). |
 | `core/pdf.js` | Minimal PDF 1.4 writer: one baseline JPEG per page embedded as-is (DCTDecode), fitted in A4 margins, classic xref. |
@@ -73,14 +74,16 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/names.js` | Unique names: `nameKey` (folded comparison key), `duplicateGroups` (live students sharing a key), the «يوجد طالب بهذا الاسم — اكتب الاسم الثلاثي» message. |
 | `core/sync-join.js` | The deterministic joins of two versions of a synced record (student, photo, day, setting, reset; attendance keeps the earliest live `time`; a card stub never beats a real student), canonical JSON tie-break, the reset rule while synced (`resetDrops`) and the hybrid clock. |
 | `core/sync-crypto.js` | Web Crypto only (runs in node, the browser and the Worker): data key, HKDF-derived AES-GCM and HMAC keys, `seal`/`open`, opaque `recordKey`, base64url. |
-| `core/sync-code.js` | Invite and recovery codes (`FAJRSYNC1|I|…`, `FAJRSYNC1|R|…`), the printable recovery groups, `isSyncServer` (https, or http on localhost). |
+| `core/sync-code.js` | Invite and recovery codes (`FAJRSYNC1|I|…`, `FAJRSYNC1|R|…`), the printable recovery groups, `isSyncServer` (https, or http on localhost), `DEFAULT_SYNC_SERVER` (here since 1.6.0 so parent.html can use it; `data/sync.js` re-exports it). |
+| `core/parent.js` | The parent page's data (§14): `makeSnapshotContext` (the group-wide work, once per publish) and `buildSnapshot` (one child: two months, streak, the honor board and the child's rank, ≤ 12 KB, the logo dropped first), `parentIds` (`pid`, `pkey`), `parentUrl` / `parseParentUrl`, `encryptSnapshot` / `decryptSnapshot` (AES-128-GCM), `snapshotHash` (ignores the `at` stamp). |
 | `core/pow.js` | Proof-of-work for group creation (SHA-256 leading zero bits), shared by the client and the Worker. |
 | `core/format.js` | Arabic digits, plural phrases, percent, 12-hour time, avatar colours (WCAG contrast helper). |
 | **data** | |
 | `data/db.js` | `openDb` (schema v2: v1's `students`, `attendance`, `settings` plus `outbox` and `meta` for sync; another tab's upgrade closes the connection and calls back), `req`, `withTx` (resolves only after commit; aborts on throw). |
 | `data/repo.js` | Settings, students (`updateStudent` stores nothing when no field changes after cleaning: no new `updatedAt`, no `photoAt`, no outbox entry; `importStudents` adds many in ONE transaction through the create path, re-checking unique names inside it, all or nothing), attendance, scan flow, bulk day edit (`setDayAttendance`), reset, export/import (+ `previewMerge` dry run), storage info, attendance read cache. Another tab's database upgrade drops the handle (writes fail with «تم تحديث قاعدة البيانات في نافذة أخرى — أعد تحميل التطبيق») and fires `fajr:db-closed` (app.js shows a sticky reload toast). |
 | `data/repo-sync.js` | Sync side of the repository (re-exported by repo.js): sync state, outbox (`listOutbox`, `ackOutbox` by stamp), `queueAll`, `readForPush` (plaintext student/photo/day/setting/reset records; day entries compact, without id/date/studentId), `getSyncEnded`/`clearSyncEnded` (marker left when the server removed the device) and `applyRemote` (joins pulled records in one transaction, writes back what differs, observes the hybrid clock). While a sync state is stored, every repo mutation takes its stamps from the hybrid clock and queues its keys. |
-| `data/sync-api.js` | One `fetch` wrapper per mailbox route (server/src/handler.js); every failure is a `SyncError {code, status, retryAfter}` (`unreachable` when no answer arrived). Holds the push limits the engine batches by. |
+| `data/sync-api.js` | One `fetch` wrapper per mailbox route (server/src/handler.js), `putParent` included; every failure is a `SyncError {code, status, retryAfter}` (`unreachable` when no answer arrived). Holds the push limits the engine batches by. |
+| `data/parent-publish.js` | The parent-page publisher (§14): `publishParents` after a successful sync run, on a `main` device only, at most every 30 minutes; uploads only the snapshots whose hash changed (bookkeeping in `meta` `parent-publish`, device-local). Never throws, never logs. |
 | `data/sync.js` | The sync engine: `startSync`/`stopSync` (triggers: start, `online`, visible, 20 s after the last local write via repo's `fajr:outbox` event, every 5 min while visible), `syncNow` (push outbox in batches ≤ 200 rows / ~3 MB, ack after 200; pull pages, decrypt, `applyRemote`, then advance `lastSeq`; push again if anything is queued), one run per origin (Web Locks), backoff 30 s / 2 min / 10 min; a push refused for its content never stops the pull, a row over the server cap is dropped and noted (`too_large`), a member never pushes `reset:`; `syncStatus`/`onSyncStatus`, `dismissSyncEnded`, `needsSyncBeforeSend`. |
 | **ui** | |
 | `ui/dom.js` | `h()` element builder (no string handlers, unsafe URLs dropped), icons, toasts, accessible modals. |
@@ -100,6 +103,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `ui/sync-gate.js` | Who may resolve a same-name pair: this device with sync off, else a main device (synchronous; the role is pushed in by the status). |
 | `ui/duplicates.js` | «طالبان بالاسم نفسه» notice (students list, student page) and the resolve dialog («دمج» → `repo.mergeStudents`, «مختلفان» → rename; members see «بانتظار قرار الجهاز الرئيسي»). |
 | **views** | `scan`, `students` (search, halaqa and photo filters, the «ترتيب» select kept in the device-local `studentsSort`), `student-import` (`#/students/import`: read the first sheet of an xlsx or CSV with the vendored SheetJS mini build — CSV as text, UTF-8, UTF-16 with a BOM or windows-1256, so leading zeros survive; legacy .xls is refused with «احفظه بصيغة xlsx» — then the preview with status chips and the column mapping, and `repo.importStudents` on confirm), `quick-photos` (students without a photo, one at a time), `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings` (five tabs: عام · المنشورات · الصور والبطاقات · البيانات · المزامنة; `#/settings?tab=posts` opens one), `settings-sync` (the «المزامنة» tab: create, join by scan or paste, status and «مزامنة الآن», invite QR with countdown, devices, recovery, leave/delete), `install`. |
+| **parent** | `parent/main.js` (parent.html): parse the link, show the cached snapshot at once, fetch `GET /v1/parent/<pid>`, decrypt, render (month tabs, calendar, honor board, «آخر تحديث»), and the states loading / no data / invalid / offline. |
 | `js/types.js` | JSDoc typedefs only (`Student`, `Attendance`, `Settings`, `BackupV1`, `CardLayout`, …). Never loaded. |
 | `js/dev-seed.js` | Dev-only demo data (`?seed=1`) and the performance data set (`?seed=perf`); localhost only, not precached. |
 
@@ -321,8 +325,17 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
   `{x, y, w, h, rot}` (`w × h` is its footprint; `rot` 90 = turned on the sheet only, the card keeps its design).
   `perPage(value)` is the packed count, shown in the picker («٥٤×٨٥٫٦ مم، ١٠ في الصفحة»); `cropMarks` draws the
   cut lines of the strips in use into the margins, shortened to the room there.
-- **Back side** (`views/cards.js` `backSheet`, `backLayout`): each front sheet is followed by its back, every back on
-  its card's slot mirrored in x (`210 − x − w`) and turned the other way (−90°), so a long-edge duplex print lines up.
+- **Back side** (`views/cards.js` `backSheet`; the geometry `backGrid` / `backLayout` lives in `core/card-layouts.js`
+  and is re-exported from `views/cards.js`): each front sheet is followed by its back, every back on its card's slot
+  mirrored in x (`210 − x − w`) and turned the other way (−90°), so a long-edge duplex print lines up. Since 1.6.0
+  backs are **per student**: back *i* is student *i*'s, behind its own front, on full and partial sheets, and carries
+  `data-id`.
+- **Parent QR on the back** (1.6.0, sync on and the device-local `cardParentQr` on, the default): each back gets the
+  student's `parentUrl(appSite, pid, pkey, server?)` QR (20–28 mm with its quiet zone, never dropped) with «صفحة ولي
+  الأمر» and «امسحه بكاميرا الجوال لمتابعة حضور ابنك», beside it or under it. `backLayout({parent})` searches, in
+  order: the most contact codes (≥ 15 mm, dropped last-in-order as before), the roomiest header, the arrangement for
+  the card's shape, the largest parent QR, the widest text box. The standard size keeps 2 of 4 contact codes; `md`
+  and larger keep all 4. Without sync no parent QR is printed, whatever is stored.
 - Badges (`kind: 'badge'`, every size and orientation): `badgeBoxes(value, {photo, halaqa, punch})` returns every
   content box in mm. Portrait: the 8 mm lanyard band with the 13 × 3.2 mm punch-hole guide (punch on), the photo
   beside the brand panel, name, halaqa, QR, id. Landscape: the band along the top long edge (punch on), the QR on
@@ -368,13 +381,13 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
 |---|---|---|---|
 | Pure logic | `node:test` | `npm test` | dates/Hijri, absence rules, ranking, merge, sync joins (both orders), record crypto, sync codes, proof-of-work, name folding, backup validation, ZIP, WhatsApp texts and phones, card geometry, routes, `sw.js` asset list + versions, colour contrast of the design tokens. |
 | Browser units | in-page harness (`tests/browser/*.btest.js`) in headless Chromium | `bash tests/run-browser.sh` | repo/IndexedDB (incl. the read cache), router, shell, views (scan, reports, boards, cards, settings, WhatsApp payloads with stubbed `navigator.share`/`window.open`), images, logo. |
-| End-to-end UI | CDP, no deps | `node tests/e2e/verify-ui.mjs` (`ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import`) | every route × 390 light/dark, 1280, 360, empty DB (no JS errors, no overflow, Arabic digits); user flows; real PDF printing with every QR decoded; ZIP contents; logo everywhere; WhatsApp payloads; accessibility audit; option matrix (theme × calendar × offset incl. month boundaries, period × halaqa vs the raw DB, Excel parsed, data shapes, overlap check); back-dated bulk entry vs the raw DB; the students sort and the import page (a generated xlsx on the real file input → the preview). |
+| End-to-end UI | CDP, no deps | `node tests/e2e/verify-ui.mjs` (`ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles,parent`) | every route × 390 light/dark, 1280, 360, empty DB (no JS errors, no overflow, Arabic digits); user flows; real PDF printing with every QR decoded; ZIP contents; logo everywhere; WhatsApp payloads; accessibility audit; option matrix (theme × calendar × offset incl. month boundaries, period × halaqa vs the raw DB, Excel parsed, data shapes, overlap check); back-dated bulk entry vs the raw DB; the students sort and the import page (a generated xlsx on the real file input → the preview); the scanner's screens (`roles`); the parent page (`parent`: the card back's parent QR read off the screen and opened, snapshot and states at 390 light/dark and 1280, a11y). |
 | Offline | CDP | `node tests/offline-check.mjs` | every route works with the network cut, all responses from the SW. |
 | Update | CDP | `node tests/update-check.mjs` | update toast → one reload → new cache, data kept. |
-| Firefox print | WebDriver BiDi | `node tests/e2e/firefox-print.mjs` | every size × orientation, the stickers and a custom size print in Firefox too: ⌈25 / perPage⌉ pages, 25 unique QR codes decoded (turned cards turned back first), the smallest ≥ the layout's `minSymbolMm`. |
-| Sync server | `node:test` + `node:sqlite` D1 stand-in | `npm test` (`tests/server/handler.test.js`) | every route of `server/src/handler.js`: auth, roles, single-use invites and challenges, proof-of-work, push upsert by `updatedAt`, paging by rows and bytes, quotas, rate limits, cleanup. |
+| Firefox print | WebDriver BiDi | `node tests/e2e/firefox-print.mjs` | every size × orientation, the stickers and a custom size print in Firefox too: ⌈25 / perPage⌉ pages, 25 unique QR codes decoded (turned cards turned back first), the smallest ≥ the layout's `minSymbolMm`; then the back side with sync on (std-p mixed, md-p, lg-p): every back's parent QR, read at the mirror of its front's slot, is the link of the student on that front (≥ 20 mm). |
+| Sync server | `node:test` + `node:sqlite` D1 stand-in | `npm test` (`tests/server/handler.test.js`) | every route of `server/src/handler.js`: auth, roles, single-use invites and challenges, proof-of-work, push upsert by `updatedAt`, paging by rows and bytes, quotas, rate limits, cleanup; the parent routes (PUT newer-wins and cross-group refusal, public GET, 404, rate limit, group deletion cascade). |
 | Sync in the browser | in-page harness | `bash tests/run-browser.sh` (`outbox`, `sync`, `sync-ui`, `duplicates` `.btest.js`) | outbox and stamps, `applyRemote` joins, the engine against a fake server (batches, backoff, removal, refused pushes), lifecycle, the sync tab, status dot, pre-send check, duplicates dialog. |
-| Sync end-to-end | CDP, two browser profiles + `tests/server/dev-server.mjs` | `node tests/e2e/sync-e2e.mjs` | create, invite QR decoded from a screenshot, join by paste, offline scans on both phones, «مزامنة الآن», earliest arrival time kept, «طالبان بالاسم نفسه» → «دمج», device removal keeps data, «لم تكتمل المزامنة». |
+| Sync end-to-end | CDP, two browser profiles + `tests/server/dev-server.mjs` | `node tests/e2e/sync-e2e.mjs` | create, invite QR decoded from a screenshot, join by paste, offline scans on both phones, «مزامنة الآن», earliest arrival time kept, «طالبان بالاسم نفسه» → «دمج», device removal keeps data, «لم تكتمل المزامنة», a scanner phone, and the parent page (A publishes; one child's link opens on another browser and shows the attendance). |
 | Performance | CDP | `node tests/perf/perf.mjs` | render budgets with 1000 students × 365 days (below). |
 | Devices | manual | [`docs/TESTING.md`](TESTING.md) | install, camera at dawn, iOS sound, airplane mode, WhatsApp on real phones. |
 
@@ -606,3 +619,36 @@ share only.
   so). A removed or demoted phone keeps what it already had.
 - Device names are not encrypted (the server lists them); the UI suggests «جوال المشرف ١».
 - Sync runs only while the app is open; a removed device keeps what it already had (no key rotation).
+
+## 14. The parent page (optional, v1.6.0)
+
+Design: [`specs/2026-12-09-parent-page-design.md`](specs/2026-12-09-parent-page-design.md). Server routes and
+migration: [`SYNC-SERVER.md`](SYNC-SERVER.md) §1 and §1.2. Only for a mosque with sync on.
+
+- **Ids and keys** (`core/parent.js`, permanent formats): `pid` = base64url of the first 16 bytes of
+  `HMAC-SHA256(hmacKey, 'parent:' + studentId)` (the group's HMAC key), `pkey` = 16 bytes of
+  `HKDF-SHA256(dataKey, empty salt, 'fajr-parent ' + studentId)`. Any device of the group computes the same pair, and
+  one child's key opens nothing else. The link is `<site>/parent.html#<pid>.<pkey>`, plus `&s=<server>` when the
+  group is not on `DEFAULT_SYNC_SERVER`; the fragment never reaches a server.
+- **Snapshot** `{v:1, name, halaqa, mosque, logo?, cal, offset, months, honor, at}`: the current and the previous
+  month (`days: [{d, s: p|a|n}]`, present, sessions, rate, streak), the app's `topAttendees` board for the current
+  month and the child's rank. Plaintext ≤ 12 KB (the logo goes first, then honor rows from the end, keeping the
+  child's own). Sealed with AES-128-GCM, random 96-bit IV, `iv || ciphertext` in base64url.
+- **Publisher** (`data/parent-publish.js`): `sync.js` fires `publishParents()` after a successful run and forgets it.
+  It runs only on a `main` device («رئيسي»; every group has one), at most once every 30 minutes (`at` is claimed
+  before the work, so a failed run waits too), builds every live student's snapshot from one shared context
+  (`makeSnapshotContext`: about 0.1 s for 300 students × a year on a laptop), and uploads in chunks of 100 only those
+  whose `snapshotHash` changed. Members and scanners never publish, so the server's writes do not grow with the
+  number of phones. A scan on a new day changes every snapshot (the honor board is in each), so a session costs
+  about one upload per student per window.
+- **The page** (`parent.html`, `js/parent/main.js`, `css/parent.css`): imports pure core modules only. It shows the
+  cached copy at once (`localStorage` `fajr-parent:<pid>`, still encrypted), fetches with a 15 s timeout, and settles
+  on one of: the snapshot; «لم تُنشر بيانات بعد — يظهر الحضور بعد أول مزامنة للمشرفين» (404, nothing cached); «الرابط
+  غير صالح أو انتهت صلاحيته» (bad link, wrong key, or a 404 for a pid this phone had seen); offline with the cached
+  copy, or «تعذّر الاتصال…» with «إعادة المحاولة». The month tabs are a keyboard tablist (RTL arrows). The page and
+  its modules are precached by `sw.js` for the app's own users; a parent's phone has no service worker.
+- **Scanner guard**: the scan view checks `isParentQrText` before `recordScan` and says «هذا رمز ولي الأمر (ظهر
+  البطاقة) — امسح الوجه الأمامي»; nothing is recorded.
+- **Limits**: anyone holding the card (or a photo of its back) sees the page; one link cannot be revoked without
+  reprinting the cards; a new group means new keys, so old backs stop working. The page is as fresh as the main
+  device's last sync plus up to 30 minutes.

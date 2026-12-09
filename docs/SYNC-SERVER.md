@@ -37,7 +37,7 @@ account (no card) and Node 22+, from a full checkout of this repository: `wrangl
 Check it with `curl https://fajr-sync.<account>.workers.dev/v1/challenge`; the answer is a JSON challenge.
 
 The app's default is the project's own server, `https://fajr-sync.fajr-men.workers.dev` (`DEFAULT_SYNC_SERVER` in
-`js/data/sync.js`). A fork that runs its own server changes that constant to its Worker URL, bumps the version
+`js/core/sync-code.js`). A fork that runs its own server changes that constant to its Worker URL, bumps the version
 (`sw.js` `VERSION`, `js/version.js`, `package.json`) and publishes the app. A single mosque can instead enter its own
 address in «خيارات متقدمة» ← «عنوان خادم المزامنة» before «إنشاء». Other phones never need it: the invite QR carries
 the server URL.
@@ -60,6 +60,19 @@ not break against an older Worker (its capabilities travel in a query parameter 
 scanner can be made until the Worker is updated: the app refuses a scanner invite or «جعله ماسحاً» with «حدّث خادم
 المزامنة أولاً». Older apps keep working with the new Worker. A self-hosted server follows the same three steps
 before its mosque uses the scanner role.
+
+**The parent page (app 1.6.0).** Same order, same reminder: your real `database_id` in your **local**
+`wrangler.toml` first. Then, from `server/`:
+
+1. `npx wrangler d1 execute fajr-sync --remote --file=migrations/0003_parent.sql` (creates the `parent` table and its
+   index; `IF NOT EXISTS`, so a second run is harmless);
+2. `npx wrangler deploy`;
+3. then publish the app 1.6.0.
+
+The new Worker deletes a group's `parent` rows with the group, so it fails on group deletion and on the daily cleanup
+against a database without the table. A 1.6.0 app against an older Worker syncs as before: its uploads to
+`PUT /v1/parent` fail (the old Worker does not know the route), the publisher tries again 30 minutes later, and parents see «لم تُنشر بيانات بعد» until
+the Worker is updated. Older apps never call the new routes.
 
 ## 1.1 What the server enforces: device roles
 
@@ -88,6 +101,27 @@ API changes in 1.5.0 (the full table is in [`server/README.md` → API](../serve
   older app, or «جعله ماسحاً» on a device whose app has not sent `roles` yet, answers 409 `update_required` (the
   invite is not used up). The main shows «حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً». An older
   app made a scanner would keep pushing edits the server refuses, and would stop syncing.
+
+## 1.2 The parent page: routes
+
+Each card back can carry a QR that opens `parent.html#<pid>.<pkey>` (plus `&s=<server>` when the group is not on the
+default server): a read-only page with one child's attendance and the honor board. The design is
+[`docs/specs/2026-12-09-parent-page-design.md`](specs/2026-12-09-parent-page-design.md).
+
+- `pid` is derived from the student id and the group key (an HMAC), so the server cannot link it to a student;
+  `pkey` is that student's own AES key (HKDF of the group key). The fragment never reaches any server.
+- `PUT /v1/parent` (a device token; any role may call it, but the app publishes only from `main` devices):
+  `{items: [{pid, data, updatedAt}]}`, at most 100 items, `data` ≤ 20,000 base64url characters. Each item is upserted
+  only when its `updatedAt` is newer. A `pid` that belongs to another group is not written and is listed in the
+  answer: `{accepted, refused: [pid…]}`. The rows count against the device's write budget like a push.
+- `GET /v1/parent/:pid`: **no auth**. `{data, updatedAt}` or 404 `not_found`; `Cache-Control: no-store`, CORS, and
+  60 requests per minute per IP (in memory per Worker instance, best effort: no D1 write per read).
+- Deleting a group (and the daily cleanup of dead groups) deletes its `parent` rows.
+
+**Write budget.** One main device publishes, after a successful sync, at most once every 30 minutes, and uploads only
+the snapshots whose content changed. A scan on a new day changes every student's snapshot (the honor board is in
+each), so a busy morning costs about one or two uploads per student: 300 students ≈ 300–600 writes per mosque per
+day. Members and scanners never publish, so the cost does not grow with the number of phones.
 
 ## 2. Self-hosting (a mosque that wants its own server)
 
@@ -120,9 +154,9 @@ Cloudflare's free limits are **per account**, shared by every mosque on that ser
 | Resource | Free limit | Use here |
 |---|---|---|
 | Worker requests | 100,000 / day (resets 00:00 UTC) | about 100–200 per mosque per day → several hundred mosques |
-| D1 rows written | 100,000 / day | the binding limit: attendance travels as **one record per day**, so a session costs a few dozen writes per mosque; a year of history is about 365 day rows on the first upload |
+| D1 rows written | 100,000 / day | the binding limit: attendance travels as **one record per day**, so a session costs a few dozen writes per mosque; a year of history is about 365 day rows on the first upload. The parent page adds about one or two writes per student per session day (§1.2) |
 | D1 rows read | 5 million / day | pulls read only rows newer than the device's last sequence number |
-| D1 storage | 500 MB per database | about 100 mosques with photos (≈ 25 KB each), far more without |
+| D1 storage | 500 MB per database | about 100 mosques with photos (≈ 25 KB each), far more without; a parent snapshot adds ≤ 20 KB per student |
 | Worker CPU | 10 ms per request | push bodies ≤ 3 MB and pull pages ≈ 2 MB keep JSON parsing inside it |
 
 No card is needed. **Over a limit, requests fail until 00:00 UTC; nothing is ever billed.** Scanning never depends
@@ -154,6 +188,11 @@ What protects a mosque's data:
   one use. The recovery code joins as main; using it rotates it.
 - **Device tokens.** 256-bit random bearer tokens; the server stores only their SHA-256. A removed device's token is
   refused from then on.
+
+- **Parent snapshots.** Each is encrypted with that student's own key, which exists only in the QR on the card's
+  back. The server stores ciphertext under an opaque `pid`. Whoever holds the card (or a photo of its back) can read
+  that one child's page: the app says «من يحمل البطاقة يرى حضور الطالب». The page holds the child's name, halaqa,
+  two months of attendance and the month's honor board (names and day counts), no phone numbers or photos.
 
 - **Roles on the server.** What a device may push is decided by its role on the server (§1.1), not by the app: a
   modified app on a «ماسح» phone still cannot change students, photos or the mosque's settings for the others.

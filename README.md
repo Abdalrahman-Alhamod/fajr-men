@@ -31,6 +31,7 @@
 - **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك (القياسية المُوصى بها ١٠ في الورقة، ومقاسات أخرى، ومقاس مخصص)، عمودية أو أفقية، مع علامات القص، أو صور عالية الدقة (ZIP).
 - **هوية المسجد**: الاسم والشعار على اللوحات والبطاقات والتقارير.
 - **مزامنة بين جوالات المشرفين** (اختيارية): كلٌّ يمسح على جواله، وتصبح البيانات واحدة على الجميع، مشفّرة، ودون حسابات. لكل جوال نوع: **مشرف** (كل شيء) أو **ماسح** (تسجيل الحضور فقط، لجوال الباب أو المتطوّع).
+- **صفحة ولي الأمر** (مع المزامنة): رمز على ظهر بطاقة كل طالب يفتح لولي أمره صفحة للقراءة فقط، دون تطبيق ولا حساب: حضور ابنه في الشهر الحالي والسابق ولوحة الشرف. مشفّرة بمفتاح خاص بكل طالب في الرمز نفسه، فمن يحمل البطاقة يرى حضور الطالب.
 - **لا تضيع البيانات**: حفظ فوري، نسخ احتياطي واستعادة (استبدال أو دمج بين أجهزة)، نسخة تلقائية قبل التصفير، وتذكير أسبوعي.
 - مظهر فاتح وداكن، عربي بالكامل، يمكن الوصول إليه (تباين AA، أهداف لمس ٤٤ بكسل، لوحة مفاتيح وقارئ شاشة).
 
@@ -57,6 +58,10 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 فقط). بعدها تتزامن البيانات وحدها متى توفّر الإنترنت، والمسح
 لا ينتظر الإنترنت أبداً. قبل إرسال التقرير ينبّه التطبيق إن لم تكتمل المزامنة. دون المزامنة يعمل التطبيق كما هو على جهاز
 واحد. الشرح الكامل: [دليل المستخدم ← المزامنة](docs/USER-GUIDE.md#١٠-المزامنة-بين-جوالات-المسجد).
+
+ومع المزامنة يحمل ظهر كل بطاقة **رمز ولي الأمر**: يمسحه بكاميرا جواله فيرى حضور ابنه ولوحة الشرف، وتتحدّث الصفحة بعد
+مزامنة الجهاز الرئيسي (كل ٣٠ دقيقة على الأكثر). يمكن إيقافه من صفحة بطاقات QR. التفاصيل:
+[دليل المستخدم ← صفحة ولي الأمر](docs/USER-GUIDE.md#صفحة-ولي-الأمر).
 
 > **الخصوصية:** تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم.
 
@@ -115,6 +120,8 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
   الخادم عدد السجلات وأحجامها وأوقات تعديلها، و**أسماء الأجهزة كما كُتبت** (غير مشفّرة) وعناوين IP للجوالات — لا أسماء
   الطلاب ولا أرقام أولياء الأمور. لذلك اختر للجهاز اسماً عاماً مثل «جوال المشرف ١». لا يدخل جوال إلا بمسح رمز من
   الجهاز الرئيسي، والجهاز الرئيسي يستطيع إزالة أي جوال.
+- **صفحة ولي الأمر:** صفحة كل طالب مشفّرة بمفتاح لا يوجد إلا في الرمز على ظهر بطاقته، فلا يقرؤها الخادم. لكن **من يحمل
+  البطاقة يرى حضور الطالب** (وأسماء من في لوحة الشرف)، فلا تنشر صور ظهر البطاقات.
 - الإرسال إلى واتساب لا يحدث إلا حين تضغط الزر وتختار المحادثة بنفسك.
 - ملف النسخة الاحتياطية يحوي بيانات الطلاب وأرقام أولياء الأمور: احفظه في مكان آمن ولا تنشره.
 
@@ -138,7 +145,7 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 **Rijal al-Fajr** («رجال الفجر», "men of Fajr") is a free, offline-first Progressive Web App that records students'
 attendance at the dawn (Fajr) prayer by scanning a QR card per student. It computes fair attendance/absence, shows a
 monthly calendar per student (Hijri Umm al-Qura and Gregorian), produces honor boards and daily reports as images,
-imports the student list from an Excel/CSV file, exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL).
+imports the student list from an Excel/CSV file, exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL). With sync on, each card's back carries a QR that opens a read-only, end-to-end encrypted parent page (`parent.html`) with that child's attendance and the honor board.
 
 **No accounts, no build step, no npm dependencies.** Plain HTML/CSS/ES modules; the data lives in the browser's
 IndexedDB on the supervisor's device; a service worker makes it work fully offline. **Optional multi-device sync**
@@ -155,6 +162,7 @@ js/core/    pure logic (dates, attendance rules, honor boards, merge, backup for
 js/data/    IndexedDB access (db.js) and the repository (repo.js), the only data reader/writer
 js/ui/      DOM helpers, canvas/PNG rendering, camera, sharing, PWA glue
 js/views/   one module per screen
+parent.html, js/parent/, css/parent.css    the read-only parent page (card-back QR, with sync)
 css/        app.css (design tokens, light/dark themes, RTL via logical properties)
 vendor/     jsQR, qrcode-generator, SheetJS (with licences)   fonts/  IBM Plex Sans Arabic   icons/  app icons
 server/     the optional sync server (Cloudflare Worker + D1): handler, schema, wrangler.toml, deploy steps
@@ -182,7 +190,7 @@ npm run test:offline -- <url>              # every route offline → OFFLINE:PAS
 npm run test:update -- <url>               # update toast → one reload, data kept → UPDATE:PASS
 npm run test:e2e -- <url>                  # screens, flows, print, WhatsApp, a11y → VERIFY:PASS
 npm run test:perf -- <url>                 # 1000 students × 365 days → PERF:PASS
-npm run test:sync -- <url>                 # three phones (one «ماسح») + a local sync server → SYNC-E2E:PASS
+npm run test:sync -- <url>                 # three phones (one «ماسح»), the parent page + a local sync server → SYNC-E2E:PASS
 ```
 
 `<url>` is a running static server (default `http://127.0.0.1:8765/`); `CHROME_BIN` selects the browser. CI runs
