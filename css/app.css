@@ -1222,8 +1222,10 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .cards-custom { grid-column: 1 / -1; display: grid; gap: 8px; padding: 12px; border-radius: var(--r-control); background: var(--c-surface-2); border: 1px solid var(--c-border); }
 .cards-custom-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .cards-custom-result { font-size: .875rem; font-weight: 600; color: var(--c-accent); }
-.cards-custom-result:empty { display: none; }
-.cards-custom-result.is-refused { color: var(--c-absent-text); }
+.cards-custom-result.is-refused .cards-custom-why { color: var(--c-absent-text); }
+.cards-custom-now { font-weight: 500; color: var(--c-muted); }
+.cards-orient-wrap { grid-column: 1 / -1; display: grid; gap: 4px; }
+.cards-orient-label { font-weight: 600; color: var(--c-muted); }
 .cards-options { display: grid; gap: 10px; }
 .cards-options > [hidden] { display: none; }
 .cards-back-note { margin-block-start: -4px; padding-inline: 14px; color: var(--c-accent); }

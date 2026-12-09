@@ -414,13 +414,13 @@ test('size picker: a custom size — refused keeps the previous layout, accepted
     assert(!shown(root.querySelector('[data-orient="p"]')), 'no orientation for custom');
     assertEqual((await repo.getSettings()).cardLayout, 'std-p', 'nothing saved before a size is given');
     typeIn(w, '50', false); typeIn(hIn, '60', false);
-    assertEqual(result.textContent, 'المقاس صغير جداً على محتوى البطاقة', 'live refusal');
+    assertEqual(result.textContent, 'المقاس صغير جداً على محتوى البطاقة — تُطبع البطاقات الآن بمقاس قياسية (بطاقة بنكية) ٥٤×٨٥٫٦ مم', 'live refusal, with what prints meanwhile');
     w.dispatchEvent(new Event('change', { bubbles: true }));
     await settle(root);
     assertEqual((await repo.getSettings()).cardLayout, 'std-p', 'refused: previous layout kept');
     assertEqual(root.querySelector('.cards-page').dataset.layout, 'std-p');
     typeIn(w, '300');
-    assertEqual(result.textContent, 'المقاس أكبر من أن يُطبع على ورقة A4');
+    assertEqual(result.textContent, 'المقاس أكبر من أن يُطبع على ورقة A4 — تُطبع البطاقات الآن بمقاس قياسية (بطاقة بنكية) ٥٤×٨٥٫٦ مم');
     // Arabic-Indic digits are fine
     typeIn(w, '٩٢', false); typeIn(hIn, '١١٢', false);
     assertEqual(result.textContent, 'تُطبع ٩٠×١١٠ مم، ٤ في الصفحة', 'live result');
@@ -478,5 +478,63 @@ test('settings: a fresh install reads std-p; new values are not touched', async 
     const s = await repo.getSettings();
     assertEqual([s.cardLayout, s.cardPunchMark], ['lg-l', true]);
     assertEqual((await rawSettings(name)).cardLayout, 'lg-l');
+  });
+});
+
+test('size picker: a pending or refused custom size says which size prints meanwhile', async () => {
+  await withDb(async (root) => {
+    await seed(3);
+    await repo.saveSettings({ cardLayout: 'lg-l' });
+    await view(root);
+    root.querySelector('[data-size="custom"]').click();
+    await settle(root);
+    const result = root.querySelector('[data-custom-result]');
+    const w = root.querySelector('[data-custom-w]'), hIn = root.querySelector('[data-custom-h]');
+    assertEqual(document.activeElement, w, 'empty: the width field gets the focus');
+    assertEqual(result.textContent, 'اكتب مقاس الغلاف — تُطبع البطاقات الآن بمقاس كبيرة ٩×١١ سم ١٠٤×٨٤ مم', 'pending');
+    assert(shown(result), 'shown');
+    typeIn(w, '50'); typeIn(hIn, '60');
+    await settle(root);
+    assertEqual(result.textContent, 'المقاس صغير جداً على محتوى البطاقة — تُطبع البطاقات الآن بمقاس كبيرة ٩×١١ سم ١٠٤×٨٤ مم', 'refused');
+    assertEqual((await repo.getSettings()).cardLayout, 'lg-l');
+    typeIn(w, '92'); typeIn(hIn, '112');
+    await settle(root);
+    assertEqual(result.textContent, 'تُطبع ٩٠×١١٠ مم، ٤ في الصفحة', 'accepted: no note');
+    typeIn(w, '40');
+    await settle(root);
+    assertEqual(result.textContent, 'المقاس صغير جداً على محتوى البطاقة — تُطبع البطاقات الآن بالمقاس المخصص ٩٠×١١٠ مم', 'refused after an accepted one');
+    // with sizes in the fields, choosing custom again does not grab the focus (no keyboard on a phone)
+    root.querySelector('[data-size="std"]').click();
+    await settle(root);
+    w.blur();
+    typeIn(w, '92');
+    root.querySelector('[data-size="custom"]').click();
+    await settle(root);
+    assert(document.activeElement !== w, 'filled: no focus');
+    assertEqual((await repo.getSettings()).cardLayout, 'custom:90x110', 'the fields\' accepted size applies');
+  });
+});
+
+test('size picker: the orientation sits under the chosen size and names it when it is in «مقاسات أخرى»', async () => {
+  await withDb(async (root) => {
+    await seed(3);
+    await view(root);
+    const orient = () => root.querySelector('[data-orient="l"]');
+    const label = () => root.querySelector('.cards-orient-label');
+    assert(!orient().closest('.cards-sizes-list') && root.querySelector('[data-size="std"]').nextElementSibling.contains(orient()), 'under the recommended size');
+    assert(!shown(label()), 'no label for the recommended size');
+    root.querySelector('[data-sizes-more]').click();
+    root.querySelector('[data-size="lg"]').click();
+    await settle(root);
+    assert(orient().closest('.cards-sizes-list') && shown(orient()), 'in the «مقاسات أخرى» grid');
+    assertEqual(label().textContent, 'اتجاه كبيرة ٩×١١ سم');
+    assert(shown(label()), 'label shown');
+    orient().click();
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'lg-l');
+    root.querySelector('[data-size="std"]').click();
+    await settle(root);
+    assert(!orient().closest('.cards-sizes-list'), 'back under the recommended size');
+    assertEqual((await repo.getSettings()).cardLayout, 'std-l');
   });
 });

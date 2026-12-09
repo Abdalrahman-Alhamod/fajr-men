@@ -39,6 +39,12 @@ function sizeLine(value) {
   const L = layoutOf(value);
   return `${mmText(L.cardW)}×${mmText(L.cardH)} مم، ${toArabicDigits(perPage(value))} في الصفحة`;
 }
+/** What prints with layout L, in words: «تُطبع البطاقات الآن بمقاس قياسية (بطاقة بنكية) ٥٤×٨٥٫٦ مم». */
+function nowPrinting(L) {
+  const dims = `${mmText(L.cardW)}×${mmText(L.cardH)} مم`;
+  return L.kind === 'sticker' ? `تُطبع الآن ملصقات ${dims}`
+    : L.preset === 'custom' ? `تُطبع البطاقات الآن بالمقاس المخصص ${dims}` : `تُطبع البطاقات الآن بمقاس ${L.label} ${dims}`;
+}
 /** A measurement typed in the custom size fields (Arabic-Indic or Latin digits, «٫» or «,» as the point); NaN if none. */
 function mmInput(text) {
   const t = toLatinDigits(text).trim().replace(/[٫,،]/g, '.');
@@ -575,7 +581,7 @@ export async function render(root, params = {}) {
     else { // custom: the fields' size when it is accepted, else the layout stays until one is
       const r = customResult();
       if (r?.ok) setLayout(r.value); else paintPicker();
-      customW.focus();
+      if (!customW.value.trim()) customW.focus(); // only when there is something to type (no keyboard otherwise)
     }
   };
   const choiceBtn = (size, label, tag = null) => h('button', { type: 'button', class: 'size-choice', 'data-size': size, onClick: () => choose(size) },
@@ -589,7 +595,11 @@ export async function render(root, params = {}) {
     state.orient = o;
     if (isPreset(state.size)) setLayout(`${state.size}-${o}`); else paintPicker();
   } }, label));
-  const orientRow = h('div', { class: 'segmented is-block cards-orient', role: 'group', 'aria-label': 'اتجاه البطاقة' }, orientBtns);
+  const orientRow = h('div', { class: 'segmented is-block cards-orient', role: 'group', 'aria-labelledby': 'cards-orient-label' }, orientBtns);
+  // The orientation sits under the chosen size: under the recommended one, or under the «مقاسات أخرى» grid with
+  // the chosen size named (paintPicker moves it).
+  const orientLabel = h('span', { class: 'field-hint cards-orient-label', id: 'cards-orient-label' });
+  const orientWrap = h('div', { class: 'cards-orient-wrap' }, orientLabel, orientRow);
 
   // custom: the holder's inside opening, measured with a ruler; saved as soon as it is accepted (change / blur)
   const sizeInput = (attr) => h('input', { class: 'input', type: 'text', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done', [attr]: '' });
@@ -607,8 +617,12 @@ export async function render(root, params = {}) {
   }
   function paintCustom() {
     const r = customResult();
-    customOut.textContent = !r ? '' : r.ok ? `تُطبع ${sizeLine(r.value)}` : r.reason;
     customOut.classList.toggle('is-refused', !!r && !r.ok);
+    if (r?.ok) { customOut.textContent = `تُطبع ${sizeLine(r.value)}`; return; }
+    // pending or refused: say which size prints meanwhile (the previous one)
+    const L = layoutOf(state.layout);
+    customOut.replaceChildren(h('span', { class: 'cards-custom-why' }, r ? r.reason : 'اكتب مقاس الغلاف'),
+      h('span', { class: 'cards-custom-now' }, ` — ${nowPrinting(L)}`));
   }
   for (const input of [customW, customH]) {
     input.addEventListener('input', paintCustom);
@@ -643,13 +657,18 @@ export async function render(root, params = {}) {
       c.querySelector('.size-choice-meta').textContent = value ? sizeLine(value) + (size === 'stickers' ? '، الرمز والاسم فقط' : '') : 'بمقاس غلافك';
     }
     for (const b of orientBtns) b.setAttribute('aria-pressed', String(state.orient === b.dataset.orient));
-    orientRow.hidden = !isPreset(state.size); // stickers have one shape; a custom size's numbers decide
+    orientWrap.hidden = !isPreset(state.size); // stickers have one shape; a custom size's numbers decide
+    const inMore = isPreset(state.size) && state.size !== recommended.key;
+    if (inMore && orientWrap.nextElementSibling !== customForm) customForm.before(orientWrap);
+    if (!inMore && orientWrap.previousElementSibling !== mainChoice) mainChoice.after(orientWrap);
+    orientLabel.textContent = `اتجاه ${PRESETS.find((p) => p.key === state.size)?.label ?? ''}`;
+    orientLabel.hidden = !inMore;
     customForm.hidden = state.size !== 'custom';
     paintCustom();
   }
   const layoutField = h('div', { class: 'field cards-layout' },
     h('span', { class: 'field-label', id: 'cards-size-label' }, 'مقاس البطاقة'),
-    h('div', { class: 'cards-sizes', role: 'group', 'aria-labelledby': 'cards-size-label' }, mainChoice, orientRow, moreBtn, morePanel));
+    h('div', { class: 'cards-sizes', role: 'group', 'aria-labelledby': 'cards-size-label' }, mainChoice, orientWrap, moreBtn, morePanel));
 
   const cutsInput = h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-cuts': '', checked: state.cuts });
   cutsInput.addEventListener('change', () => {

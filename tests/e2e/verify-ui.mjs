@@ -731,6 +731,12 @@ async function qrPicker(dir) {
         const list = await b.evaluate(`[...document.querySelectorAll('#view [data-size]')].filter((x) => x.offsetParent).map((x) => x.dataset.size).join(',')`);
         check(`${tag}: «مقاسات أخرى» lists the other sizes, the stickers and the custom size`, list === 'std,md,lg,in4x3,wide,stickers,custom', list);
         await shot('more');
+        await b.click('#view [data-size="lg"]');
+        await cardsReady(b);
+        const lg = await b.evaluate(`({ page: document.querySelector('#view .cards-page').dataset.layout, inGrid: !!document.querySelector('#view [data-orient="l"]').closest('.cards-sizes-list'),
+          label: document.querySelector('#view .cards-orient-label').textContent })`);
+        check(`${tag}: «كبيرة» chosen: lg-p, the orientation under the grid, named «اتجاه كبيرة ٩×١١ سم»`, lg.page === 'lg-p' && lg.inGrid && lg.label === 'اتجاه كبيرة ٩×١١ سم', JSON.stringify(lg));
+        await shot('more-lg');
         await b.click('#view [data-size="custom"]');
         const custom = async (wmm, hmm) => {
           for (const [attr, v] of [['data-custom-w', wmm], ['data-custom-h', hmm]]) {
@@ -742,7 +748,8 @@ async function qrPicker(dir) {
             orient: !!document.querySelector('#view [data-orient="p"]')?.offsetParent, overflow: document.documentElement.scrollWidth > innerWidth })`);
         };
         const refused = await custom('٥٠', '٦٠');
-        check(`${tag}: custom 50×60 refused («صغير جداً»), the layout stays std-p, no orientation control`, refused.result === 'المقاس صغير جداً على محتوى البطاقة' && refused.page === 'std-p' && !refused.orient && !refused.overflow, JSON.stringify(refused));
+        check(`${tag}: custom 50×60 refused («صغير جداً»), says lg-p still prints, the layout stays lg-p, no orientation control`,
+          refused.result === 'المقاس صغير جداً على محتوى البطاقة — تُطبع البطاقات الآن بمقاس كبيرة ٩×١١ سم ٨٤×١٠٤ مم' && refused.page === 'lg-p' && !refused.orient && !refused.overflow, JSON.stringify(refused));
         await shot('custom-refused');
         const accepted = await custom('92', '112');
         const saved = await b.evaluate(SETTINGS_JS + '.then((s) => s.cardLayout)');
