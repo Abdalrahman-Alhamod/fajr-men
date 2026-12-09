@@ -188,7 +188,7 @@ test('push and pull: newer wins, older/equal ignored, pages by seq resume from n
   assert.deepEqual(pg2.json.rows.map((r) => r.key), ['a']);
   assert.equal(pg2.json.done, true);
   const pg3 = await call(env, 'GET', '/v1/pull?since=4', { token: m.token });
-  assert.deepEqual(pg3.json, { rows: [], next: 4, done: true });
+  assert.deepEqual(pg3.json, { rows: [], next: 4, done: true, role: 'member' });
 
   // duplicates in one batch: the newest is kept
   const p3 = await call(env, 'POST', '/v1/push', { token: g.token, body: [row('d', 5, 'D1'), row('d', 7, 'D3'), row('d', 6, 'D2')] });
@@ -538,4 +538,75 @@ test('the client batches by the same per-kind caps as the server', async () => {
   assert.deepEqual({ ...client.MAX_DATA }, server.MAX_DATA);
   assert.equal(client.MAX_BODY, server.MAX_BODY);
   assert.equal(client.MAX_PUSH_ROWS, server.MAX_PUSH_ROWS);
+});
+
+async function scanner(env, g) {
+  const inv = await call(env, 'POST', '/v1/invites', { token: g.token, body: { role: 'scanner' } });
+  assert.equal(inv.status, 200, JSON.stringify(inv.json));
+  const r = await join(env, g.group, inv.json.secret);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  return r.json;
+}
+
+test('roles: invite role is stored and given on join; default and unknown handling', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const s = await scanner(env, g);
+  assert.equal(s.role, 'scanner');
+  assert.equal((await member(env, g)).role, 'member');
+  const none = await call(env, 'POST', '/v1/invites', { token: g.token, body: {} });
+  assert.equal(none.status, 200);
+  assert.equal((await join(env, g.group, none.json.secret)).json.role, 'member');
+  const mem = await call(env, 'POST', '/v1/invites', { token: g.token, body: { role: 'member' } });
+  assert.equal((await join(env, g.group, mem.json.secret)).json.role, 'member');
+  for (const role of ['main', 'boss', 5]) {
+    const r = await call(env, 'POST', '/v1/invites', { token: g.token, body: { role } });
+    assert.equal(r.status, 422, String(role));
+  }
+});
+
+test('roles: scanner may push day rows only; reset and other kinds give 403', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const s = await scanner(env, g);
+  const ok = await call(env, 'POST', '/v1/push', { token: s.token, body: [row('d1', 100, 'AAAA', 'day')] });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.accepted, 1);
+  for (const kind of ['student', 'photo', 'setting']) {
+    const r = await call(env, 'POST', '/v1/push', { token: s.token, body: [row('x' + kind, 100, 'AAAA', kind)] });
+    assert.equal(r.status, 403, kind);
+    assert.deepEqual(r.json, { error: 'forbidden_kind' });
+  }
+  const rs = await call(env, 'POST', '/v1/push', { token: s.token, body: [row('r1', 100, 'AAAA', 'reset')] });
+  assert.equal(rs.status, 403);
+  // A mixed batch is refused whole.
+  const mixed = await call(env, 'POST', '/v1/push', { token: s.token, body: [row('d2', 100, 'AAAA', 'day'), row('s2', 100)] });
+  assert.equal(mixed.status, 403);
+  const pulled = await call(env, 'GET', '/v1/pull?since=0', { token: g.token });
+  assert.deepEqual(pulled.json.rows.map((r) => r.key), ['d1']);
+  // A member keeps pushing every kind.
+  const m = await member(env, g);
+  assert.equal((await call(env, 'POST', '/v1/push', { token: m.token, body: [row('s3', 100)] })).status, 200);
+});
+
+test('roles: PATCH accepts scanner, keeps the last-main guard, pull carries the caller role', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const m = await member(env, g);
+  assert.equal((await call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'scanner' } })).status, 200);
+  const p = await call(env, 'GET', '/v1/pull?since=0', { token: m.token });
+  assert.equal(p.json.role, 'scanner');
+  assert.equal((await call(env, 'GET', '/v1/pull?since=0', { token: g.token })).json.role, 'main');
+  // Scanners cannot manage devices.
+  assert.equal((await call(env, 'PATCH', `/v1/devices/${g.deviceId}`, { token: m.token, body: { role: 'scanner' } })).status, 403);
+  // The last main cannot be turned into a scanner.
+  const last = await call(env, 'PATCH', `/v1/devices/${g.deviceId}`, { token: g.token, body: { role: 'scanner' } });
+  assert.notEqual(last.status, 200);
+  assert.equal((await call(env, 'GET', '/v1/pull?since=0', { token: g.token })).json.role, 'main');
+  // With a second main it is allowed.
+  assert.equal((await call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'main' } })).status, 200);
+  assert.equal((await call(env, 'PATCH', `/v1/devices/${g.deviceId}`, { token: g.token, body: { role: 'scanner' } })).status, 200);
+  // Rows from pull with data also carry role.
+  await call(env, 'POST', '/v1/push', { token: m.token, body: [row('a', 100)] });
+  assert.equal((await call(env, 'GET', '/v1/pull?since=0', { token: g.token })).json.role, 'scanner');
 });

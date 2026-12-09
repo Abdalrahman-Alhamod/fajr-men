@@ -1,0 +1,1 @@
+ALTER TABLE invites ADD COLUMN role TEXT NOT NULL DEFAULT 'member';

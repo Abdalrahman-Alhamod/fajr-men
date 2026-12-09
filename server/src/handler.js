@@ -319,7 +319,7 @@ async function joinRoute(req, env, now) {
   if (!g) throw new HttpError(404, 'no_group');
 
   const hash = await sha256Hex(b.secret);
-  const inv = await env.DB.prepare('SELECT used, expires_at FROM invites WHERE hash = ? AND group_id = ?').bind(hash, g.id).first();
+  const inv = await env.DB.prepare('SELECT used, expires_at, role FROM invites WHERE hash = ? AND group_id = ?').bind(hash, g.id).first();
   const isRecovery = !inv && hash === g.recovery_hash;
   if (!inv && !isRecovery) {
     // Only wrong secrets count against the group, so knowing a group id is not enough to block its real joins
@@ -331,7 +331,7 @@ async function joinRoute(req, env, now) {
   if (inv && inv.expires_at < now) throw new HttpError(410, 'invite_expired');
 
   // Recovery is the escape hatch for a lost main phone, so it is exempt from the device cap.
-  const role = isRecovery ? 'main' : 'member';
+  const role = isRecovery ? 'main' : (inv.role === 'scanner' ? 'scanner' : 'member');
   const dev = await newDevice(env, g.id, role, name, now, isRecovery ? undefined : MAX_DEVICES);
   const ins = await dev.stmt.run();
   if (!ins.meta.changes) throw new HttpError(507, 'group_full');
@@ -359,12 +359,16 @@ async function joinRoute(req, env, now) {
 }
 
 /** @param {any} env @param {Me} me @param {number} now */
-async function inviteRoute(env, me, now) {
+async function inviteRoute(req, env, me, now) {
   mainOnly(me);
+  // The body is optional: an invite without one is a plain member invite.
+  const b = Number(req.headers.get('Content-Length') || 0) === 0 && !req.headers.has('Content-Type') ? {} : await readJson(req);
+  const role = b?.role ?? 'member';
+  if (!b || typeof b !== 'object' || (role !== 'member' && role !== 'scanner')) throw bad();
   const secret = randomSecret(16);
   const expiresAt = now + INVITE_TTL;
-  await env.DB.prepare('INSERT INTO invites (hash, group_id, expires_at, used) VALUES (?, ?, ?, 0)')
-    .bind(await sha256Hex(secret), me.group_id, expiresAt)
+  await env.DB.prepare('INSERT INTO invites (hash, group_id, expires_at, used, role) VALUES (?, ?, ?, 0, ?)')
+    .bind(await sha256Hex(secret), me.group_id, expiresAt, role)
     .run();
   return json({ secret, expiresAt });
 }
@@ -411,8 +415,8 @@ async function removeDevice(env, me, id) {
 /** @param {any} env @param {Me} me @param {string} id @param {any} body */
 async function setRole(env, me, id, body) {
   const role = body?.role;
-  if (role !== 'main' && role !== 'member') throw bad();
-  const guard = role === 'member' ? `AND ${OTHER_MAIN}` : '';
+  if (role !== 'main' && role !== 'member' && role !== 'scanner') throw bad();
+  const guard = role !== 'main' ? `AND ${OTHER_MAIN}` : '';
   const r = await env.DB.prepare(`UPDATE devices SET role = ?3 WHERE id = ?1 AND group_id = ?2 AND removed = 0 ${guard}`)
     .bind(id, me.group_id, role)
     .run();
@@ -468,6 +472,7 @@ async function pushRoute(req, env, me, now) {
     if (data.length > MAX_DATA[kind]) throw new HttpError(413, 'too_large');
     if (!B64.test(data)) throw bad();
     if (kind === 'reset' && me.role !== 'main') throw new HttpError(403, 'forbidden');
+    if (me.role === 'scanner' && kind !== 'day') throw new HttpError(403, 'forbidden_kind');
     const prev = byKey.get(key);
     if (!prev || updatedAt > prev.updatedAt) byKey.set(key, { key, kind, updatedAt, data });
   }
@@ -547,7 +552,7 @@ async function pullRoute(url, env, me) {
   )
     .bind(me.group_id, since, limit)
     .all();
-  if (!sizes.length) return json({ rows: [], next: since, done: true });
+  if (!sizes.length) return json({ rows: [], next: since, done: true, role: me.role });
   let total = 0;
   let n = 0;
   while (n < sizes.length && (n === 0 || total + sizes[n].size <= MAX_PULL_BYTES)) total += sizes[n++].size;
@@ -558,7 +563,7 @@ async function pullRoute(url, env, me) {
     .bind(me.group_id, since, last)
     .all();
   const rows = results.map((r) => ({ key: r.key, kind: r.kind, updatedAt: r.updated_at, data: r.data, seq: r.seq }));
-  return json({ rows, next: last, done: n === sizes.length && sizes.length < limit });
+  return json({ rows, next: last, done: n === sizes.length && sizes.length < limit, role: me.role });
 }
 
 /**
@@ -589,7 +594,7 @@ export async function handle(request, env) {
     if (!known) return json({ error: 'not_found' }, 404);
 
     const me = await auth(request, env, now);
-    if (method === 'POST' && path === '/v1/invites') return await inviteRoute(env, me, now);
+    if (method === 'POST' && path === '/v1/invites') return await inviteRoute(request, env, me, now);
     if (method === 'POST' && path === '/v1/recovery') return await recoveryRoute(env, me);
     if (method === 'GET' && path === '/v1/devices') return await listDevices(env, me);
     if (method === 'DELETE' && path === '/v1/groups/me') return await deleteGroup(env, me, now);

@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS devices (
   group_id   TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,      -- SHA-256 hex of the device token
   name       TEXT NOT NULL,
-  role       TEXT NOT NULL,             -- 'main' | 'member'
+  role       TEXT NOT NULL,             -- 'main' | 'member' | 'scanner'
   joined_at  INTEGER NOT NULL,
   last_seen  INTEGER NOT NULL,          -- written at most once an hour
   removed    INTEGER NOT NULL DEFAULT 0 -- 0 active, 1 removed by a main, 2 group deleted
@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS invites (
   hash       TEXT PRIMARY KEY,          -- SHA-256 hex of the invite secret
   group_id   TEXT NOT NULL,
   expires_at INTEGER NOT NULL,
-  used       INTEGER NOT NULL DEFAULT 0
+  used       INTEGER NOT NULL DEFAULT 0,
+  role       TEXT NOT NULL DEFAULT 'member'  -- 'member' | 'scanner': the role the joining device gets
 );
 CREATE INDEX IF NOT EXISTS invites_group ON invites (group_id);
 
