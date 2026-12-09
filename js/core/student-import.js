@@ -32,9 +32,25 @@ export const ERR_UNREADABLE = 'تعذّرت قراءة الملف — احفظه
 
 const FIELDS = ['name', 'halaqa', 'phone', 'birth'];
 const ALIAS_KEYS = Object.fromEntries(FIELDS.map(f => [f, new Set(HEADER_ALIASES[f].map(normalizeArabic))]));
+// Looser, per field: a header cell containing one of these words (checked halaqa first, so «اسم الحلقة» is not a name).
+const HEADER_WORDS = [
+  ['halaqa', /حلق|مجموع|group/],
+  ['birth', /ميلاد|birth/],
+  ['phone', /هاتف|جوال|موبايل|phone|mobile/],
+  ['name', /اسم|name/],
+];
+const TITLE_START = /^(قائمه|كشف|سجل|جدول)/; // «قائمة طلاب الحلقة» is a title, not a header
+/** @returns {{field: string, exact: boolean}|null} */
+function headerField(t) {
+  for (const f of FIELDS) if (ALIAS_KEYS[f].has(t)) return { field: f, exact: true };
+  if (TITLE_START.test(t)) return null;
+  for (const [f, re] of HEADER_WORDS) if (re.test(t)) return { field: f, exact: false };
+  return null;
+}
 
 const isObj = c => c != null && typeof c === 'object' && !(c instanceof Date);
-const clean = s => String(s ?? '').replace(/\s+/g, ' ').trim();
+const BIDI_MARKS = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
+const clean = s => String(s ?? '').replace(BIDI_MARKS, '').replace(/\s+/g, ' ').trim();
 
 /** Displayed text of a cell (w when present, else the raw value), cleaned. */
 function cellText(c) {
@@ -78,18 +94,23 @@ export function excelSerialToYmd(n) {
  */
 export function detectColumns(rows) {
   const map = { name: -1, halaqa: -1, phone: -1, birth: -1 };
+  // The header is the best-scoring row among the first rows (exact names count double; the earliest wins a tie).
+  let best = null;
   for (let r = 0; r < Math.min(HEADER_SCAN_ROWS, rows.length); r++) {
     const row = rows[r] || [];
     const found = { ...map };
+    let score = 0;
     row.forEach((c, i) => {
       const t = normalizeArabic(cellText(c).replace(/[\s:*：]+$/, ''));
-      if (!t) return;
-      for (const f of FIELDS) if (found[f] < 0 && ALIAS_KEYS[f].has(t)) { found[f] = i; break; }
+      const hit = t && headerField(t);
+      if (hit && found[hit.field] < 0) { found[hit.field] = i; score += hit.exact ? 2 : 1; }
     });
-    if (FIELDS.some(f => found[f] >= 0)) {
-      if (found.name < 0) found.name = textColumn(rows, r + 1, new Set(Object.values(found)));
-      return { headerRow: r, map: found };
-    }
+    if (score && (!best || score > best.score)) best = { r, found, score };
+  }
+  if (best) {
+    const { r, found } = best;
+    if (found.name < 0) found.name = textColumn(rows, r + 1, new Set(Object.values(found)));
+    return { headerRow: r, map: found };
   }
   map.name = textColumn(rows, 0, new Set());
   return { headerRow: -1, map };

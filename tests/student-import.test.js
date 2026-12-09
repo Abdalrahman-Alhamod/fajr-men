@@ -163,3 +163,39 @@ test('no name column found: every row is noname', () => {
   const p = buildPreview(rows, d.map, d.headerRow, [], TODAY);
   assert.deepEqual(p.counts, { new: 0, exists: 0, dup: 0, noname: 2 });
 });
+
+test('common header spellings are recognised per field', () => {
+  const cases = [
+    [['الاسم الثلاثي'], 'name'], [['الاسم الرباعي'], 'name'], [['اسم'], 'name'], [['Name'], 'name'],
+    [['الهاتف'], 'phone'], [['رقم الهاتف'], 'phone'], [['رقم الجوال'], 'phone'], [['جوال ولي الأمر'], 'phone'], [['Mobile'], 'phone'],
+    [['تاريخ الميلاد'], 'birth'], [['تاريخ ميلاد الطالب'], 'birth'], [['Birth date'], 'birth'],
+    [['اسم الحلقة'], 'halaqa'], [['المجموعة'], 'halaqa'], [['Group'], 'halaqa'],
+  ];
+  for (const [row, field] of cases) {
+    const d = detectColumns([row, ['x']]);
+    assert.equal(d.headerRow, 0, row[0]);
+    assert.equal(d.map[field], 0, row[0]);
+  }
+  for (const w of ['م', '#', 'رقم', 'الرقم']) {
+    assert.equal(detectColumns([[w, 'الاسم'], ['1', 'زيد']]).map.name, 1, w);
+    assert.equal(detectColumns([[w, 'الاسم'], ['1', 'زيد']]).map.phone, -1, w);
+  }
+});
+
+test('a sheet م | الاسم الرباعي | رقم الجوال | الحلقة keeps names and phones', () => {
+  const rows = [['م', 'الاسم الرباعي', 'رقم الجوال', 'الحلقة'], ['1', 'زيد بن علي', '0501234567', 'أ']];
+  assert.deepEqual(detectColumns(rows), { headerRow: 0, map: { name: 1, halaqa: 3, phone: 2, birth: -1 } });
+  const p = run(rows);
+  assert.equal(p.items.length, 1);
+  assert.equal(p.items[0].name, 'زيد بن علي');
+  assert.equal(p.items[0].parentPhone, '0501234567');
+  assert.equal(p.items[0].halaqa, 'أ');
+});
+
+test('direction marks inside a name are ignored for duplicates and stored names', () => {
+  const rows = [['الاسم'], ['‫أحمد علي‬'], ['‏أحمد علي‎'], ['⁧أحمد؜ علي⁩']];
+  const p = run(rows);
+  assert.deepEqual(p.items.map(i => i.status), ['new', 'dup', 'dup']);
+  assert.equal(p.items[0].name, 'أحمد علي');
+  assert.equal(run([['الاسم'], ['‫أحمد علي‬']], [{ name: 'أحمد علي' }]).items[0].status, 'exists');
+});
