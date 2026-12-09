@@ -180,8 +180,8 @@ async function syncIn(t) {
       moved = true;
       return last;
     },
-    // A member never pushes a reset (the server refuses it: main only), so `reset:` is never queued there.
-    queue(key) { if (row && !(key === 'reset:' && row.role === 'member')) keys.add(key); },
+    // Only a main pushes a reset (the server refuses it from others), so `reset:` is never queued elsewhere.
+    queue(key) { if (row && !(key === 'reset:' && row.role !== 'main')) keys.add(key); },
     observe(ts) {
       if (row && Number.isFinite(ts) && ts > (Number(clock.last) || 0)) { clock.last = ts; moved = true; }
     },
@@ -923,7 +923,7 @@ export async function resetAttendance(now = Date.now()) {
   try {
     await tx(['attendance', 'settings', ...SYNC], 'readwrite', async (t) => {
       const sync = await syncIn(t);
-      if (sync.on && sync.state.role === 'member') throw new Error(MEMBER_RESET);
+      if (sync.on && sync.state.role !== 'main') throw new Error(MEMBER_RESET);
       await req(t.objectStore('attendance').clear());
       const s = await readSettingsIn(t);
       await writeSettingsIn(t, { ...s, resetAt: sync.stamp(at) });
@@ -1063,8 +1063,8 @@ function importTx(mode, incomingStudents, incomingAttendance, fileSettings, file
       stats = { studentsAdded: students.length, studentsUpdated: 0, attendanceAdded: attendance.length, attendanceUpdated: 0 };
     } else {
       before = { students: await req(studentsStore.getAll()), attendance: await req(attStore.getAll()) };
-      // A member device never resets the group (main only): the file's resetAt is ignored there.
-      const member = sync.on && sync.state.role === 'member';
+      // Only a main resets the group: the file's resetAt is ignored on a member or a scanner.
+      const member = sync.on && sync.state.role !== 'main';
       const merged = mergeData(
         { ...before, resetAt: local.resetAt },
         { students: incomingStudents, attendance: incomingAttendance, resetAt: member ? local.resetAt : fileSettings.resetAt ?? null },
@@ -1155,7 +1155,7 @@ export async function requestPersistence() {
 
 // ---------- sync (js/data/repo-sync.js) ----------
 
-export { getSyncState, setSyncState, getSyncEnded, clearSyncEnded, listOutbox, ackOutbox, queueAll, readForPush, applyRemote } from './repo-sync.js';
+export { getSyncState, setSyncState, getSyncEnded, clearSyncEnded, listOutbox, ackOutbox, queueAll, readForPush, applyRemote, dropRefusedEdits } from './repo-sync.js';
 
 /**
  * Internals shared with repo-sync.js only (not part of the repository's API).

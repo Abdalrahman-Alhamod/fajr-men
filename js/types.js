@@ -109,7 +109,7 @@
  * @property {string} group             group id
  * @property {string} deviceId          this device's id in the group
  * @property {string} token             this device's bearer token
- * @property {'main'|'member'} role
+ * @property {'main'|'member'|'scanner'} role
  * @property {string} deviceName
  * @property {Uint8Array} dataKey       the group's data key (records are sealed with keys derived from it)
  * @property {number} lastSeq           last server sequence number applied

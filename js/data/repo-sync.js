@@ -16,6 +16,8 @@
 // strictly newer than the pulled one (the server keeps its row on an updatedAt tie, so a tie would never converge).
 // A setting never changed while synced has no stamp: it counts as absent in the join (a device joining a group takes
 // the group's settings) and is pushed with updatedAt 1 (the oldest a server accepts).
+// A scanner (it may push only `day` records) does not join student, photo and setting records: it takes the pulled
+// one as it is and never queues it back (it could not push it). Days are joined as everywhere.
 
 import { _internal as I } from './repo.js';
 import { req } from './db.js';
@@ -102,18 +104,50 @@ export async function setSyncState(patch, { ended } = {}) {
     if (!cur) { // creating or joining a group again
       await req(meta.delete(ENDED));
       await req(meta.delete(GROUP_RESET));
-    } else if (cur.role === 'main' && patch.role === 'member') {
-      // Demoted: the group's reset is the one this device held as main (it pushed it), so member filtering starts
-      // from it. Promoted (member → main): nothing to do, a main joins resets with its own.
-      const resetAt = (await I.readSettingsIn(t)).resetAt;
-      if (resetAt != null) await req(meta.put({ key: GROUP_RESET, resetAt }));
-      else await req(meta.delete(GROUP_RESET));
-    }
+    } else if (cur.role === 'main' && patch.role && patch.role !== 'main') await seedGroupReset(t);
     await req(meta.put({ ...(cur || {}), ...patch, key: 'sync' }));
     return true;
   });
   I.setSyncFlag(on);
   I.postSync();
+}
+
+// Demoted from main (to member or scanner): the group's reset is the one this device held as main (it pushed it), so
+// non-main filtering starts from it. Promoted (→ main): nothing to do, a main joins resets with its own.
+async function seedGroupReset(t) {
+  const meta = t.objectStore('meta');
+  const resetAt = (await I.readSettingsIn(t)).resetAt;
+  if (resetAt != null) await req(meta.put({ key: GROUP_RESET, resetAt }));
+  else await req(meta.delete(GROUP_RESET));
+}
+
+/**
+ * The server refused a push because this device is now a scanner (403 forbidden_kind): in ONE transaction, drop
+ * every queued key that is not a `day:` (those edits are cancelled), store the role `scanner` and restart the pull
+ * from seq 0, so the group's version of each dropped key comes back and replaces the local one (a scanner takes
+ * pulled student, photo and setting records as they are). Nothing happens unless the stored state is still `state`'s
+ * group and token.
+ * @param {{group: string, token: string}} state
+ * @returns {Promise<string[]>} the dropped keys
+ */
+export async function dropRefusedEdits(state) {
+  const dropped = await I.tx(['meta', 'outbox', 'settings'], 'readwrite', async (t) => {
+    const meta = t.objectStore('meta');
+    const cur = await req(meta.get('sync'));
+    if (!cur || cur.group !== state?.group || cur.token !== state?.token) return null;
+    const box = t.objectStore('outbox');
+    const out = [];
+    for (const { key } of await req(box.getAll())) {
+      if (parseKey(key).kind === 'day') continue;
+      await req(box.delete(key));
+      out.push(key);
+    }
+    if (cur.role === 'main') await seedGroupReset(t);
+    await req(meta.put({ ...cur, role: 'scanner', lastSeq: 0, key: 'sync' }));
+    return out.sort();
+  });
+  if (dropped) I.postSync();
+  return dropped ?? [];
 }
 
 /**
@@ -349,9 +383,10 @@ export async function applyRemote(items) {
       const meta = t.objectStore('meta');
       let settings = await I.readSettingsIn(t);
 
-      // reset on a member: the group's value is adopted as is (main only resets; a member's own later reset from
-      // before it joined must not hide the group's attendance).
-      const member = s.on && s.state?.role === 'member';
+      // reset on a member or a scanner: the group's value is adopted as is (main only resets; a member's own later
+      // reset from before it joined must not hide the group's attendance).
+      const member = s.on && s.state?.role !== 'main';
+      const scanner = s.on && s.state?.role === 'scanner';
       let groupReset = member ? ((await req(meta.get(GROUP_RESET)))?.resetAt ?? null) : null;
       for (const it of member ? by('reset') : []) {
         const g = joinReset(groupReset, it.resetAt);
@@ -385,7 +420,7 @@ export async function applyRemote(items) {
       for (const it of by('student')) {
         const cur = await req(students.get(it.id));
         const local = cur ? stripPhoto(cur) : null;
-        let j = joinStudent(local, it.rec);
+        let j = scanner ? it.rec : joinStudent(local, it.rec);
         if (!same(j, it.rec)) {
           if (!(j.updatedAt > it.rec.updatedAt)) j = { ...j, updatedAt: bump() };
           s.queue(it.key);
@@ -418,7 +453,7 @@ export async function applyRemote(items) {
           ? (tie && tie.at === at ? tie.url : settings.mosqueLogo instanceof Blob ? '' : null)
           : settings[it.id] ?? null;
         const local = at ? { key: it.id, value: localValue, updatedAt: at } : null;
-        if (joinSetting(it.rec, local) === it.rec) {
+        if (scanner || joinSetting(it.rec, local) === it.rec) {
           if (local && same(local, it.rec)) continue;
           settings = { ...settings, [it.id]: it.value };
           stamps.settings[it.id] = it.rec.updatedAt;
@@ -474,7 +509,7 @@ export async function applyRemote(items) {
         const local = has || cur.photoAt != null
           ? { id: it.id, photoAt: photoStamp(cur), dataUrl: !has ? null : tie && tie.at === photoStamp(cur) ? tie.url : '' }
           : null;
-        if (joinPhoto(it.rec, local) === it.rec) {
+        if (scanner || joinPhoto(it.rec, local) === it.rec) {
           if (local && same(local, it.rec)) continue;
           await req(students.put({ ...cur, photo: it.blob, photoAt: it.rec.photoAt }));
           changed.add(it.key);

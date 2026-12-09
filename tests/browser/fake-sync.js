@@ -6,13 +6,14 @@
 //     removed device 403 removed.
 //   - push {rows: [{key, kind, updatedAt, data}]}: more than 200 rows or a body over 3 MB 413 too_large; the same
 //     row checks (base64url key ≤ 128, known kind, safe integer updatedAt > 0 and not over a year ahead, base64 data
-//     within the kind's size) 422 bad_request / 413 too_large; a reset from a member 403 forbidden. Within a batch the
+//     within the kind's size) 422 bad_request / 413 too_large; a reset from a non-main 403 forbidden; any kind but
+//     `day` from a scanner 403 forbidden_kind (the whole batch). Within a batch the
 //     newest row per key counts; a row is stored only when strictly newer than the stored one and of the same kind
 //     (a tie keeps the stored row); stored rows get consecutive seqs above the group's counter. Answers
 //     {accepted, seq}.
 //   - pull ?since&limit: rows with seq > since in seq order, at most `limit` (capped by MAX_PULL_ROWS) and stopping
 //     at MAX_PULL_BYTES of data (always at least one row). Answers {rows: [{key, kind, updatedAt, data, seq}], next,
-//     done} with the handler's `done` rule (a full page is never `done`).
+//     done, role} with the handler's `done` rule (a full page is never `done`); `role` is the caller's.
 //   - per-device rows budget: a push whose fresh rows exceed what is left is refused whole with 429 rate_limited and
 //     Retry-After (only when `rowsBudget` is given).
 //   - GET /v1/challenge {challenge, bits} (`powBits`, small in tests); POST /v1/groups {deviceName, challenge,
@@ -21,8 +22,8 @@
 //   - POST /v1/join {group, secret, deviceName}: unknown group 404 no_group; a secret that is neither an invite of
 //     the group nor its recovery 401 unauthorized; a used invite 410 invite_used, an expired one 410 invite_expired;
 //     a full group (`maxDevices` active devices) 507 group_full, except for recovery. An invite joins as member and
-//     is burned; recovery joins as main, rotates the recovery secret and answers the new one ({recovery}).
-//   - POST /v1/invites (main) {secret, expiresAt: now + 10 min}; POST /v1/recovery (main) {recovery}.
+//     is burned (it joins with the invite's role: member, or scanner); recovery joins as main, rotates the recovery secret and answers the new one ({recovery}).
+//   - POST /v1/invites (main) {role?: member|scanner} → {secret, expiresAt: now + 10 min}; POST /v1/recovery (main) {recovery}.
 //   - GET /v1/devices {devices: [{id, name, role, joinedAt, lastSeen, me}]} (active ones, by join order);
 //     DELETE /v1/devices/me (leave), DELETE/PATCH /v1/devices/<id> (main; PATCH {role}): unknown device 422, the
 //     group's last main 409 last_main; DELETE /v1/groups/me (main) drops the group (its devices then get no_group).
@@ -62,7 +63,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
   const groups = new Map();
   /** @type {Map<string, {id: string, group: string, role: string, removed: number, rowsUsed: number, name: string, joinedAt: number, lastSeen: number}>} */
   const devices = new Map();
-  /** @type {Map<string, {group: string, expiresAt: number, used: boolean}>} */
+  /** @type {Map<string, {group: string, expiresAt: number, used: boolean, role: string}>} */
   const invites = new Map();
   /** @type {Map<string, boolean>} challenge -> used */
   const challenges = new Map();
@@ -97,6 +98,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
       if (data.length > MAX_DATA[kind]) throw new HttpError(413, 'too_large');
       if (!B64.test(data)) throw bad();
       if (kind === 'reset' && dev.role !== 'main') throw new HttpError(403, 'forbidden');
+      if (dev.role === 'scanner' && kind !== 'day') throw new HttpError(403, 'forbidden_kind');
       const prev = byKey.get(key);
       if (!prev || updatedAt > prev.updatedAt) byKey.set(key, { key, kind, updatedAt, data });
     }
@@ -120,11 +122,11 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     const limit = Math.min(pageSize, Math.max(1, Number(limitS)));
     const g = groups.get(dev.group);
     const all = [...g.records.values()].filter((r) => r.seq > since).sort((a, b) => a.seq - b.seq).slice(0, limit);
-    if (!all.length) return json({ rows: [], next: since, done: true });
+    if (!all.length) return json({ rows: [], next: since, done: true, role: dev.role });
     let total = 0, n = 0;
     while (n < all.length && (n === 0 || total + all[n].data.length <= pullBytes)) total += all[n++].data.length;
     const rows = all.slice(0, n).map(({ key, kind, updatedAt, data, seq }) => ({ key, kind, updatedAt, data, seq }));
-    return json({ rows, next: rows[n - 1].seq, done: n === all.length && all.length < limit });
+    return json({ rows, next: rows[n - 1].seq, done: n === all.length && all.length < limit, role: dev.role });
   }
 
   function body(init) {
@@ -167,7 +169,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
       if (inv.expiresAt < now()) throw new HttpError(410, 'invite_expired');
       if (active(b.group).length >= maxDevices) throw new HttpError(507, 'group_full');
       inv.used = true;
-      return json({ ...newDevice(b.group, 'member', name), role: 'member' });
+      return json({ ...newDevice(b.group, inv.role, name), role: inv.role });
     }
     g.recovery = rid('r');
     return json({ ...newDevice(b.group, 'main', name), role: 'main', recovery: g.recovery });
@@ -204,8 +206,10 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
       if (method === 'GET' && path === '/v1/pull') return pull(dev, url);
       if (method === 'POST' && path === '/v1/invites') {
         mainOnly(dev);
+        const role = body(init).role ?? 'member';
+        if (role !== 'member' && role !== 'scanner') throw bad();
         const secret = rid('i'), expiresAt = now() + INVITE_TTL;
-        invites.set(secret, { group: dev.group, expiresAt, used: false });
+        invites.set(secret, { group: dev.group, expiresAt, used: false, role });
         return json({ secret, expiresAt });
       }
       if (method === 'POST' && path === '/v1/recovery') {
@@ -231,7 +235,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
       if (devPath && method === 'PATCH' && devPath[1] !== 'me') {
         mainOnly(dev);
         const role = body(init).role;
-        if (role !== 'main' && role !== 'member') throw bad();
+        if (role !== 'main' && role !== 'member' && role !== 'scanner') throw bad();
         return changeDevice(dev, devPath[1], role);
       }
       return json({ error: 'not_found' }, 404);

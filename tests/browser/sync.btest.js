@@ -1299,3 +1299,131 @@ test('sync (re-review NB1): an edit of a stub gets a normal stamp and clears the
     assertEqual((await repo.listOutbox()).length, 0);
   } finally { await cleanup(); }
 });
+
+// ---------- device roles (scanner) ----------
+
+test('roles: a pull carrying role learns it (scanner, then member again) without asking the device list', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    await s.device('B');
+    assert((await s.run('B')).ok);
+    s.fake.setRole(s.devs.B.token, 'scanner');
+    s.fake.resetCounts();
+    assert((await sync.syncNow({ reason: 'periodic' })).ok);
+    assertEqual((await repo.getSyncState()).role, 'scanner', 'learned from the pull');
+    assertEqual(s.fake.calls.filter((c) => c.path === '/v1/devices').length, 0, 'no device list asked');
+    s.fake.setRole(s.devs.B.token, 'member');
+    assert((await sync.syncNow({ reason: 'periodic' })).ok);
+    assertEqual((await repo.getSyncState()).role, 'member');
+  } finally { await cleanup(); }
+});
+
+test('roles (review focus 1): a demoted phone drops its unsent edits, sends its scans, and takes the group\'s versions back', async () => {
+  const events = [];
+  const onDemoted = (e) => events.push(e.detail);
+  window.addEventListener('fajr:sync-demoted', onDemoted);
+  try {
+    const s = await setup();
+    const ymd = todayYmd();
+    await s.device('A', 'main');
+    const st = await repo.createStudent({ name: 'خالد', halaqa: 'أ' });
+    const ph = await repo.createStudent({ name: 'طارق' });
+    await repo.updateStudent(ph.id, { photo: new Blob([new Uint8Array(32).fill(1)], { type: 'image/jpeg' }) });
+    await repo.saveSettings({ mosqueName: 'مسجد النور' });
+    assert((await s.run('A')).ok);
+    await s.device('B');
+    assert((await s.run('B')).ok);
+    const serverBefore = s.fake.rows(s.group).map((r) => [r.key, r.updatedAt, r.data]);
+    // B edits offline: a student, a new student, a photo, a synced setting; and scans.
+    await repo.updateStudent(st.id, { halaqa: 'ب' });
+    const added = await repo.createStudent({ name: 'جديد' });
+    await repo.updateStudent(ph.id, { photo: new Blob([new Uint8Array(64).fill(9)], { type: 'image/jpeg' }) });
+    await repo.saveSettings({ mosqueName: 'مسجد آخر' });
+    await repo.markPresent(st.id, ymd, 'manual');
+    const kinds = (await repo.listOutbox()).map((e) => e.key.split(':')[0]).sort();
+    assertEqual(kinds, ['day', 'photo', 'setting', 'student', 'student', 'student'], 'queued');
+    // Meanwhile a main made B a scanner.
+    s.fake.setRole(s.devs.B.token, 'scanner');
+    s.fake.resetCounts();
+    const res = await sync.syncNow({ reason: 'periodic' });
+    assert(res.ok, 'the run succeeds: ' + res.error);
+    const pushes = s.fake.calls.filter((c) => c.path === '/v1/push').length;
+    assertEqual(pushes, 2, 'one refused push, one with the day');
+    assertEqual((await repo.listOutbox()).length, 0, 'nothing left queued');
+    assertEqual((await repo.getSyncState()).role, 'scanner');
+    // The day reached the server; nothing else changed there.
+    const keys = await importKeys(s.dataKey);
+    const dayRow = s.fake.rows(s.group).find((r) => r.kind === 'day');
+    assert(dayRow, 'the scan was pushed');
+    assertEqual(Object.keys((await open(keys, dayRow.data)).payload.entries), [st.id]);
+    assertEqual(s.fake.rows(s.group).filter((r) => r.kind !== 'day').map((r) => [r.key, r.updatedAt, r.data]), serverBefore,
+      'the server kept its rows');
+    // B took the group's versions back.
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'أ', 'the student is the server\'s');
+    assertEqual((await repo.getStudent(ph.id)).photo?.size, 32, 'the photo is the server\'s');
+    assertEqual((await repo.getSettings()).mosqueName, 'مسجد النور', 'the setting is the server\'s');
+    assert(await repo.getStudent(added.id), 'a student the server never had stays on this phone');
+    assertEqual((await repo.listAttendance()).map((r) => r.studentId), [st.id], 'the scan stays');
+    assertEqual(events.length, 1, 'one notice');
+    assertEqual(events[0], { dropped: 5 });
+    // Converged: the next run pushes nothing and says nothing.
+    s.fake.resetCounts();
+    assert((await sync.syncNow({ reason: 'periodic' })).ok);
+    assertEqual(s.fake.calls.filter((c) => c.path === '/v1/push').length, 0, 'no push');
+    assertEqual(events.length, 1, 'still one notice');
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'أ');
+    // A gets the scan.
+    assert((await s.run('A')).ok);
+    assertEqual((await repo.listAttendance()).map((r) => r.studentId), [st.id]);
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'أ');
+  } finally { window.removeEventListener('fajr:sync-demoted', onDemoted); await cleanup(); }
+});
+
+test('roles: a scanner takes the group\'s student, photo and setting rows as they are and queues none back', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    const st = await repo.createStudent({ name: 'سالم', halaqa: 'أ' });
+    assert((await s.run('A')).ok);
+    await s.device('B', 'scanner');
+    // A local version newer than the server's (left from before the role change), not queued.
+    assert((await s.run('B')).ok);
+    await repo.updateStudent(st.id, { halaqa: 'محلي' });
+    await putRawOutboxClear(s.devs.B.name);
+    await repo.setSyncState({ lastSeq: 0 });
+    assert((await sync.syncNow({ reason: 'periodic' })).ok);
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'أ', 'the server\'s version');
+    assertEqual((await repo.listOutbox()).length, 0, 'nothing queued back');
+  } finally { await cleanup(); }
+});
+
+test('roles: a main made a scanner with a reset and an edit queued gets there in two runs, without a loop', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    const st = await repo.createStudent({ name: 'سعد', halaqa: 'أ' });
+    assert((await s.run('A')).ok);
+    await s.device('B', 'main');
+    assert((await s.run('B')).ok);
+    await repo.resetAttendance();
+    await repo.updateStudent(st.id, { halaqa: 'ج' });
+    await repo.markPresent(st.id, todayYmd(), 'manual');
+    s.fake.setRole(s.devs.B.token, 'scanner');
+    const first = await sync.syncNow({ reason: 'periodic' });
+    assertEqual([first.ok, first.error], [false, 'unknown'], 'the reset is refused as forbidden');
+    assertEqual((await repo.getSyncState()).role, 'scanner', 'the role is learned');
+    assert((await sync.syncNow({ reason: 'manual' })).ok, 'the second run gets through');
+    assertEqual((await repo.listOutbox()).length, 0);
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'أ');
+    assert(s.fake.rows(s.group).some((r) => r.kind === 'day'), 'the scan reached the server');
+    assertEqual(s.fake.rows(s.group).filter((r) => r.kind === 'reset').length, 0, 'no reset from a scanner');
+  } finally { await cleanup(); }
+});
+
+async function putRawOutboxClear(name) {
+  repo.closeRepo();
+  const d = await openDb(name);
+  try { await withTx(d, ['outbox'], 'readwrite', (t) => req(t.objectStore('outbox').clear())); } finally { d.close(); }
+  await repo.initRepo(name);
+}
