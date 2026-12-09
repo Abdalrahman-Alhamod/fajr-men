@@ -783,7 +783,8 @@ export const CARD_PNG_WIDTH = 1200; // print-grade default (≥ 1200 px wide)
  * the avatar, name, halaqa, id and the QR code drawn module by module on whole device pixels (black on white,
  * 4-module quiet zone) so it scans reliably from a phone screen or print. Laid out on the 1080-wide board grid
  * and scaled to `width`; the QR is drawn unscaled with an integer module size, its origin on an 8-px grid.
- * With `badge` ('badge' | 'badge-lg') the PNG is instead that lanyard badge at its exact proportions (see drawBadge).
+ * With `badge` (a badge layout value: any size and orientation, core/card-layouts) the PNG is instead that badge
+ * at its exact proportions, drawn like the printed card (see drawBadge); `punch`: its lanyard band.
  * `showHalaqa` (a student without a halaqa never shows one) and `photo` (false: no photo/initials at all) follow the
  * cards page.
  * @param {{student: import('../types.js').Student, mosqueName?: string, logo?: Blob|null, logoBitmap?: ImageBitmap|null,
@@ -929,13 +930,15 @@ async function drawCard({ student, mosqueName, qr, mark, badge, width, showHalaq
 
 // ---------- lanyard badge PNG ----------
 
-const BADGE_MIN_WIDTH = 1200; // px (54 mm → ≥ 560 dpi, 70 mm → ≥ 435 dpi)
+const BADGE_MIN_PX = 1200; // the short side, px (54 mm → ≥ 560 dpi, 84 mm → ≥ 360 dpi)
 const MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
 
-/** Lines of `s` (≤ maxLines) fitted in a w×h px box: the largest size from maxPx down to minPx; else ellipsized at minPx. */
-function fitBox(ctx, s, w, h, weight, maxPx, minPx, maxLines, lh) {
-  const step = Math.max(0.5, maxPx / 60);
-  for (let px = maxPx; px >= minPx; px -= step) {
+/**
+ * Lines of `s` (≤ maxLines) fitted in a w×h px box: the largest size from maxPx down to minPx in steps of `step` px
+ * (the printed card's 0.1 mm steps, views/cards.js fitNameSize); else ellipsized at minPx.
+ */
+function fitBox(ctx, s, w, h, weight, maxPx, minPx, maxLines, lh, step) {
+  for (let i = 0, px = maxPx; px >= minPx - 1e-6; px = maxPx - ++i * step) {
     ctx.font = font(weight, px);
     const lines = wrapLines(ctx, s, w, maxLines);
     if (!lines.some((l) => l.endsWith('…')) && lines.length * px * lh <= h) return { lines, px };
@@ -945,23 +948,27 @@ function fitBox(ctx, s, w, h, weight, maxPx, minPx, maxLines, lh) {
 }
 
 /**
- * A lanyard badge as a PNG, drawn from the same boxes as the printed card (core/card-layouts badgeBoxes): exact
- * proportions, ≥ 1200 px wide, the scale chosen so every QR module is a whole number of pixels and the QR's
- * origin sits on whole pixels (crisp when printed or scaled by a phone).
+ * A badge of any size and orientation as a PNG, drawn from the same boxes and brand room as the printed card
+ * (core/card-layouts badgeBoxes / badgeBrandBox, the sizes of its CSS in css/app.css): exact proportions, the
+ * short side ≥ 1200 px, the scale chosen so every QR module is a whole number of pixels and the QR's origin sits
+ * on whole pixels (crisp when printed or scaled by a phone). `t` / `grow` of the boxes scale the details as the
+ * printed card's --bt / --bg do.
  */
 async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHalaqa, punch, photo, width }) {
   const s = student || {};
   const L = layoutOf(key);
   const hal = showHalaqa ? String(s.halaqa ?? '').trim() : '';
-  const b = badgeBoxes(L.key, { photo, halaqa: !!hal });
-  const large = L.key === 'md-p';
+  const opts = { photo, halaqa: !!hal, punch };
+  const b = badgeBoxes(L.key, opts);
+  const bb = badgeBrandBox(L.key, opts); // same room and sizes as the printed card
+  const t = b.t, g = b.grow;
   const n = qr.size + 8;
-  const want = Math.max(BADGE_MIN_WIDTH, Number(width) || 0) / L.cardW; // px per mm wanted
+  const want = Math.max(BADGE_MIN_PX, Number(width) || 0) / Math.min(L.cardW, L.cardH); // px per mm wanted
   const cell = Math.ceil((want * b.qr.w) / n);
   const k = (cell * n) / b.qr.w; // px per mm: the QR box is exactly cell × n px
   const m = (mm) => mm * k;
   let bitmap = null;
-  if (photo && s.photo instanceof Blob) { try { bitmap = await createImageBitmap(s.photo); } catch { bitmap = null; } }
+  if (b.photo && s.photo instanceof Blob) { try { bitmap = await createImageBitmap(s.photo); } catch { bitmap = null; } }
   const canvas = document.createElement('canvas');
   try {
     canvas.width = Math.round(m(L.cardW)); canvas.height = Math.round(m(L.cardH));
@@ -972,14 +979,14 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // lanyard band + punch-hole guide
-    ctx.fillStyle = '#F3EEE4';
-    ctx.fillRect(0, 0, canvas.width, m(b.band.h));
-    const line = ctx.createLinearGradient(0, 0, canvas.width, 0);
-    line.addColorStop(0, C.rose); line.addColorStop(0.5, C.gold); line.addColorStop(1, C.rose);
-    ctx.fillStyle = line;
-    ctx.fillRect(0, m(b.band.h - 0.7), canvas.width, m(0.7));
-    if (punch) {
+    // lanyard band + punch-hole guide (punch on only)
+    if (b.band) {
+      ctx.fillStyle = '#F3EEE4';
+      ctx.fillRect(0, 0, canvas.width, m(b.band.h));
+      const line = ctx.createLinearGradient(0, 0, canvas.width, 0);
+      line.addColorStop(0, C.rose); line.addColorStop(0.5, C.gold); line.addColorStop(1, C.rose);
+      ctx.fillStyle = line;
+      ctx.fillRect(0, m(b.band.h - 0.7), canvas.width, m(0.7));
       rrect(ctx, m(b.hole.x), m(b.hole.y), m(b.hole.w), m(b.hole.h), m(b.hole.h / 2));
       ctx.fillStyle = '#FFFFFF'; ctx.fill();
       ctx.lineWidth = m(0.25); ctx.strokeStyle = '#A79C8A'; ctx.stroke();
@@ -987,14 +994,14 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
 
     // photo (or initials) in a rounded frame with a dawn edge
     if (b.photo) {
-      const p = b.photo, r = large ? 3 : 2.4, e = large ? 0.6 : 0.5;
-      const g = ctx.createLinearGradient(0, m(p.y), 0, m(p.y + p.h));
-      g.addColorStop(0, '#F6C35A'); g.addColorStop(0.4, C.gold); g.addColorStop(1, C.rose);
+      const p = b.photo, r = 2.4 + 0.6 * t, e = 0.5 + 0.1 * t;
+      const gr = ctx.createLinearGradient(0, m(p.y), 0, m(p.y + p.h));
+      gr.addColorStop(0, '#F6C35A'); gr.addColorStop(0.4, C.gold); gr.addColorStop(1, C.rose);
       rrect(ctx, m(p.x), m(p.y), m(p.w), m(p.h), m(r));
-      ctx.fillStyle = g; ctx.fill();
+      ctx.fillStyle = gr; ctx.fill();
       ctx.save();
       const ix = m(p.x + e), iy = m(p.y + e), iw = m(p.w - 2 * e), ih = m(p.h - 2 * e);
-      rrect(ctx, ix, iy, iw, ih, m(r - e)); ctx.clip();
+      rrect(ctx, ix, iy, iw, ih, m(2 + 0.5 * t)); ctx.clip();
       if (bitmap) {
         const sc = Math.max(iw / bitmap.width, ih / bitmap.height);
         const dw = bitmap.width * sc, dh = bitmap.height * sc;
@@ -1002,7 +1009,8 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
       } else {
         ctx.fillStyle = avatarFill(s);
         ctx.fillRect(ix, iy, iw, ih);
-        text(ctx, initials(s.name), ix + iw / 2, iy + ih / 2 + ih * 0.02, { f: font(700, Math.round(ih * 0.46)), color: '#FFFFFF' });
+        const fs = m(p.w * (12 / 26 + (16 / 36 - 12 / 26) * t)); // as the printed --avatar-fs
+        text(ctx, initials(s.name), ix + iw / 2, iy + ih / 2 + ih * 0.02, { f: font(700, fs), color: '#FFFFFF' });
       }
       ctx.restore();
     }
@@ -1011,7 +1019,7 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
     const P = b.panel;
     const pg = ctx.createLinearGradient(0, m(P.y), 0, m(P.y + P.h)); // vertical: rows stay uniform (small PNG)
     pg.addColorStop(0, C.night); pg.addColorStop(1, '#1F3263');
-    rrect(ctx, m(P.x), m(P.y), m(P.w), m(P.h), m(large ? 2.6 : 2.4));
+    rrect(ctx, m(P.x), m(P.y), m(P.w), m(P.h), m(2.4 + 0.2 * t));
     ctx.fillStyle = pg; ctx.fill();
     const brand = mosqueName || 'رجال الفجر';
     const drawLogo = (x, y, size) => {
@@ -1028,11 +1036,10 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
         drawBrandMark(ctx, x, y, size, mark);
       }
     };
-    const standardHalaqaInPanel = !large && b.panelMode === 'column' && hal;
-    const bb = badgeBrandBox(L.key, { photo, halaqa: !!hal }); // same room and sizes as the printed card
+    const halaqaInPanel = b.arr === 'A' && !!hal && !!b.halaqa; // the standard badge: the pill inside the panel
     if (b.panelMode === 'header') {
       const lg = m(bb.logo);
-      const { lines, px } = fitBox(ctx, brand, m(bb.w), m(bb.h), 700, m(bb.max), m(bb.min), bb.lines, bb.lh);
+      const { lines, px } = fitBox(ctx, brand, m(bb.w), m(bb.h), 700, m(bb.max), m(bb.min), bb.lines, bb.lh, m(0.1));
       ctx.font = font(700, px);
       const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
       const total = lg + m(bb.gap) + tw;
@@ -1042,51 +1049,62 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
       lines.forEach((l, i) => text(ctx, l, x0 - lg - m(bb.gap), m(P.y + P.h / 2) + (i - (lines.length - 1) / 2) * lhh, { color: '#FFFFFF', align: 'right' }));
     } else {
       const lg = m(bb.logo), gap = m(bb.gap);
+      const productPx = m(2 * g);
       let fitRes = null;
       let product = '';
+      // «رجال الفجر» under the mosque name only when the name fits whole in 2 lines at (nearly) its largest size
+      // (never below its floor), in the panel less the product line: the printed card's rule (views/cards.js)
       if (mosqueName && bb.product) {
-        const r = fitBox(ctx, brand, m(bb.w), m(bb.h - 3.6), 700, m(bb.max), m(Math.max(bb.min, bb.max - 0.4)), 2, bb.lh);
+        const r = fitBox(ctx, brand, m(bb.w), m(bb.h - 3.6), 700, m(bb.max), m(Math.max(bb.min, bb.max - 0.4)), 2, bb.lh, m(0.1));
         if (!r.lines.some((l) => l.endsWith('…')) && r.lines.length * r.px * bb.lh <= m(bb.h - 3.6) + 0.5) { fitRes = r; product = 'رجال الفجر'; }
       }
-      const { lines, px } = fitRes || fitBox(ctx, brand, m(bb.w), m(bb.h), 700, m(bb.max), m(bb.min), bb.lines, bb.lh);
+      const { lines, px } = fitRes || fitBox(ctx, brand, m(bb.w), m(bb.h), 700, m(bb.max), m(bb.min), bb.lines, bb.lh, m(0.1));
       const lhh = px * bb.lh;
-      const blockH = lg + gap + lines.length * lhh + (product ? gap + m(2) * 1.2 : 0);
-      const areaTop = m(P.y) + (standardHalaqaInPanel ? m(1.4) : 0);
-      const areaH = standardHalaqaInPanel ? m(P.h - 1.4 - 7.4) : m(P.h);
-      let y = standardHalaqaInPanel ? areaTop : areaTop + (areaH - blockH) / 2;
+      const blockH = lg + gap + lines.length * lhh + (product ? gap + productPx * 1.2 : 0);
+      const areaTop = m(P.y) + (halaqaInPanel ? m(1.4) : 0);
+      const areaH = halaqaInPanel ? m(P.h - 1.4 - 7.4) : m(P.h);
+      let y = halaqaInPanel ? areaTop : areaTop + (areaH - blockH) / 2;
       drawLogo(m(P.x + P.w / 2) - lg / 2, y, lg);
       y += lg + gap;
       ctx.font = font(700, px);
       lines.forEach((l) => { text(ctx, l, m(P.x + P.w / 2), y + lhh / 2, { color: '#FFFFFF' }); y += lhh; });
-      if (product) text(ctx, product, m(P.x + P.w / 2), y + gap + m(1.2), { f: font(600, m(2)), color: C.gold });
+      if (product) text(ctx, product, m(P.x + P.w / 2), y + gap + productPx * 0.6, { f: font(600, productPx), color: C.gold });
     }
 
-    // halaqa
+    // halaqa: in the panel under a gold rule (A), a tag of up to 2 lines (B; 3 beside the photo, LH), else a pill
     if (hal && b.halaqa) {
       const H = b.halaqa;
-      if (standardHalaqaInPanel) {
+      const cx = m(H.x + H.w / 2), cy = m(H.y + H.h / 2);
+      if (halaqaInPanel) {
         ctx.fillStyle = 'rgba(242, 181, 68, .55)';
         ctx.fillRect(m(H.x), m(H.y), m(H.w), m(0.25));
-        const { lines, px } = fitBox(ctx, hal, m(H.w), m(H.h - 0.4), 700, m(2.2), m(2.2), 2, 1.25);
+        const fs = m(2.2 * g);
+        const { lines, px } = fitBox(ctx, hal, m(H.w), m(H.h - 0.4), 700, fs, fs, 2, 1.25, m(0.1));
         ctx.font = font(700, px);
-        lines.forEach((l, i) => text(ctx, l, m(H.x + H.w / 2), m(H.y + H.h / 2) + (i - (lines.length - 1) / 2) * px * 1.25, { color: '#F6C35A' }));
-      } else {
-        const fs = m(large ? (b.photo ? 2.7 : 3) : 2.8);
-        ctx.font = font(b.photo ? 700 : 600, fs);
-        const lines = b.photo ? wrapLines(ctx, hal, m(H.w - 3.2), 2) : [ellipsize(ctx, toArabicDigits(hal), m(H.w - 6))];
+        lines.forEach((l, i) => text(ctx, l, cx, cy + (i - (lines.length - 1) / 2) * px * 1.25, { color: '#F6C35A' }));
+      } else if (b.arr === 'B' || b.arr === 'LH') {
+        const fs = m(2.7 * g);
+        ctx.font = font(700, fs);
+        const lines = wrapLines(ctx, hal, m(H.w - 3.2), b.arr === 'LH' ? 3 : 2);
         const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
-        const ph = lines.length * fs * 1.25 + m(b.photo ? 1 : 0.8);
-        const pw = Math.min(m(H.w), tw + m(b.photo ? 3.2 : 4.8));
-        const r = b.photo ? m(1.6) : ph / 2;
-        rrect(ctx, m(H.x + H.w / 2) - pw / 2, m(H.y + H.h / 2) - ph / 2, pw, ph, r);
+        const ph = lines.length * fs * 1.25 + m(1), pw = Math.min(m(H.w), tw + m(3.2));
+        rrect(ctx, cx - pw / 2, cy - ph / 2, pw, ph, m(1.6));
         ctx.fillStyle = '#FCEFD2'; ctx.fill();
-        lines.forEach((l, i) => text(ctx, l, m(H.x + H.w / 2), m(H.y + H.h / 2) + (i - (lines.length - 1) / 2) * fs * 1.25, { color: '#8A5205' }));
+        lines.forEach((l, i) => text(ctx, l, cx, cy + (i - (lines.length - 1) / 2) * fs * 1.25, { color: '#8A5205' }));
+      } else {
+        const fs = m((2.8 + 0.2 * t) * g);
+        ctx.font = font(600, fs);
+        const label = ellipsize(ctx, hal, m(H.w - 4.8));
+        const ph = fs * 1.5 + m(0.4), pw = Math.min(m(H.w), ctx.measureText(label).width + m(4.8));
+        rrect(ctx, cx - pw / 2, cy - ph / 2, pw, ph, ph / 2);
+        ctx.fillStyle = '#FCEFD2'; ctx.fill();
+        text(ctx, label, cx, cy, { color: '#8A5205' });
       }
     }
 
-    // name: largest size that fits the box in ≤ 2 lines
+    // name: largest size that fits the box in ≤ 2 lines, never below the size's minimum
     const N = b.name;
-    const fitted = fitBox(ctx, s.name || '', m(N.w - 1), m(N.h), 700, m(N.h >= 0 ? b.nameMax : 5), m(large ? 3.2 : 2.9), 2, BADGE_NAME_LH);
+    const fitted = fitBox(ctx, s.name || '', m(N.w - 1), m(N.h), 700, m(b.nameMax), m(b.nameMin), 2, BADGE_NAME_LH, m(0.1));
     ctx.font = font(700, fitted.px);
     const lh = fitted.px * BADGE_NAME_LH;
     fitted.lines.forEach((l, i) => text(ctx, l, m(N.x + N.w / 2), m(N.y + N.h / 2) + (i - (fitted.lines.length - 1) / 2) * lh, { color: C.text }));
@@ -1103,11 +1121,12 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
     }
 
     // id (Latin characters, never converted)
-    ctx.font = `700 ${m(large ? 2.6 : 2.3)}px ${MONO}`;
+    const idPx = m((2.3 + 0.3 * t) * g);
+    ctx.font = `700 ${idPx}px ${MONO}`;
     ctx.fillStyle = C.muted;
     ctx.textAlign = 'center';
     ctx.direction = 'ltr';
-    if ('letterSpacing' in ctx) ctx.letterSpacing = `${m(0.35)}px`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${idPx * 0.14}px`;
     ctx.fillText(String(s.id ?? ''), m(b.id.x + b.id.w / 2), m(b.id.y + b.id.h / 2));
     if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   } finally {

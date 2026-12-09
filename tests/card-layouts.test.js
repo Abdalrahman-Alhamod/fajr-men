@@ -240,7 +240,7 @@ test('badges: content stays inside the card, nothing in the lanyard band but the
         assert.ok(b.name.h >= 7.5, `${tag}: room for a large name (${b.name.h} mm)`);
         // QR: centred, ≥ 30 / 40 mm printed symbol for every version the badge can use (min version 4 … 10)
         assert.ok(Math.abs(b.qr.x + b.qr.w / 2 - L.cardW / 2) < 1e-9, `${tag}: QR centred`);
-        for (let v = L.minQrVersion; v <= 10; v++) {
+        for (let v = L.qrVersion; v <= 10; v++) {
           const mm = symbolMmInBox(b.qr.w, 17 + 4 * v);
           assert.ok(mm >= L.minSymbolMm, `${tag} v${v}: ${mm.toFixed(2)} mm`);
         }

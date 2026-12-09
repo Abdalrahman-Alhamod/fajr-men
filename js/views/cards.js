@@ -116,7 +116,7 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
   const opts = { photo, halaqa: !!halaqa, punch };
   const b = badgeBoxes(L.key, opts);
   const code = at(h('div', { class: 'qr-card-code' }), b.qr);
-  code.innerHTML = qrSvg(encodeStudentQr(student), 4, { minVersion: L.minQrVersion });
+  code.innerHTML = qrSvg(encodeStudentQr(student), 4, { minVersion: L.qrVersion });
   const nameSize = fitNameSize(student.name, { w: b.name.w - 1, h: b.name.h, max: b.nameMax, min: b.nameMin });
   const name = h('strong', { class: 'qr-card-name' }, student.name);
   name.style.fontSize = `${nameSize}mm`;

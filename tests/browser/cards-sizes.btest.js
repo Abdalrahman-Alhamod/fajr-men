@@ -3,6 +3,7 @@ import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
 import { render as renderCards, qrCard, backLayout } from '../../js/views/cards.js';
 import { layoutOf, cardSlots, perPage, badgeBoxes, badgeBrandBox, PRESET_VALUES } from '../../js/core/card-layouts.js';
+import { renderStudentCard } from '../../js/ui/card-export.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
 
@@ -183,6 +184,74 @@ test('large portrait: the printed mosque name is at least 2.2 mm (lg-p, 4×3 in,
       const size = parseFloat(card.querySelector('.badge-brand').style.fontSize);
       const bb = badgeBrandBox(value, { photo, halaqa: true, punch: true });
       assert(size >= 2.2 - 1e-9 && size >= bb.min - 1e-9, `${value} photo=${photo}: mosque name ${size} mm`);
+    }
+  }
+});
+
+// ---------- card images (PNG) ----------
+
+function photoBlob(color = '#7FA7C9') {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 64, 64);
+  x.fillStyle = '#E8B894'; x.beginPath(); x.arc(32, 28, 16, 0, 7); x.fill();
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+}
+
+/** The PNG's size, its QR read back with jsQR (scaled by `scale`) and a pixel reader in card millimetres. */
+async function readPng(blob, cardW, scale = 1) {
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0, c.width, c.height);
+  const img = x.getImageData(0, 0, c.width, c.height);
+  const k = c.width / cardW;
+  const px = (mmX, mmY) => { const i = (Math.floor(mmY * k) * c.width + Math.floor(mmX * k)) * 4; return [...img.data.slice(i, i + 3)]; };
+  const out = { w: bmp.width, h: bmp.height, data: jsQR(img.data, c.width, c.height)?.data ?? null, px };
+  bmp.close();
+  return out;
+}
+const navy = ([r, g, b]) => r < 60 && g < 70 && b > 35 && b < 120;
+const close = (a, b, tol = 40) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+
+const PNG_STUDENT = { id: 'F7K3M9', name: 'عبدالرحمن عبدالعزيز بن سالم القحطاني', halaqa: 'حلقة أبي بكر الصديق' };
+
+test('card PNG: every badge size at its exact proportions, short side ≥ 1200 px, the QR decodes at full and half size', async () => {
+  const s = { ...PNG_STUDENT, photo: await photoBlob() };
+  const want = `FAJR1|${s.id}|${s.name}`;
+  for (const value of ['std-l', 'lg-p', 'custom:90x110', 'in4x3-l']) {
+    const L = layoutOf(value);
+    for (const photo of [true, false]) {
+      const tag = `${value} photo=${photo}`;
+      const blob = await renderStudentCard(s, { mosqueName: 'جامع الإمام محمد بن سعود', layout: value, photo });
+      const full = await readPng(blob, L.cardW), half = await readPng(blob, L.cardW, 0.5);
+      assert(Math.min(full.w, full.h) >= 1200, `${tag}: short side ${Math.min(full.w, full.h)} px`);
+      const ratio = (full.w / full.h) / (L.cardW / L.cardH);
+      assert(Math.abs(ratio - 1) <= 0.005, `${tag}: ${full.w}×${full.h} px for ${L.cardW}×${L.cardH} mm`);
+      assertEqual([full.data, half.data], [want, want], tag);
+      // drawn from the shared boxes: the brand panel and the photo where the printed card has them
+      const b = badgeBoxes(value, { photo, halaqa: true, punch: true });
+      assert(navy(full.px(b.panel.x + 0.6, b.panel.y + b.panel.h / 2)), `${tag}: brand panel at its box ${full.px(b.panel.x + 0.6, b.panel.y + b.panel.h / 2)}`);
+      if (b.photo) assert(close(full.px(b.photo.x + b.photo.w * 0.15, b.photo.y + b.photo.h * 0.85), [0x7F, 0xA7, 0xC9]), `${tag}: photo at its box`);
+      if (L.orient === 'l') assert(b.qr.x < b.name.x, `${tag}: QR on the left`);
+    }
+  }
+});
+
+test('card PNG: landscape with the punch mark off has no band; on, the band is there; the QR decodes', async () => {
+  const s = { ...PNG_STUDENT };
+  const want = `FAJR1|${s.id}|${s.name}`;
+  for (const value of ['std-l', 'in4x3-l']) {
+    const L = layoutOf(value);
+    for (const punch of [false, true]) {
+      const tag = `${value} punch=${punch}`;
+      const blob = await renderStudentCard(s, { layout: value, punch, photo: true });
+      const png = await readPng(blob, L.cardW);
+      assertEqual(png.data, want, tag);
+      assert(Math.abs((png.w / png.h) / (L.cardW / L.cardH) - 1) <= 0.005, `${tag}: ratio`);
+      const corner = png.px(1.5, 3); // inside the band, outside the content
+      assert(punch ? close(corner, [0xF3, 0xEE, 0xE4], 6) && !close(corner, [255, 255, 255], 6) : close(corner, [255, 255, 255], 2), `${tag}: ${corner}`);
+      const b = badgeBoxes(value, { photo: true, halaqa: true, punch });
+      if (!punch) assert(b.panel.y < 8 && navy(png.px(b.panel.x + 0.6, b.panel.y + b.panel.h / 2)), `${tag}: the content starts at the top`);
     }
   }
 });

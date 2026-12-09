@@ -158,7 +158,6 @@
  * @property {number} minSymbolMm guaranteed printed QR symbol size
  * @property {number} qrMm        interim: QR box of the hand-tuned badge boxes
  * @property {number} safeMm      interim: content inset of the hand-tuned badge boxes
- * @property {number} minQrVersion interim: same as qrVersion
  */
 
 /** @typedef {{x: number, y: number, w: number, h: number, rot: 0|90}} Slot  a card's footprint on the page, mm from top-left; rot 90 = the card is turned */

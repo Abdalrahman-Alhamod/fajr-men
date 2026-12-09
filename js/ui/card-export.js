@@ -37,9 +37,10 @@ export const ZIP_PART_MAX_CARDS = 50;
 export const ZIP_PART_MAX_BYTES = 50 * 1024 * 1024;
 
 /**
- * A student's print-grade card PNG (download, share and ZIP image). With a badge `layout` ('badge' | 'badge-lg')
- * the PNG is that badge at its exact proportions (≥ 1200 px wide, ≈ 560 / 435 dpi); any other layout gives the
- * portrait share card. `showHalaqa`, `punch` and `photo` follow the cards page options (photo: Settings → الصور).
+ * A student's print-grade card PNG (download, share and ZIP image). With a badge `layout` (any size and
+ * orientation, core/card-layouts) the PNG is that badge at its exact proportions, drawn like the printed card
+ * (short side ≥ 1200 px); stickers and no layout give the portrait share card. `showHalaqa`, `punch` and `photo`
+ * follow the cards page options (photo: Settings → الصور).
  * @param {import('../types.js').Student} student
  * @param {{mosqueName?: string, logo?: Blob|null, logoBitmap?: ImageBitmap|null, width?: number, layout?: string,
  *   showHalaqa?: boolean, punch?: boolean, photo?: boolean}} [opts]
@@ -50,9 +51,8 @@ export function renderStudentCard(student, {
   photo = photosShown('cards'),
 } = {}) {
   const L = layout ? layoutOf(layout) : null;
-  // interim: only the two portrait badges have a PNG renderer; other sizes keep the share card
-  const badge = L && (L.key === 'std-p' || L.key === 'md-p') ? L.key : null;
-  const qr = qrMatrix(encodeStudentQr(student), { minVersion: badge ? L.minQrVersion : 0 });
+  const badge = L?.kind === 'badge' ? L.key : null;
+  const qr = qrMatrix(encodeStudentQr(student), { minVersion: badge ? L.qrVersion : 0 });
   return renderCardPng({ student, mosqueName, logo, logoBitmap, qr, width, badge, showHalaqa, punch, photo });
 }
 

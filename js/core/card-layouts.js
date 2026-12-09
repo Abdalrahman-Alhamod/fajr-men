@@ -45,8 +45,8 @@ const customFits = new Map(); // custom key -> its content fits (checkLayout)
 /**
  * The layout of a value: a preset with an orientation, 'custom:WxH' or 'stickers'. Legacy values map to their
  * equivalent ('badge' -> 'std-p', 'badge-lg' -> 'md-p', 'cr80' -> 'std-l', '8' -> 'wide-l'); anything unknown
- * is the standard portrait badge. `safeMm` is the badge's side margin (badgeBoxes); `qrMm` and `minQrVersion`
- * are interim fields for the old cards view and PNG renderer. A custom size whose content does not fit
+ * is the standard portrait badge. `safeMm` is the badge's side margin (badgeBoxes); `qrMm` is an interim
+ * field (qrSymbolMm, the old badges' QR box). A custom size whose content does not fit
  * (checkLayout) is the standard portrait badge too.
  * @param {string} value
  * @returns {import('../types.js').CardLayout}
@@ -65,7 +65,7 @@ function rawLayout(value) {
     return Object.freeze({
       key: 'stickers', preset: 'stickers', orient: 'p', cardW: STICKER.w, cardH: STICKER.h, kind: 'sticker', label: 'ملصقات',
       title: 'A4 — ٢٠ ملصقاً', units: { one: 'ملصق واحد', two: 'ملصقان', few: 'ملصقات', many: 'ملصقاً' },
-      qrVersion: 4, minSymbolMm: MIN_QR_MM, qrMm: 38, safeMm: 3, minQrVersion: 4,
+      qrVersion: 4, minSymbolMm: MIN_QR_MM, qrMm: 38, safeMm: 3,
     });
   }
   const key = Object.hasOwn(LEGACY, v) ? LEGACY[v] : v;
@@ -76,7 +76,7 @@ function rawLayout(value) {
       return Object.freeze({
         key: `custom:${num(w)}x${num(h)}`, preset: 'custom', orient: w > h ? 'l' : 'p', cardW: w, cardH: h, kind: 'badge',
         label: 'مقاس مخصص', title: `مقاس مخصص — ${num(w)}×${num(h)} مم`, units: COUNT_UNITS,
-        qrVersion: 4, minSymbolMm: MIN_QR_MM, qrMm: 38, safeMm: 3, minQrVersion: 4,
+        qrVersion: 4, minSymbolMm: MIN_QR_MM, qrMm: 38, safeMm: 3,
       });
     }
     return rawLayout(DEFAULT_LAYOUT);
@@ -90,7 +90,7 @@ function rawLayout(value) {
   return Object.freeze({
     key, preset: preset.key, orient, cardW, cardH, kind: 'badge', label: preset.label,
     title: `${preset.label} — ${orient === 'p' ? 'عمودي' : 'أفقي'}`, units: COUNT_UNITS,
-    qrVersion: 4, minSymbolMm, qrMm: key === 'md-p' ? 50.6 : 37.5, safeMm: key === 'std-p' ? 2.6 : 3, minQrVersion: 4,
+    qrVersion: 4, minSymbolMm, qrMm: key === 'md-p' ? 50.6 : 37.5, safeMm: key === 'std-p' ? 2.6 : 3,
   });
 }
 
