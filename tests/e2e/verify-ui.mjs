@@ -2320,7 +2320,7 @@ async function matrixLogoCards() {
           const cards = [...document.querySelectorAll('#view .qr-card')];
           let logos = 0, loaded = 0, headOverlap = 0, nameQr = 0, outside = 0;
           for (const c of cards) {
-            const lg = c.querySelector('.qr-card-logo, img.badge-logo:not(.is-mark)'); if (lg) { logos++; if (lg.complete && lg.naturalWidth) loaded++; }
+            const lg = c.querySelector('img.badge-logo:not(.is-mark)'); if (lg) { logos++; if (lg.complete && lg.naturalWidth) loaded++; }
             const parts = [...c.querySelectorAll('.badge-panel > *, .badge-photo, .badge-name, .badge-halaqa, .qr-card-code')].map((e) => e.getBoundingClientRect());
             for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) if (inter(parts[i], parts[j])) headOverlap++;
             const box = c.getBoundingClientRect();

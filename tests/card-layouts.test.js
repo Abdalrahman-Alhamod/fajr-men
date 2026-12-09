@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PRESETS, PRESET_VALUES, DEFAULT_LAYOUT, PAGE_MM, PAGE_MARGIN_MM, MIN_QR_MM, layoutOf, legacyLayoutPatch, parseCustom,
   packSheet, perPage, sheetCount, cardSlots, cropMarks, qrSymbolMm, badgeBoxes, badgeBrandBox, checkLayout, symbolMmInBox, BADGE_BAND_MM,
-  BADGE_NAME_LH } from '../js/core/card-layouts.js';
+  BADGE_NAME_LH, LANDSCAPE_BRAND_MIN_MM } from '../js/core/card-layouts.js';
 
 const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 const ALL = [...PRESET_VALUES, 'custom:82x102', 'custom:188x268', 'custom:44.5x61.2'];
@@ -358,7 +358,8 @@ test('hard rules for every preset × orientation × punch × photo × halaqa', (
       assert.equal(b.hole === null, !o.punch, `${tag}: hole`);
       if (!o.photo) assert.equal(b.photo, null, tag);
       assert.equal(b.degraded, o.photo && !b.photo, `${tag}: degraded`);
-      assert.ok(b.panelMode === (b.photo ? 'column' : 'header'), tag);
+      // a landscape photo with a narrow text column gets a brand row above it ('LH') instead of a side panel
+      assert.ok(b.panelMode === (b.photo && b.arr !== 'LH' ? 'column' : 'header'), tag);
       if (b.band) {
         assert.deepEqual(b.band, { x: 0, y: 0, w: layoutOf(v).cardW, h: BADGE_BAND_MM }, tag);
         assert.ok(b.hole.y >= 0 && b.hole.y + b.hole.h <= BADGE_BAND_MM && Math.abs(b.hole.x + b.hole.w / 2 - layoutOf(v).cardW / 2) < 1e-9, tag);
@@ -451,4 +452,38 @@ test('the standard badge keeps 7.4 mm of its panel for the halaqa pill', () => {
   const b = badgeBoxes('std-p', { photo: true, halaqa: true, punch: true });
   // logo + brand text + gaps end above the pill
   assert.ok(b.panel.y + 1.4 + bb.logo + 0.9 + bb.h <= b.halaqa.y + 1e-9);
+});
+
+const LANDSCAPE_VALUES = [...PRESET_VALUES.filter((v) => v.endsWith('-l')), 'custom:90x60', 'custom:186x43', 'custom:98x43', 'custom:188x100', 'custom:130x80'];
+
+test('landscape: the mosque name never prints below 2.2 mm; a narrow side panel becomes a brand row', () => {
+  assert.equal(LANDSCAPE_BRAND_MIN_MM, 2.2);
+  for (const v of LANDSCAPE_VALUES) {
+    assert.equal(layoutOf(v).orient, 'l', v);
+    for (const o of COMBOS) {
+      const tag = `${v} ${JSON.stringify(o)}`;
+      const b = badgeBoxes(v, o);
+      const bb = badgeBrandBox(v, o);
+      assert.ok(bb.min >= 2.2 - 1e-9 && bb.max >= bb.min, `${tag}: brand ${bb.min}–${bb.max} mm`);
+      // the «رجال الفجر» line only where the name still fits two lines at its largest size above it
+      if (bb.product) assert.ok(bb.h - 3.6 >= 2 * bb.max * bb.lh - 1e-9, `${tag}: product line`);
+      if (b.panelMode === 'column') assert.ok(b.panel.w >= 28 - 1e-9, `${tag}: side panel ${b.panel.w.toFixed(1)} mm`);
+      if (b.arr === 'LH') assert.ok(b.photo && b.panel.y < b.photo.y && b.panel.w === b.text.w, `${tag}: brand row above the photo`);
+    }
+  }
+  // the presets' text columns are too narrow for a side panel: brand row above the photo
+  for (const v of ['std-l', 'in4x3-l']) assert.equal(badgeBoxes(v, { photo: true, halaqa: true }).arr, 'LH', v);
+});
+
+test('landscape: the halaqa sits right by the name (≤ 2 mm apart), the same boxes the PNG gets', () => {
+  for (const v of LANDSCAPE_VALUES) {
+    for (const o of COMBOS.filter((c) => c.halaqa)) {
+      const b = badgeBoxes(v, o);
+      const n = b.name, hq = b.halaqa;
+      const gap = Math.max(hq.y - (n.y + n.h), n.y - (hq.y + hq.h));
+      assert.ok(gap <= 2 + 1e-9, `${v} ${JSON.stringify(o)}: name–halaqa gap ${gap.toFixed(1)} mm`);
+      // the name fills its box: never taller than two lines at its largest size (no empty band around the text)
+      assert.ok(n.h <= 2 * b.nameMax * BADGE_NAME_LH + 1e-6, `${v} ${JSON.stringify(o)}: name box ${n.h.toFixed(1)} mm for ${b.nameMax.toFixed(2)} mm text`);
+    }
+  }
 });

@@ -1045,7 +1045,7 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
       let fitRes = null;
       let product = '';
       if (mosqueName && bb.product) {
-        const r = fitBox(ctx, brand, m(bb.w), m(bb.h - 3.6), 700, m(bb.max), m(bb.max - 0.4), 2, bb.lh);
+        const r = fitBox(ctx, brand, m(bb.w), m(bb.h - 3.6), 700, m(bb.max), m(Math.max(bb.min, bb.max - 0.4)), 2, bb.lh);
         if (!r.lines.some((l) => l.endsWith('…')) && r.lines.length * r.px * bb.lh <= m(bb.h - 3.6) + 0.5) { fitRes = r; product = 'رجال الفجر'; }
       }
       const { lines, px } = fitRes || fitBox(ctx, brand, m(bb.w), m(bb.h), 700, m(bb.max), m(bb.min), bb.lines, bb.lh);

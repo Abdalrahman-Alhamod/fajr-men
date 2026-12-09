@@ -132,15 +132,44 @@ test('qrCard: landscape and custom sizes are badges from the shared boxes (no wa
 });
 
 test('backLayout: contact QR codes ≥ 15 mm on every size, both orientations, punch on and off', () => {
-  const values = [...PRESET_VALUES.filter((v) => v !== 'stickers'), 'custom:90x110', 'custom:67x43', 'custom:43x67', 'custom:188x268'];
+  const values = [...PRESET_VALUES.filter((v) => v !== 'stickers'), 'custom:90x110', 'custom:67x43', 'custom:43x67', 'custom:43x43', 'custom:188x268'];
+  // every accepted small custom size too (the most compact backs, down to the last-resort one)
+  for (let w = 43; w <= 70; w += 3) for (let h = 43; h <= 70; h += 3) if (layoutOf(`custom:${w}x${h}`).key === `custom:${w}x${h}`) values.push(`custom:${w}x${h}`);
+  assert(values.length > 25, `small customs swept (${values.length})`);
   for (const value of values) {
     for (const punch of [true, false]) {
       for (const n of [1, 2, 3, 4]) {
         const r = backLayout(value, { count: n, punch, phone: true });
         assert(r.qr >= 15 - 1e-9, `${value} punch=${punch} n=${n}: QR ${r.qr}`);
+        assert(r.grid.y >= (punch ? 8 : 0) && r.grid.y + r.grid.h <= (r.bar ? r.bar.y : layoutOf(value).cardH) + 1e-9, `${value} n=${n}: grid inside`);
         assert(r.count >= 1 && r.count <= n, `${value} n=${n}: count ${r.count}`);
         if (layoutOf(value).preset !== 'custom') assertEqual(r.count, n, `${value} punch=${punch}: all ${n} codes kept`);
       }
     }
   }
+});
+
+test('cards sizes: a back that holds fewer contact codes says so, and leaves the phone code out first', async () => {
+  await withDb(async (root) => {
+    await seed(2);
+    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, cardLayout: 'custom:67x43' });
+    await view(root);
+    const fits = backLayout('custom:67x43', { count: 4, punch: true, phone: true }).count;
+    assert(fits < 4, `67x43 holds ${fits} of 4`);
+    const note = root.querySelector('[data-back-note]');
+    assert(note && !note.hidden, 'note shown');
+    assertEqual(note.textContent, `هذا المقاس يتسع لـ ${['٠', '١', '٢', '٣'][fits]} من ٤ رموز تواصل`);
+    const back = root.querySelector('.card-sheet.is-back .qr-back');
+    assertEqual(back.querySelectorAll('.back-qr').length, fits, 'codes printed');
+    assert(!back.querySelector('.back-phone'), 'the phone code goes first');
+    assert(back.querySelector('.back-phone-num')?.textContent === '+966501234567', 'the number stays in its bar');
+    // a size that holds every code: no note; the back off: no note
+    await repo.saveSettings({ cardLayout: 'std-p' });
+    await view(root);
+    assert(root.querySelector('[data-back-note]').hidden, 'std-p: no note');
+    assertEqual(root.querySelector('.card-sheet.is-back .qr-back').querySelectorAll('.back-qr').length, 4);
+    await repo.saveSettings({ cardLayout: 'custom:67x43', cardBack: false });
+    await view(root);
+    assert(root.querySelector('[data-back-note]').hidden, 'back off: no note');
+  });
 });

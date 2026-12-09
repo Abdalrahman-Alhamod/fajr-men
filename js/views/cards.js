@@ -126,7 +126,8 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
   // Same rule as the PNG badge (ui/board-canvas drawBadge, column mode): «رجال الفجر» goes under the mosque name
   // only when the name fits whole in 2 lines at (nearly) the largest size, in the panel less the product line.
   const productH = bb.h - 3.6;
-  const s2 = fitNameSize(brandName, { w: bb.w, h: productH, max: bb.max, min: bb.max - 0.4, lh: bb.lh }, 2);
+  // (never below the brand's floor: on a landscape badge the product line goes before the name shrinks under 2.2 mm)
+  const s2 = fitNameSize(brandName, { w: bb.w, h: productH, max: bb.max, min: Math.max(bb.min, bb.max - 0.4), lh: bb.lh }, 2);
   const withProduct = !!mosqueName && bb.product && fitsLines(brandName, bb.w, s2, 2)
     && (fitsLines(brandName, bb.w, s2, 1) ? 1 : 2) * s2 * bb.lh <= productH + 1e-9;
   const brandLines = withProduct ? 2 : bb.lines;
@@ -273,10 +274,12 @@ function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
   const B = backLayout(layout, { count: entries.length, punch, phone: !!phone });
   const grid = at(h('div', { class: 'back-grid' }), B.grid);
   grid.style.gridTemplateColumns = `repeat(${B.cols}, minmax(0, 1fr))`;
-  const shown = entries.slice(0, B.count);
-  shown.forEach((e, i) => {
+  // when the size holds fewer codes, the phone's goes first: its number stays in the bottom bar
+  const order = entries.map((e, i) => ({ e, svg: svgs[i] }));
+  const shown = [...order.filter((x) => x.e.key !== 'phone'), ...order.filter((x) => x.e.key === 'phone')].slice(0, B.count);
+  shown.forEach(({ e, svg }, i) => {
     const code = h('div', { class: 'back-qr' });
-    code.innerHTML = svgs[i];
+    code.innerHTML = svg;
     Object.assign(code.style, { inlineSize: `${B.qr}mm`, blockSize: `${B.qr}mm` });
     const item = h('div', { class: ['back-item', `back-${e.key}`] },
       code,
@@ -600,6 +603,8 @@ export async function render(root, params = {}) {
     refresh();
   });
   if (!backEntries.length) backRow.querySelector('input').disabled = true;
+  // a small size holds fewer contact codes on its back than are set: say so under the option
+  const backNote = h('p', { class: 'field-hint cards-back-note', 'data-back-note': '', hidden: true });
 
   const pickBtn = h('button', { type: 'button', class: 'btn', 'data-action': 'pick', onClick: async () => {
     const sel = await pickStudents(base(), state.picked);
@@ -680,7 +685,7 @@ export async function render(root, params = {}) {
       h('div', { class: 'cards-head-text' }, title, sub),
       backLink),
     h('div', { class: 'cards-controls' }, layoutField, (!single && all.length) ? filters : null,
-      h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, cutsRow)),
+      h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, backNote, cutsRow)),
     actions,
     tip));
 
@@ -727,6 +732,10 @@ export async function render(root, params = {}) {
     punchRow.hidden = L.kind !== 'badge';
     halaqaRow.hidden = L.kind === 'sticker';
     backRow.hidden = L.kind === 'sticker';
+    const backFits = backEntries.length && L.kind !== 'sticker'
+      ? backLayout(state.layout, { count: backEntries.length, punch: state.punch, phone: backEntries.some((e) => e.key === 'phone') }).count : 0;
+    backNote.hidden = !(state.back && backFits && backFits < backEntries.length);
+    backNote.textContent = backNote.hidden ? '' : `هذا المقاس يتسع لـ ${toArabicDigits(backFits)} من ${toArabicDigits(backEntries.length)} رموز تواصل`;
     onLayoutChange();
     if (!single && all.length) paintPhotoChips();
     title.textContent = single ? `بطاقة ${student.name}`
