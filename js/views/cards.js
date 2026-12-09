@@ -23,21 +23,24 @@ import { filterStudents } from '../core/search.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
 import { countLabel, toArabicDigits } from '../core/format.js';
 import { socialEntries } from '../core/social.js';
-import { LAYOUT_KEYS, PAGE_MM, layoutOf, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox } from '../core/card-layouts.js';
+import { LAYOUT_KEYS, PAGE_MM, compatKey, layoutOf, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox } from '../core/card-layouts.js';
 
 const MARK_SRC = 'icons/icon.svg';
 const PX_PER_MM = 96 / 25.4;
 const SINGLE_PAD_MM = 8; // single-card preview: margin shown around the card (crop marks reach 6.5 mm out)
 const PAGES = { one: 'صفحة واحدة', two: 'صفحتان', few: 'صفحات', many: 'صفحة' };
 const SIZE_LABEL = {
-  badge: '٩ بطاقات في الصفحة، كل بطاقة ٥٤×٨٥٫٦ مم — تناسب حاملات البطاقات القياسية',
-  'badge-lg': '٤ بطاقات في الصفحة، كل بطاقة ٧٠×١٠٠ مم — صورة ورمز أكبر',
+  badge: '١٠ بطاقات في الصفحة، كل بطاقة ٥٤×٨٥٫٦ مم — تناسب حاملات البطاقات القياسية',
+  'badge-lg': '٨ بطاقات في الصفحة، كل بطاقة ٧٠×١٠٠ مم — صورة ورمز أكبر',
   8: 'كل بطاقة ٩٥×٦٩ مم',
   cr80: 'مقاس البطاقة البنكية ٨٥٫٦×٥٤ مم — للتغليف وحاملات البطاقات',
   stickers: 'كل ملصق ٤٨×٥٦ مم — الرمز والاسم فقط',
 };
 // Name fitting per layout (mm): available width, largest and smallest font size; 2 lines, then an ellipsis.
 const NAME_FIT = { 8: { w: 38.5, max: 5, min: 3.3 }, cr80: { w: 34, max: 4.3, min: 3 }, stickers: { w: 41, max: 3.8, min: 2.7 } };
+// Interim until the size picker: the view still works with the five old keys; a value without one shows as the
+// standard badge, and the landscape bank-card / 8-card sizes keep the old wallet-card path ('card').
+const kindOf = (value) => { const k = compatKey(value); return k === '8' || k === 'cr80' ? 'card' : layoutOf(value).kind; };
 const BADGE_NAME_LH = 1.22; // line height of badge names (also the PNG renderer's)
 const FONT_STACK = '"Fajr Sans", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif';
 
@@ -123,7 +126,7 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
   const L = layoutOf(layout);
   const halaqa = halaqaOf(student, showHalaqa);
   const b = badgeBoxes(L.key, { photo, halaqa: !!halaqa });
-  const large = L.key === 'badge-lg';
+  const large = L.key === 'md-p';
   const code = at(h('div', { class: 'qr-card-code' }), b.qr);
   code.innerHTML = qrSvg(encodeStudentQr(student), 4, { minVersion: L.minQrVersion });
   const nameSize = fitNameSize(student.name, { w: b.name.w - 1, h: b.name.h, max: b.nameMax, min: large ? 3.2 : 2.9 });
@@ -164,12 +167,13 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
  */
 export function qrCard(student, mosqueName = '', logoSrc = null, layout = '8', opts = {}) {
   const L = layoutOf(layout);
+  const ck = compatKey(layout);
   const { showHalaqa = true, punch = true, photo = photosShown('cards') } = opts;
-  if (L.kind === 'badge') return badgeCard(student, { mosqueName, logoSrc, layout: L.key, showHalaqa, punch, photo });
+  if (kindOf(layout) === 'badge') return badgeCard(student, { mosqueName, logoSrc, layout: ck, showHalaqa, punch, photo });
   const code = h('div', { class: 'qr-card-code' });
   code.innerHTML = qrSvg(encodeStudentQr(student), 4);
   const name = h('strong', { class: 'qr-card-name' }, student.name);
-  name.style.fontSize = `${fitNameSize(student.name, NAME_FIT[L.key])}mm`;
+  name.style.fontSize = `${fitNameSize(student.name, NAME_FIT[ck])}mm`;
   if (L.kind === 'sticker') {
     return h('article', { class: 'qr-card qr-sticker', 'data-id': student.id }, code, name);
   }
@@ -201,7 +205,7 @@ function marksSvg(layout, single, count) {
 /** One A4 sheet (210×297 mm) with the cards at their exact slots and the crop marks. */
 function sheet(students, { layout, single, mosqueName, logoSrc, opts }) {
   const slots = cardSlots(layout, { single });
-  const el = h('div', { class: ['card-sheet', `layout-${layout}`, `kind-${layoutOf(layout).kind}`] });
+  const el = h('div', { class: ['card-sheet', `layout-${layout}`, `kind-${kindOf(layout)}`] });
   students.forEach((s, i) => {
     const card = qrCard(s, mosqueName, logoSrc, layout, opts);
     const r = slots[i];
@@ -230,7 +234,7 @@ export function backGrid(n, w, h, maxQr) {
 /** One card back: the mosque brand, a title and up to four QR codes with their label and number/address. */
 function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
   const L = layoutOf(layout);
-  const badge = L.kind === 'badge';
+  const badge = kindOf(layout) === 'badge';
   const top = badge ? 8.8 : 0;
   const headH = badge ? 9 : (L.cardH < 60 ? 9 : 10);
   const pad = L.safeMm;
@@ -271,7 +275,7 @@ function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
  */
 function backSheet(count, { layout, single, mosqueName, logoSrc, opts, entries, svgs }) {
   const slots = cardSlots(layout, { single });
-  const el = h('div', { class: ['card-sheet', 'is-back', `layout-${layout}`, `kind-${layoutOf(layout).kind}`] });
+  const el = h('div', { class: ['card-sheet', 'is-back', `layout-${layout}`, `kind-${kindOf(layout)}`] });
   for (let i = 0; i < count; i++) {
     const card = backCard(entries, svgs, { layout, mosqueName, logoSrc, punch: opts.punch });
     const r = slots[i];
@@ -472,7 +476,7 @@ export async function render(root, params = {}) {
   const logoSrc = await logoUrl(logo);
   const single = params.id !== undefined;
   const state = {
-    layout: layoutOf(settings.cardLayout).key,
+    layout: compatKey(settings.cardLayout),
     cuts: settings.cardCutMarks !== false,
     halaqa: !single && Object.prototype.hasOwnProperty.call(params, 'halaqa') ? String(params.halaqa) : null,
     picked: null, // Set of hand-picked ids, or null = everyone in the filter
@@ -687,8 +691,8 @@ export async function render(root, params = {}) {
     const shown = shownNow();
     const n = shown.length;
     // printed pages: with the back side on, every sheet has its back page after it
-    const pages = sheetCount(n, L.key, { single }) * (state.back && backEntries.length && L.kind !== 'sticker' ? 2 : 1);
-    punchRow.hidden = L.kind !== 'badge';
+    const pages = sheetCount(n, state.layout, { single }) * (state.back && backEntries.length && L.kind !== 'sticker' ? 2 : 1);
+    punchRow.hidden = kindOf(state.layout) !== 'badge';
     halaqaRow.hidden = L.kind === 'sticker';
     backRow.hidden = L.kind === 'sticker';
     onLayoutChange();
@@ -698,7 +702,7 @@ export async function render(root, params = {}) {
         : (state.halaqa === null ? 'بطاقات جميع الطلاب' : state.halaqa === '' ? 'بطاقات الطلاب بدون حلقة' : `بطاقات ${state.halaqa}`)
           + (state.photoFilter === 'none' ? ' — بدون صورة' : state.photoFilter === 'with' ? ' — بصورة' : '');
     sub.textContent = n ? `${countLabel(n, L.units)} — ${countLabel(pages, PAGES)}` : all.length ? 'لا يوجد طلاب في هذا الاختيار' : 'أضف طلاباً لتظهر بطاقاتهم هنا';
-    layoutHint.textContent = `${L.title} — ${SIZE_LABEL[L.key]}`;
+    layoutHint.textContent = `${L.title} — ${SIZE_LABEL[state.layout]}`;
     if (single) caption.textContent = `تُطبع في وسط صفحة A4 بحجمها الحقيقي${state.cuts ? ' مع علامات القص' : ''}.`;
     // the count is what is printed: picked students that are also in the current halaqa filter
     pickBtn.querySelector('.pick-label').textContent = !state.picked ? 'اختيار الطلاب'
@@ -725,9 +729,9 @@ export async function render(root, params = {}) {
     // Sheets are built a few at a time with a yield in between, so hundreds of cards never freeze the page.
     sheets.setAttribute('aria-busy', 'true');
     printBtn.disabled = true;
-    const per = single ? 1 : perPage(L.key);
+    const per = single ? 1 : perPage(state.layout);
     if (single) {
-      const [slot] = cardSlots(L.key, { single: true });
+      const [slot] = cardSlots(state.layout, { single: true });
       // the zoomed preview keeps a margin around the card so its crop marks show too
       sheets.style.setProperty('--cx', `${slot.x - SINGLE_PAD_MM}mm`);
       sheets.style.setProperty('--cy', `${slot.y - SINGLE_PAD_MM}mm`);
@@ -735,11 +739,11 @@ export async function render(root, params = {}) {
     }
     for (let i = 0; i < n; i += per) {
       const frame = h('div', { class: 'sheet-frame', 'aria-label': `صفحة ${toArabicDigits(i / per + 1)}` },
-        sheet(shown.slice(i, i + per), { layout: L.key, single, mosqueName, logoSrc, opts: cardOpts() }));
+        sheet(shown.slice(i, i + per), { layout: state.layout, single, mosqueName, logoSrc, opts: cardOpts() }));
       sheets.append(frame);
       if (state.back && backEntries.length && L.kind !== 'sticker') {
         sheets.append(h('div', { class: 'sheet-frame is-back-frame', 'aria-label': `ظهر الصفحة ${toArabicDigits(i / per + 1)}` },
-          backSheet(Math.min(per, n - i), { layout: L.key, single, mosqueName, logoSrc, opts: cardOpts(), entries: backEntries, svgs: backSvgs })));
+          backSheet(Math.min(per, n - i), { layout: state.layout, single, mosqueName, logoSrc, opts: cardOpts(), entries: backEntries, svgs: backSvgs })));
       }
       if (i === 0) fit();
       if ((i / per) % 3 === 2) {

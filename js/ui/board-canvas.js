@@ -955,7 +955,7 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
   const L = layoutOf(key);
   const hal = showHalaqa ? String(s.halaqa ?? '').trim() : '';
   const b = badgeBoxes(L.key, { photo, halaqa: !!hal });
-  const large = L.key === 'badge-lg';
+  const large = L.key === 'md-p';
   const n = qr.size + 8;
   const want = Math.max(BADGE_MIN_WIDTH, Number(width) || 0) / L.cardW; // px per mm wanted
   const cell = Math.ceil((want * b.qr.w) / n);

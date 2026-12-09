@@ -140,27 +140,28 @@
  * @property {number} longestStreak      most consecutive session days present
  */
 
-/** @typedef {'badge'|'badge-lg'|'8'|'cr80'|'stickers'} CardLayoutKey */
+/** @typedef {string} CardLayoutKey  '<preset>-p' | '<preset>-l' | 'custom:<W>x<H>' | 'stickers' (core/card-layouts) */
 
 /**
- * A QR card print layout on A4 (core/card-layouts.LAYOUTS). Lengths in millimetres.
+ * A QR card print layout on A4 (core/card-layouts.layoutOf). Lengths in millimetres.
  * @typedef {object} CardLayout
- * @property {CardLayoutKey} key
- * @property {string} label       short label (segmented control)
+ * @property {CardLayoutKey} key  the normalized value (legacy and unknown values are resolved)
+ * @property {string} preset      preset key, 'custom' or 'stickers'
+ * @property {'p'|'l'} orient
+ * @property {number} cardW       printed width
+ * @property {number} cardH       printed height
+ * @property {'badge'|'sticker'} kind
+ * @property {string} label       short label
  * @property {string} title       full name shown in the toolbar
- * @property {number} cols
- * @property {number} rows
- * @property {number} cardW
- * @property {number} cardH
- * @property {number} qrMm        QR box including its 4-module quiet zone
- * @property {number} safeMm      content inset for cutting
- * @property {'badge'|'card'|'sticker'} kind
- * @property {number} [minQrVersion]  badges: smallest QR version (keeps the quiet zone, hence the layout, fixed)
- * @property {number} [minSymbolMm]   badges: guaranteed printed QR symbol size
  * @property {{one: string, two: string, few: string, many: string}} units  Arabic count words
+ * @property {number} qrVersion   smallest QR version (4 = 33 modules)
+ * @property {number} minSymbolMm guaranteed printed QR symbol size
+ * @property {number} qrMm        interim: QR box of the hand-tuned badge boxes
+ * @property {number} safeMm      interim: content inset of the hand-tuned badge boxes
+ * @property {number} minQrVersion interim: same as qrVersion
  */
 
-/** @typedef {{x: number, y: number, w: number, h: number}} Slot  a card's box on the page, mm from top-left */
+/** @typedef {{x: number, y: number, w: number, h: number, rot: 0|90}} Slot  a card's footprint on the page, mm from top-left; rot 90 = the card is turned */
 
 /** @typedef {{size: number, dark: (row: number, col: number) => boolean}} QrMatrix  modules without quiet zone */
 

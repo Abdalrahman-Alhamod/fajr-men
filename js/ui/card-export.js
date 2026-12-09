@@ -50,7 +50,8 @@ export function renderStudentCard(student, {
   photo = photosShown('cards'),
 } = {}) {
   const L = layout ? layoutOf(layout) : null;
-  const badge = L && L.kind === 'badge' ? L.key : null;
+  // interim: only the two portrait badges have a PNG renderer; other sizes keep the share card
+  const badge = L && (L.key === 'std-p' || L.key === 'md-p') ? L.key : null;
   const qr = qrMatrix(encodeStudentQr(student), { minVersion: badge ? L.minQrVersion : 0 });
   return renderCardPng({ student, mosqueName, logo, logoBitmap, qr, width, badge, showHalaqa, punch, photo });
 }

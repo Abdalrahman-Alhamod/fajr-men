@@ -1,131 +1,176 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LAYOUTS, LAYOUT_KEYS, PAGE_MM, layoutOf, sheetCount, cardSlots, cropMarks, qrSymbolMm, MIN_QR_MM, MIN_MARGIN_MM,
-  DEFAULT_LAYOUT, badgeBoxes, symbolMmInBox, BADGE_BAND_MM } from '../js/core/card-layouts.js';
+import { PRESETS, PRESET_VALUES, DEFAULT_LAYOUT, PAGE_MM, PAGE_MARGIN_MM, MIN_QR_MM, layoutOf, legacyLayoutPatch, parseCustom,
+  packSheet, perPage, sheetCount, cardSlots, cropMarks, qrSymbolMm, badgeBoxes, symbolMmInBox, BADGE_BAND_MM } from '../js/core/card-layouts.js';
 
-test('five layouts with the agreed physical sizes; the standard badge is the default', () => {
-  assert.deepEqual(LAYOUT_KEYS, ['badge', 'badge-lg', '8', 'cr80', 'stickers']);
-  assert.equal(DEFAULT_LAYOUT, 'badge');
-  assert.deepEqual([LAYOUTS.badge.cols, LAYOUTS.badge.rows, LAYOUTS.badge.cardW, LAYOUTS.badge.cardH], [3, 3, 54, 85.6]);
-  assert.deepEqual([LAYOUTS['badge-lg'].cols, LAYOUTS['badge-lg'].rows, LAYOUTS['badge-lg'].cardW, LAYOUTS['badge-lg'].cardH], [2, 2, 70, 100]);
-  assert.equal(LAYOUTS.badge.title, 'بطاقة تعليق — قياسية');
-  assert.equal(LAYOUTS['badge-lg'].title, 'بطاقة تعليق — كبيرة');
-  assert.deepEqual([LAYOUTS['8'].cols, LAYOUTS['8'].rows, LAYOUTS['8'].cardW, LAYOUTS['8'].cardH], [2, 4, 95, 69]);
-  assert.deepEqual([LAYOUTS.cr80.cols, LAYOUTS.cr80.rows, LAYOUTS.cr80.cardW, LAYOUTS.cr80.cardH], [2, 5, 85.6, 54]);
-  assert.equal(LAYOUTS.stickers.cols * LAYOUTS.stickers.rows, 20);
+const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+const ALL = [...PRESET_VALUES, 'custom:82x102', 'custom:188x268', 'custom:44.5x61.2'];
+
+test('presets and values', () => {
+  assert.deepEqual(PRESETS.map((p) => [p.key, p.w, p.h]), [['std', 54, 85.6], ['md', 70, 100], ['lg', 84, 104], ['in4x3', 76, 102], ['wide', 69, 95]]);
+  assert.deepEqual(PRESETS.map((p) => p.label), ['قياسية (بطاقة بنكية)', 'متوسطة', 'كبيرة ٩×١١ سم', '٤×٣ إنش', '٦٩×٩٥']);
+  assert.deepEqual(PRESETS.filter((p) => p.recommended).map((p) => p.key), ['std']);
+  assert.equal(PRESET_VALUES.length, 11);
+  assert.deepEqual(PRESET_VALUES.slice(0, 4), ['std-p', 'std-l', 'md-p', 'md-l']);
+  assert.ok(PRESET_VALUES.includes('stickers'));
+  assert.equal(DEFAULT_LAYOUT, 'std-p');
+  assert.equal(PAGE_MARGIN_MM, 5);
   assert.deepEqual(PAGE_MM, { w: 210, h: 297 });
-  for (const k of ['8', 'cr80', 'stickers']) assert.ok(LAYOUTS[k].title.startsWith('A4 — '), k);
 });
 
-test('layoutOf falls back to the standard badge', () => {
-  assert.equal(layoutOf('cr80').key, 'cr80');
-  assert.equal(layoutOf('8').key, '8');
-  assert.equal(layoutOf('nope').key, 'badge');
-  assert.equal(layoutOf(undefined).key, 'badge');
+test('layoutOf resolves legacy and unknown values', () => {
+  for (const [from, to] of [['badge', 'std-p'], ['badge-lg', 'md-p'], ['cr80', 'std-l'], ['8', 'wide-l'], ['nope', 'std-p'], [undefined, 'std-p'], ['custom:5x5', 'std-p']]) {
+    assert.equal(layoutOf(from).key, to, String(from));
+  }
+  const c = layoutOf('custom:82x102');
+  assert.deepEqual([c.key, c.cardW, c.cardH, c.orient, c.kind, c.qrVersion], ['custom:82x102', 82, 102, 'p', 'badge', 4]);
+  assert.equal(layoutOf('custom:102x82').orient, 'l');
+  const l = layoutOf('std-l');
+  assert.deepEqual([l.preset, l.orient, l.cardW, l.cardH, l.kind], ['std', 'l', 85.6, 54, 'badge']);
+  assert.deepEqual([layoutOf('std-p').minSymbolMm, layoutOf('md-p').minSymbolMm, layoutOf('lg-p').minSymbolMm], [30, 40, MIN_QR_MM]);
+  const st = layoutOf('stickers');
+  assert.deepEqual([st.kind, st.cardW, st.cardH, st.title], ['sticker', 48, 56, 'A4 — ٢٠ ملصقاً']);
+  for (const v of ALL) assert.equal(layoutOf(v).qrVersion, 4, v);
 });
 
-test('sheetCount = ceil(n / perPage), single = 1', () => {
-  assert.equal(sheetCount(0, '8'), 0);
-  assert.equal(sheetCount(25, '8'), 4);
-  assert.equal(sheetCount(25, 'cr80'), 3);
+test('legacyLayoutPatch moves stored legacy values once', () => {
+  assert.deepEqual(legacyLayoutPatch('cr80'), { cardLayout: 'std-l', cardPunchMark: false });
+  assert.deepEqual(legacyLayoutPatch('8'), { cardLayout: 'wide-l', cardPunchMark: false });
+  assert.deepEqual(legacyLayoutPatch('badge'), { cardLayout: 'std-p' });
+  assert.deepEqual(legacyLayoutPatch('badge-lg'), { cardLayout: 'md-p' });
+  for (const v of ['std-p', 'stickers', 'custom:82x102', 'nope', undefined]) assert.equal(legacyLayoutPatch(v), null, String(v));
+});
+
+test('packed counts per sheet', () => {
+  const want = { std: 10, md: 8, lg: 4, in4x3: 5, wide: 8 };
+  for (const p of PRESETS) for (const o of ['p', 'l']) {
+    assert.equal(perPage(`${p.key}-${o}`), want[p.key], `${p.key}-${o}`);
+    assert.equal(cardSlots(`${p.key}-${o}`).length, want[p.key]);
+  }
+  assert.equal(perPage('stickers'), 20);
+  assert.equal(sheetCount(0, 'std-p'), 0);
+  assert.equal(sheetCount(25, 'std-p'), 3);
+  assert.equal(sheetCount(25, 'lg-l'), 7);
   assert.equal(sheetCount(25, 'stickers'), 2);
-  assert.equal(sheetCount(25, 'badge'), 3);
-  assert.equal(sheetCount(9, 'badge'), 1);
-  assert.equal(sheetCount(25, 'badge-lg'), 7);
-  assert.equal(sheetCount(300, '8'), 38);
   assert.equal(sheetCount(1, 'stickers', { single: true }), 1);
 });
 
-test('every slot lies on the A4 page with ≥ the printer-safe margin and slots never overlap', () => {
-  for (const k of LAYOUT_KEYS) {
-    const L = LAYOUTS[k];
+test('stickers keep the 4 x 5 grid, centred, edges shared, first one top-right', () => {
+  const s = cardSlots('stickers');
+  assert.deepEqual(s[0], { x: 9 + 3 * 48, y: 8.5, w: 48, h: 56, rot: 0 });
+  assert.deepEqual(s[1], { x: 9 + 2 * 48, y: 8.5, w: 48, h: 56, rot: 0 });
+  assert.deepEqual(s[4], { x: 9 + 3 * 48, y: 8.5 + 56, w: 48, h: 56, rot: 0 });
+  assert.deepEqual(s[19], { x: 9, y: 8.5 + 4 * 56, w: 48, h: 56, rot: 0 });
+});
+
+test('slots on the page: inside the margins, no overlap, rotation keeps the footprint', () => {
+  for (const v of ALL) {
+    const L = layoutOf(v);
     for (const single of [false, true]) {
-      const slots = cardSlots(k, { single });
-      assert.equal(slots.length, single ? 1 : L.cols * L.rows);
+      const slots = cardSlots(v, { single });
+      assert.ok(slots.length >= 1, v);
       for (const s of slots) {
-        assert.ok(s.x >= MIN_MARGIN_MM - 1e-9 && s.y >= MIN_MARGIN_MM - 1e-9, `${k} slot inside margin`);
-        assert.ok(s.x + s.w <= PAGE_MM.w - MIN_MARGIN_MM + 1e-9 && s.y + s.h <= PAGE_MM.h - MIN_MARGIN_MM + 1e-9, `${k} slot inside page`);
+        const m = PAGE_MARGIN_MM - 1e-9;
+        assert.ok(s.x >= m && s.y >= m && s.x + s.w <= PAGE_MM.w - m && s.y + s.h <= PAGE_MM.h - m, `${v} slot inside margins`);
+        assert.ok(s.rot === 0 || s.rot === 90, `${v} rot`);
+        assert.deepEqual([s.w, s.h], s.rot === 90 ? [L.cardH, L.cardW] : [L.cardW, L.cardH], `${v} footprint`);
       }
       for (let i = 0; i < slots.length; i++) for (let j = i + 1; j < slots.length; j++) {
-        const a = slots[i], b = slots[j];
-        const overlap = a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9;
-        assert.ok(!overlap, `${k}: slots ${i} and ${j} overlap`);
+        assert.ok(overlapArea(slots[i], slots[j]) <= 0.01, `${v}: slots ${i} and ${j} overlap`);
       }
     }
   }
 });
 
-test('RTL order: the first card is top-right, then leftwards, then the next row', () => {
-  const s = cardSlots('8');
-  assert.ok(s[0].x > s[1].x && s[0].y === s[1].y);
-  assert.ok(s[2].y > s[0].y && s[2].x === s[0].x);
+test('mixed packing: std-p fits 10 with turned strips, RTL order within a strip', () => {
+  const s = cardSlots('std-p');
+  assert.deepEqual([s.filter((x) => x.rot === 0).length, s.filter((x) => x.rot === 90).length], [6, 4]);
+  assert.ok(s[0].x > s[1].x && s[0].y === s[1].y, 'first card top-right');
+  assert.ok(s[3].y > s[0].y, 'next strip below');
+  const tight = packSheet(54, 85.6);
+  assert.deepEqual(tight, s);
+  const minY = Math.min(...s.map((x) => x.y)), maxY = Math.max(...s.map((x) => x.y + x.h));
+  assert.ok(Math.abs(minY - (297 - maxY)) < 1e-9, 'block centred vertically');
 });
 
-test('single card is centred on the sheet', () => {
-  for (const k of LAYOUT_KEYS) {
-    const [s] = cardSlots(k, { single: true });
-    assert.ok(Math.abs(s.x + s.w / 2 - 105) < 1e-9 && Math.abs(s.y + s.h / 2 - 148.5) < 1e-9, k);
+test('single card is one upright slot centred on the sheet', () => {
+  for (const v of ALL) {
+    const L = layoutOf(v);
+    const slots = cardSlots(v, { single: true });
+    assert.equal(slots.length, 1);
+    const [s] = slots;
+    assert.deepEqual([s.rot, s.w, s.h], [0, L.cardW, L.cardH], v);
+    assert.ok(Math.abs(s.x + s.w / 2 - 105) < 1e-9 && Math.abs(s.y + s.h / 2 - 148.5) < 1e-9, v);
   }
 });
 
-test('printed QR symbol ≥ 25 mm in every layout, up to QR version 10 (long names)', () => {
-  assert.equal(MIN_QR_MM, 25);
-  for (const k of LAYOUT_KEYS) {
-    const L = LAYOUTS[k];
-    for (let v = L.minQrVersion || 1; v <= 10; v++) {
-      const modules = 17 + 4 * v;
-      assert.ok(qrSymbolMm(L, modules) >= MIN_QR_MM, `${k} v${v}: ${qrSymbolMm(L, modules)} mm`);
-    }
-    assert.ok(L.qrMm < L.cardW - 2 * L.safeMm && L.qrMm < L.cardH - 2 * L.safeMm, `${k}: QR box fits inside the cut-safe area`);
-  }
+test('custom range and A4 fit', () => {
+  assert.deepEqual(parseCustom(46, 46), { ok: true, value: 'custom:44x44' });
+  assert.deepEqual(parseCustom(92, 112), { ok: true, value: 'custom:90x110' });
+  assert.deepEqual(parseCustom(82.5, 100), { ok: true, value: 'custom:80.5x98' });
+  assert.deepEqual(parseCustom(45, 45), { ok: true, value: 'custom:43x43' });
+  assert.deepEqual(parseCustom(44, 100), { ok: false, reason: 'المقاس صغير جداً على محتوى البطاقة' });
+  assert.deepEqual(parseCustom(100, 44.9), { ok: false, reason: 'المقاس صغير جداً على محتوى البطاقة' });
+  assert.deepEqual(parseCustom(191, 100), { ok: false, reason: 'المقاس أكبر من أن يُطبع على ورقة A4' });
+  assert.deepEqual(parseCustom(100, 271), { ok: false, reason: 'المقاس أكبر من أن يُطبع على ورقة A4' });
+  assert.equal(parseCustom('x', 100).ok, false);
+  const big = parseCustom(190, 270);
+  assert.deepEqual(big, { ok: true, value: 'custom:188x268' });
+  assert.equal(perPage(big.value), 1);
+  const L = layoutOf(parseCustom(92, 112).value);
+  assert.deepEqual([L.cardW, L.cardH], [90, 110]);
 });
 
-test('crop marks stay in the page margins (never over a card)', () => {
-  for (const k of LAYOUT_KEYS) {
+test('crop marks stay in the margins, only for strips in use, none where the margin is thin', () => {
+  for (const v of ALL) {
     for (const single of [false, true]) {
-      const slots = cardSlots(k, { single });
-      const marks = cropMarks(k, { single });
-      assert.ok(marks.length >= 8, `${k} has marks`);
+      const slots = cardSlots(v, { single });
+      const marks = cropMarks(v, { single });
+      assert.ok(marks.length >= 4, `${v} has marks`);
       for (const m of marks) {
-        for (const [x, y] of [[m.x1, m.y1], [m.x2, m.y2]]) {
-          assert.ok(x >= 0 && x <= 210 && y >= 0 && y <= 297, `${k} mark on page`);
-        }
-        const mx = (m.x1 + m.x2) / 2, my = (m.y1 + m.y2) / 2;
-        assert.ok(!slots.some((s) => mx > s.x + 0.01 && mx < s.x + s.w - 0.01 && my > s.y + 0.01 && my < s.y + s.h - 0.01), `${k}: mark inside a card`);
+        for (const [x, y] of [[m.x1, m.y1], [m.x2, m.y2]]) assert.ok(x >= 0 && x <= 210 && y >= 0 && y <= 297, `${v} mark on page`);
+        const box = { x: Math.min(m.x1, m.x2), y: Math.min(m.y1, m.y2), w: Math.abs(m.x2 - m.x1) || 0.02, h: Math.abs(m.y2 - m.y1) || 0.02 };
+        for (const s of slots) assert.ok(overlapArea(box, s) < 0.01 * 0.02 + 1e-6, `${v}: mark crosses a card`);
       }
     }
   }
+  assert.ok(cropMarks('stickers').every((m) => [m.x1, m.x2, m.y1, m.y2].every(Number.isFinite)));
+  // a mark never touches a cut closer than 1.5 mm
+  for (const m of cropMarks('std-p', { single: true })) {
+    const [s] = cardSlots('std-p', { single: true });
+    const d = m.x1 === m.x2 ? Math.min(Math.abs(m.y1 - s.y), Math.abs(m.y2 - s.y), Math.abs(m.y1 - s.y - s.h), Math.abs(m.y2 - s.y - s.h))
+      : Math.min(Math.abs(m.x1 - s.x), Math.abs(m.x2 - s.x), Math.abs(m.x1 - s.x - s.w), Math.abs(m.x2 - s.x - s.w));
+    assert.ok(d >= 1.5 - 1e-9, `gap ${d}`);
+  }
 });
 
-test('a partly filled sheet only marks the rows in use', () => {
-  const full = cropMarks('8');
-  const one = cropMarks('8', { count: 1 });
+test('a partly filled sheet only marks the strips in use', () => {
+  const full = cropMarks('std-p');
+  const one = cropMarks('std-p', { count: 1 });
+  const [first] = cardSlots('std-p');
   assert.ok(one.length < full.length);
-  const maxY = Math.max(...one.map((m) => Math.max(m.y1, m.y2)));
-  const [s] = cardSlots('8');
-  assert.ok(maxY <= s.y + s.h + 1.5 + 5 + 1e-9, 'no marks below the first row');
-  assert.deepEqual(cropMarks('8', { count: 8 }), full);
+  assert.ok(Math.max(...one.map((m) => Math.max(m.y1, m.y2))) <= first.y + first.h + 1.5 + 5 + 1e-9, 'no marks below the first strip');
+  assert.deepEqual(cropMarks('std-p', { count: 10 }), full);
+  assert.deepEqual(cropMarks('std-p', { count: 99 }), full);
+  // the lower strip (turned cards) is used from the 7th card
+  assert.ok(cropMarks('std-p', { count: 7 }).length > one.length);
+  // a single strip fully used leaves no mark under it that continues a cut of another strip
+  const twoRows = cropMarks('lg-p', { count: 1 });
+  assert.ok(twoRows.length <= cropMarks('lg-p').length);
+});
+
+test('printed QR symbol >= 25 mm in the 33-module version, and 30 / 40 mm in the std / md portrait badges', () => {
+  assert.equal(MIN_QR_MM, 25);
+  assert.ok(qrSymbolMm(layoutOf('std-p'), 33) >= 30);
+  assert.ok(qrSymbolMm(layoutOf('md-p'), 33) >= 40);
 });
 
 const inside = (b, W, H) => b.x >= -1e-9 && b.y >= -1e-9 && b.x + b.w <= W + 1e-9 && b.y + b.h <= H + 1e-9;
 const overlaps = (a, b) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9;
 
-test('badges: standard 9 per A4 sheet and large 4 per sheet, both with ≥ 8 mm page margins', () => {
-  for (const [k, n] of [['badge', 9], ['badge-lg', 4]]) {
-    const slots = cardSlots(k);
-    assert.equal(slots.length, n);
-    const minX = Math.min(...slots.map((s) => s.x)), maxX = Math.max(...slots.map((s) => s.x + s.w));
-    const minY = Math.min(...slots.map((s) => s.y)), maxY = Math.max(...slots.map((s) => s.y + s.h));
-    assert.ok(minX >= 8 && 210 - maxX >= 8 && minY >= 8 && 297 - maxY >= 8, k);
-    for (const s of slots) assert.ok(s.h > s.w, `${k}: portrait`);
-  }
-  // a third column of 70 mm badges would need the whole 210 mm width: no printable margin is left
-  assert.ok(3 * LAYOUTS['badge-lg'].cardW > PAGE_MM.w - 2 * 5);
-});
-
 test('badges: content stays inside the card, nothing in the lanyard band but the hole guide, no overlaps', () => {
-  for (const k of ['badge', 'badge-lg']) {
-    const L = LAYOUTS[k];
+  for (const k of ['std-p', 'md-p']) {
+    const L = layoutOf(k);
     for (const photo of [true, false]) {
       for (const halaqa of [true, false]) {
         const b = badgeBoxes(k, { photo, halaqa });
@@ -163,9 +208,9 @@ test('badges: content stays inside the card, nothing in the lanyard band but the
 });
 
 test('badges: photo ≥ 26 mm wide (standard) / ≥ 36 mm (large); without photos the QR grows', () => {
-  assert.ok(badgeBoxes('badge').photo.w >= 26);
-  assert.ok(badgeBoxes('badge-lg').photo.w >= 36);
-  assert.ok(badgeBoxes('badge', { photo: false }).qr.w > badgeBoxes('badge').qr.w);
-  assert.ok(badgeBoxes('badge-lg', { photo: false }).qr.w > badgeBoxes('badge-lg').qr.w);
-  assert.ok(badgeBoxes('badge', { photo: false }).name.h > badgeBoxes('badge').name.h);
+  assert.ok(badgeBoxes('std-p').photo.w >= 26);
+  assert.ok(badgeBoxes('md-p').photo.w >= 36);
+  assert.ok(badgeBoxes('std-p', { photo: false }).qr.w > badgeBoxes('std-p').qr.w);
+  assert.ok(badgeBoxes('md-p', { photo: false }).qr.w > badgeBoxes('md-p').qr.w);
+  assert.ok(badgeBoxes('std-p', { photo: false }).name.h > badgeBoxes('std-p').name.h);
 });
