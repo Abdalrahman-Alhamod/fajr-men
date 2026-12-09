@@ -2,9 +2,15 @@
 // failure is thrown as a SyncError: `code` is the server's error code (`unauthorized`, `removed`, `no_group`,
 // `rate_limited`, `too_large`, `bad_request`, `forbidden`, `forbidden_kind` (a scanner pushed a kind other than `day`),
 // `group_full`, `invite_used`, `invite_expired`,
-// `last_main`, `server`, …) or `unreachable` when no answer arrived (network failure, timeout, unreadable answer
+// `last_main`, `update_required` (the other side's app must be updated first), `server`, …) or `unreachable` when no answer arrived (network failure, timeout, unreadable answer
 // from something that is not the mailbox). Tokens and secrets travel only in headers/bodies, never in a URL or a
 // message.
+
+/**
+ * What this app understands, sent as `X-Fajr-Caps` on every authenticated request and as `caps` in a join: `roles`,
+ * the scanner role (the server makes a device a scanner only when it said so).
+ */
+export const CAPS = Object.freeze(['roles']);
 
 /** Server limits the client batches by (server/src/handler.js). */
 export const MAX_PUSH_ROWS = 200;
@@ -49,7 +55,10 @@ async function call(o, method, path, body) {
   const clearT = o.clearTimeout || ((id) => globalThis.clearTimeout(id));
   const url = String(o.server || '').replace(/\/+$/, '') + path;
   const headers = {};
-  if (o.token) headers.Authorization = `Bearer ${o.token}`;
+  if (o.token) {
+    headers.Authorization = `Bearer ${o.token}`;
+    headers['X-Fajr-Caps'] = CAPS.join(',');
+  }
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
   let timer = null;
@@ -106,7 +115,7 @@ export const createGroup = (o, body) => call(o, 'POST', '/v1/groups', body);
  * @param {{group: string, secret: string, deviceName: string}} body
  * @returns {Promise<{token: string, deviceId: string, role: 'main'|'member'|'scanner', recovery?: string}>}
  */
-export const join = (o, body) => call(o, 'POST', '/v1/join', body);
+export const join = (o, body) => call(o, 'POST', '/v1/join', { ...body, caps: [...CAPS] });
 
 /** @param {ApiOpts} o @param {'member'|'scanner'} [role] @returns {Promise<{secret: string, expiresAt: number}>} */
 export const createInvite = (o, role = 'member') => call(o, 'POST', '/v1/invites', { role });

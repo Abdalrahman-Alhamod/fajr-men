@@ -28,6 +28,9 @@
 //     DELETE /v1/devices/me (leave), DELETE/PATCH /v1/devices/<id> (main; PATCH {role}): unknown device 422, the
 //     group's last main 409 last_main; DELETE /v1/groups/me (main) drops the group (its devices then get no_group).
 //   - main-only routes from a member 403 forbidden.
+//   - capabilities: every authenticated request stores the `X-Fajr-Caps` header's list as the device's caps, and a
+//     join stores the body's `caps`. A scanner invite joined without `roles` 409 update_required (the invite is not
+//     burned); PATCH {role: 'scanner'} of a device whose caps lack `roles` 409 update_required.
 // Simplified: no group byte/record caps, no request-rate window (tests inject 429s), no last_seen updates, secrets
 // are kept in clear, the device name is only trimmed. `pageSize` lowers MAX_PULL_ROWS so tests exercise the paging
 // loop.
@@ -45,6 +48,9 @@ class HttpError extends Error {
   constructor(status, code, retryAfter) { super(code); this.status = status; this.code = code; this.retryAfter = retryAfter; }
 }
 const bad = () => new HttpError(422, 'bad_request');
+const cleanCaps = (list) => [...new Set((Array.isArray(list) ? list : String(list).split(','))
+  .map((c) => (typeof c === 'string' ? c.trim() : '')).filter((c) => /^[a-z0-9_-]{1,20}$/.test(c)))].sort().join(',');
+const hasRoles = (caps) => String(caps || '').split(',').includes('roles');
 const json = (body, status = 200, extra = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...extra } });
 
@@ -77,6 +83,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     if (!dev) throw new HttpError(401, 'unauthorized');
     if (dev.removed === 2 || !groups.has(dev.group)) throw new HttpError(404, 'no_group');
     if (dev.removed) throw new HttpError(403, 'removed');
+    dev.caps = cleanCaps(headers.get('X-Fajr-Caps') || '');
     return dev;
   }
 
@@ -138,9 +145,9 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     if (!n || n.length > 60) throw bad();
     return n;
   }
-  function newDevice(group, role, name) {
+  function newDevice(group, role, name, caps = 'roles') {
     const token = rid('t'), id = rid('d');
-    devices.set(token, { id, group, role, removed: 0, rowsUsed: 0, name, joinedAt: now(), lastSeen: now() });
+    devices.set(token, { id, group, role, removed: 0, rowsUsed: 0, name, joinedAt: now(), lastSeen: now(), caps });
     return { token, deviceId: id };
   }
   const active = (group) => [...devices.values()].filter((d) => d.group === group && !d.removed);
@@ -168,11 +175,13 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
       if (inv.used) throw new HttpError(410, 'invite_used');
       if (inv.expiresAt < now()) throw new HttpError(410, 'invite_expired');
       if (active(b.group).length >= maxDevices) throw new HttpError(507, 'group_full');
+      const caps = cleanCaps(Array.isArray(b.caps) ? b.caps : []);
+      if (inv.role === 'scanner' && !hasRoles(caps)) throw new HttpError(409, 'update_required');
       inv.used = true;
-      return json({ ...newDevice(b.group, inv.role, name), role: inv.role });
+      return json({ ...newDevice(b.group, inv.role, name, caps), role: inv.role });
     }
     g.recovery = rid('r');
-    return json({ ...newDevice(b.group, 'main', name), role: 'main', recovery: g.recovery });
+    return json({ ...newDevice(b.group, 'main', name, cleanCaps(Array.isArray(b.caps) ? b.caps : [])), role: 'main', recovery: g.recovery });
   }
 
   // Remove a device or change its role, keeping one active main (the handler's guarded update and whyNot).
@@ -180,6 +189,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     const t = active(dev.group).find((d) => d.id === id);
     if (!t) throw bad();
     const mains = active(dev.group).filter((d) => d.role === 'main').length;
+    if (role === 'scanner' && !hasRoles(t.caps)) throw new HttpError(409, 'update_required');
     if (t.role === 'main' && role !== 'main' && mains <= 1) throw new HttpError(409, 'last_main');
     if (role === null) t.removed = 1; else t.role = role;
     return json({ ok: true });
@@ -257,7 +267,9 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     const path = url.pathname.replace(/\/+$/, '');
     const n = (perPath.get(path) || 0) + 1;
     perPath.set(path, n);
-    const call = { method, path, n, bodyLength: typeof init.body === 'string' ? init.body.length : 0 };
+    const call = { method, path, n, bodyLength: typeof init.body === 'string' ? init.body.length : 0,
+      caps: new Headers(init.headers || {}).get('X-Fajr-Caps'), since: url.searchParams.get('since'),
+      body: path === '/v1/join' && typeof init.body === 'string' ? JSON.parse(init.body) : undefined };
     calls.push(call);
     const what = injector ? await injector(call) : undefined;
     if (what === 'network') throw new TypeError('Failed to fetch');
@@ -283,7 +295,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     resetCounts() { perPath.clear(); calls.length = 0; },
     addGroup() { const id = rid('g'); groups.set(id, { seq: 0, records: new Map(), recovery: null }); return id; },
     /** @returns {{token: string, deviceId: string}} */
-    addDevice(group, role = 'member', name = 'جهاز') { return newDevice(group, role, name); },
+    addDevice(group, role = 'member', name = 'جهاز', caps = 'roles') { return newDevice(group, role, name, caps); },
     removeDevice(token) { devices.get(token).removed = 1; },
     /** Change a device's role behind its back (another main promoted or demoted it). */
     setRole(token, role) { devices.get(token).role = role; },

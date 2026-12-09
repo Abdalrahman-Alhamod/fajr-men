@@ -105,6 +105,10 @@ export async function setSyncState(patch, { ended } = {}) {
       await req(meta.delete(ENDED));
       await req(meta.delete(GROUP_RESET));
     } else if (cur.role === 'main' && patch.role && patch.role !== 'main') await seedGroupReset(t);
+    // Not main (any more): a queued reset can never be pushed (the server refuses it), so it goes now instead of
+    // costing a refused push. Note: the group reset seeded above is the local resetAt, which may be that unsent reset;
+    // this phone then filters by a reset the group never got (its own attendance before it is already gone here).
+    if (cur && patch.role && patch.role !== 'main') await req(t.objectStore('outbox').delete('reset:'));
     await req(meta.put({ ...(cur || {}), ...patch, key: 'sync' }));
     return true;
   });
@@ -122,32 +126,39 @@ async function seedGroupReset(t) {
 }
 
 /**
- * The server refused a push because this device is now a scanner (403 forbidden_kind): in ONE transaction, drop
- * every queued key that is not a `day:` (those edits are cancelled), store the role `scanner` and restart the pull
- * from seq 0, so the group's version of each dropped key comes back and replaces the local one (a scanner takes
- * pulled student, photo and setting records as they are). Nothing happens unless the stored state is still `state`'s
- * group and token.
+ * This device is a scanner (the server refused a push with 403 forbidden_kind, or reported the role): in ONE
+ * transaction, drop every queued key that is not a `day:` and store the role `scanner`. It is a demotion when the
+ * stored role was not already scanner and edits were dropped: those edits are cancelled, and the pull restarts from
+ * seq 0 so the group's version of each dropped key comes back and replaces the local one (a scanner takes pulled
+ * student, photo and setting records as they are). Already a scanner: the keys are only dropped. Nothing happens
+ * unless the stored state is still `state`'s group and token.
  * @param {{group: string, token: string}} state
- * @returns {Promise<string[]>} the dropped keys
+ * @returns {Promise<{dropped: string[], demoted: boolean}>}
  */
 export async function dropRefusedEdits(state) {
-  const dropped = await I.tx(['meta', 'outbox', 'settings'], 'readwrite', async (t) => {
+  const res = await I.tx(['meta', 'outbox', 'settings'], 'readwrite', async (t) => {
     const meta = t.objectStore('meta');
     const cur = await req(meta.get('sync'));
     if (!cur || cur.group !== state?.group || cur.token !== state?.token) return null;
     const box = t.objectStore('outbox');
-    const out = [];
+    const dropped = [];
     for (const { key } of await req(box.getAll())) {
       if (parseKey(key).kind === 'day') continue;
       await req(box.delete(key));
-      out.push(key);
+      dropped.push(key);
     }
-    if (cur.role === 'main') await seedGroupReset(t);
-    await req(meta.put({ ...cur, role: 'scanner', lastSeq: 0, key: 'sync' }));
-    return out.sort();
+    const demoted = cur.role !== 'scanner' && dropped.length > 0;
+    if (cur.role === 'main') {
+      // A reset that was never sent is not the group's: forget it, the pull from 0 brings the group's own. Otherwise
+      // the group's reset is the one this main pushed (seedGroupReset).
+      if (dropped.includes('reset:')) await req(meta.delete(GROUP_RESET));
+      else await seedGroupReset(t);
+    }
+    await req(meta.put({ ...cur, role: 'scanner', ...(demoted ? { lastSeq: 0 } : {}), key: 'sync' }));
+    return { dropped: dropped.sort(), demoted };
   });
-  if (dropped) I.postSync();
-  return dropped ?? [];
+  if (res) I.postSync();
+  return res ?? { dropped: [], demoted: false };
 }
 
 /**

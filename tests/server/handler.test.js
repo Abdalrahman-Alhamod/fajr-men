@@ -22,10 +22,15 @@ async function setup() {
 }
 
 let ipSeq = 0;
-/** @param {any} env @param {string} method @param {string} path @param {{body?: any, token?: string, ip?: string, raw?: string}} [o] */
+/**
+ * An authenticated call sends `X-Fajr-Caps: roles` like a current client; `caps: null` sends none (a v1.4 client).
+ * @param {any} env @param {string} method @param {string} path
+ * @param {{body?: any, token?: string, ip?: string, raw?: string, caps?: string|null}} [o]
+ */
 async function call(env, method, path, o = {}) {
   const headers = { 'CF-Connecting-IP': o.ip ?? '10.0.0.1' };
   if (o.token) headers.Authorization = `Bearer ${o.token}`;
+  if (o.token && o.caps !== null) headers['X-Fajr-Caps'] = o.caps ?? 'roles';
   let body;
   if (o.raw !== undefined) body = o.raw;
   else if (o.body !== undefined) body = JSON.stringify(o.body);
@@ -49,8 +54,11 @@ async function invite(env, token) {
   return r.json;
 }
 
-async function join(env, group, secret, ip = `10.2.0.${++ipSeq % 250}`) {
-  return call(env, 'POST', '/v1/join', { body: { group, secret, deviceName: 'جوال' }, ip });
+/** A join from a current client (`caps: ['roles']`); `caps: null` leaves them out (a v1.4 client). */
+async function join(env, group, secret, ip = `10.2.0.${++ipSeq % 250}`, caps = ['roles']) {
+  const body = { group, secret, deviceName: 'جوال' };
+  if (caps !== null) body.caps = caps;
+  return call(env, 'POST', '/v1/join', { body, ip });
 }
 
 async function member(env, g) {
@@ -105,6 +113,7 @@ test('CORS preflight and unknown token', { skip }, async () => {
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   assert.match(res.headers.get('access-control-allow-headers'), /Authorization/);
   assert.match(res.headers.get('access-control-allow-headers'), /Content-Type/);
+  assert.match(res.headers.get('access-control-allow-headers'), /X-Fajr-Caps/);
   const r = await call(env, 'GET', '/v1/devices', { token: 'nope' });
   assert.equal(r.status, 401);
   assert.deepEqual(r.json, { error: 'unauthorized' });
@@ -644,4 +653,61 @@ test('roles: scanner cannot invite or rotate recovery; last main cannot be demot
   await call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'main' } });
   assert.equal((await call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'scanner' } })).status, 200);
   assert.equal((await call(env, 'PATCH', `/v1/devices/${g.deviceId}`, { token: g.token, body: { role: 'member' } })).status, 409);
+});
+
+const capsOf = async (env, id) => (await env.DB.prepare('SELECT caps FROM devices WHERE id = ?').bind(id).first()).caps;
+
+test('caps: a scanner invite needs the roles capability at join; the invite is not burned by an old client', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const inv = await call(env, 'POST', '/v1/invites', { token: g.token, body: { role: 'scanner' } });
+  for (const caps of [null, [], ['other'], 'roles']) {
+    const old = await join(env, g.group, inv.json.secret, undefined, caps);
+    assert.equal(old.status, 409, JSON.stringify(caps));
+    assert.deepEqual(old.json, { error: 'update_required' });
+  }
+  const ok = await join(env, g.group, inv.json.secret);
+  assert.equal(ok.status, 200, 'the same invite still works');
+  assert.equal(ok.json.role, 'scanner');
+  assert.equal(await capsOf(env, ok.json.deviceId), 'roles');
+  // A member invite does not need it; the caps are stored as sent.
+  const mi = await invite(env, g.token);
+  const m = await join(env, g.group, mi.secret, undefined, null);
+  assert.equal(m.status, 200);
+  assert.equal(m.json.role, 'member');
+  assert.equal(await capsOf(env, m.json.deviceId), '');
+});
+
+test('caps: PATCH to scanner needs the target to have said roles; caps follow the header, written only on change', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const mi = await invite(env, g.token);
+  const m = (await join(env, g.group, mi.secret, undefined, null)).json; // a v1.4 phone
+  const toScanner = () => call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'scanner' } });
+  let r = await toScanner();
+  assert.equal(r.status, 409);
+  assert.deepEqual(r.json, { error: 'update_required' });
+  assert.equal((await call(env, 'GET', '/v1/pull?since=0', { token: m.token, caps: null })).json.role, 'member', 'unchanged');
+  // Other roles are fine for it.
+  assert.equal((await call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'main' } })).status, 200);
+  assert.equal((await call(env, 'PATCH', `/v1/devices/${m.deviceId}`, { token: g.token, body: { role: 'member' } })).status, 200);
+  // The phone updates and opens the app once: its caps are stored, then it can be made a scanner.
+  const prepare = env.DB.prepare.bind(env.DB);
+  let writes = 0;
+  env.DB.prepare = (sql) => { if (/SET caps/.test(sql)) writes++; return prepare(sql); };
+  await call(env, 'GET', '/v1/pull?since=0', { token: m.token });
+  await call(env, 'GET', '/v1/pull?since=0', { token: m.token });
+  await call(env, 'GET', '/v1/pull?since=0', { token: m.token, caps: 'roles, roles ,x' });
+  assert.equal(writes, 2, 'written when they change only');
+  await call(env, 'GET', '/v1/pull?since=0', { token: m.token });
+  assert.equal(writes, 3);
+  env.DB.prepare = prepare;
+  assert.equal(await capsOf(env, m.deviceId), 'roles');
+  r = await toScanner();
+  assert.equal(r.status, 200);
+  assert.equal((await call(env, 'GET', '/v1/pull?since=0', { token: m.token })).json.role, 'scanner');
+  // An unknown device is still 422; the last main keeps its own refusal.
+  assert.equal((await call(env, 'PATCH', '/v1/devices/nosuchdevice', { token: g.token, body: { role: 'scanner' } })).status, 422);
+  const last = await call(env, 'PATCH', `/v1/devices/${g.deviceId}`, { token: g.token, body: { role: 'scanner' } });
+  assert.deepEqual([last.status, last.json], [409, { error: 'last_main' }]);
 });

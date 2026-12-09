@@ -51,7 +51,9 @@ Fresh installs use `schema.sql` only. An existing database needs `migrations/000
 wrangler d1 execute <db> --remote --file=server/migrations/0002_roles.sql
 ```
 
-It is not idempotent: running it twice fails on the duplicate column.
+It adds `invites.role` (the role an invite gives) and `devices.caps` (what each app says it understands; a device is
+made a scanner only once its app has sent `X-Fajr-Caps: roles`, i.e. it runs v1.5 or later). It is not idempotent:
+running it twice fails on the duplicate column.
 
 ## Secrets: read this before you push
 

@@ -46,7 +46,7 @@ const DAY = 24 * HOUR;
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Fajr-Caps',
   'Access-Control-Expose-Headers': 'Retry-After',
   'Access-Control-Max-Age': '86400',
 };
@@ -224,11 +224,32 @@ function chargeDeviceRows(id, rows) {
   if (h) h.n += rows;
 }
 
+// ---- Client capabilities ----
+// A client says what it understands: `X-Fajr-Caps` on every authenticated request (comma-separated) and `caps` in the
+// join body. `roles`: it knows the scanner role (v1.5 and later); a device without it is never made a scanner
+// (409 update_required), because an older app would push edits the server must refuse and stop syncing.
+
+const CAP = /^[a-z0-9_-]{1,20}$/;
+
+/** Clean capability list: known-shaped names only, deduplicated, sorted, comma-joined ('' for none). */
+function cleanCaps(list) {
+  const items = Array.isArray(list) ? list : typeof list === 'string' ? list.split(',') : [];
+  const out = new Set();
+  for (const c of items) {
+    const v = typeof c === 'string' ? c.trim() : '';
+    if (CAP.test(v)) out.add(v);
+    if (out.size >= 10) break;
+  }
+  return [...out].sort().join(',');
+}
+
+const hasCap = (caps, cap) => String(caps || '').split(',').includes(cap);
+
 // ---- Auth ----
 
 /**
  * @typedef {{id: string, group_id: string, role: string, removed: number, last_seen: number, seq: number|null,
- *   bytes: number|null, nrecords: number|null, gid: string|null}} Me
+ *   bytes: number|null, nrecords: number|null, gid: string|null, caps: string}} Me
  */
 
 /** @param {Request} req @param {any} env @param {number} now @returns {Promise<Me>} */
@@ -236,7 +257,7 @@ async function auth(req, env, now) {
   const m = /^Bearer\s+(\S+)$/.exec(req.headers.get('Authorization') || '');
   if (!m || !secretStr(m[1])) throw new HttpError(401, 'unauthorized');
   const me = await env.DB.prepare(
-    `SELECT d.id, d.group_id, d.role, d.removed, d.last_seen, g.id AS gid, g.seq, g.bytes, g.nrecords
+    `SELECT d.id, d.group_id, d.role, d.removed, d.last_seen, d.caps, g.id AS gid, g.seq, g.bytes, g.nrecords
      FROM devices d LEFT JOIN groups g ON g.id = d.group_id WHERE d.token_hash = ?`,
   )
     .bind(await sha256Hex(m[1]))
@@ -245,6 +266,12 @@ async function auth(req, env, now) {
   if (me.removed === 2 || !me.gid) throw new HttpError(404, 'no_group');
   if (me.removed) throw new HttpError(403, 'removed');
   deviceLimit(me.id, now);
+  // The capabilities follow what the app says on each request; written only when they change (an app update).
+  const caps = cleanCaps(req.headers.get('X-Fajr-Caps') || '');
+  if (caps !== (me.caps ?? '')) {
+    await env.DB.prepare('UPDATE devices SET caps = ? WHERE id = ?').bind(caps, me.id).run();
+    me.caps = caps;
+  }
   if (now - me.last_seen >= LAST_SEEN_EVERY) {
     await env.DB.batch([
       env.DB.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').bind(now, me.id),
@@ -263,19 +290,20 @@ function mainOnly(me) {
  * A device insert. With `cap`, the insert itself checks the active-device count, so concurrent joins cannot pass
  * the cap; it then changes no row when the group is full.
  * @param {any} env @param {string} group @param {string} role @param {string} name @param {number} now @param {number} [cap]
+ * @param {string} [caps] the device's capabilities (cleanCaps)
  */
-async function newDevice(env, group, role, name, now, cap) {
+async function newDevice(env, group, role, name, now, cap, caps = '') {
   const token = randomSecret(32);
   const id = randomSecret(9);
-  const cols = 'INSERT INTO devices (id, group_id, token_hash, name, role, joined_at, last_seen, removed)';
+  const cols = 'INSERT INTO devices (id, group_id, token_hash, name, role, joined_at, last_seen, removed, caps)';
   const hash = await sha256Hex(token);
   const stmt =
     cap === undefined
-      ? env.DB.prepare(`${cols} VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0)`).bind(id, group, hash, name, role, now)
+      ? env.DB.prepare(`${cols} VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, ?7)`).bind(id, group, hash, name, role, now, caps)
       : env.DB.prepare(
-          `${cols} SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, 0
+          `${cols} SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, ?8
            WHERE (SELECT COUNT(*) FROM devices WHERE group_id = ?2 AND removed = 0) < ?7`,
-        ).bind(id, group, hash, name, role, now, cap);
+        ).bind(id, group, hash, name, role, now, cap, caps);
   return { token, id, stmt };
 }
 
@@ -333,7 +361,10 @@ async function joinRoute(req, env, now) {
 
   // Recovery is the escape hatch for a lost main phone, so it is exempt from the device cap.
   const role = isRecovery ? 'main' : (inv.role === 'scanner' ? 'scanner' : 'member');
-  const dev = await newDevice(env, g.id, role, name, now, isRecovery ? undefined : MAX_DEVICES);
+  const caps = cleanCaps(Array.isArray(b.caps) ? b.caps : []);
+  // An app that does not know the scanner role must not join as one; the invite stays usable for an updated app.
+  if (role === 'scanner' && !hasCap(caps, 'roles')) throw new HttpError(409, 'update_required');
+  const dev = await newDevice(env, g.id, role, name, now, isRecovery ? undefined : MAX_DEVICES, caps);
   const ins = await dev.stmt.run();
   if (!ins.meta.changes) throw new HttpError(507, 'group_full');
 
@@ -417,18 +448,24 @@ async function removeDevice(env, me, id) {
 async function setRole(env, me, id, body) {
   const role = body?.role;
   if (role !== 'main' && role !== 'member' && role !== 'scanner') throw bad();
-  const guard = role !== 'main' ? `AND ${OTHER_MAIN}` : '';
+  const guard = (role !== 'main' ? `AND ${OTHER_MAIN}` : '')
+    // Only an app that knows the scanner role (caps `roles`) is made a scanner.
+    + (role === 'scanner' ? ` AND (',' || caps || ',') LIKE '%,roles,%'` : '');
   const r = await env.DB.prepare(`UPDATE devices SET role = ?3 WHERE id = ?1 AND group_id = ?2 AND removed = 0 ${guard}`)
     .bind(id, me.group_id, role)
     .run();
-  if (!r.meta.changes) await whyNot(env, me, id);
+  if (!r.meta.changes) await whyNot(env, me, id, role);
   return json({ ok: true });
 }
 
-/** After a guarded update changed nothing: unknown device (422) or the last main (409). */
-async function whyNot(env, me, id) {
-  const t = await env.DB.prepare('SELECT role FROM devices WHERE id = ? AND group_id = ? AND removed = 0').bind(id, me.group_id).first();
+/**
+ * After a guarded update changed nothing: unknown device (422), a scanner change for an app without the `roles`
+ * capability (409 update_required), or the last main (409 last_main).
+ */
+async function whyNot(env, me, id, role) {
+  const t = await env.DB.prepare('SELECT role, caps FROM devices WHERE id = ? AND group_id = ? AND removed = 0').bind(id, me.group_id).first();
   if (!t) throw bad();
+  if (role === 'scanner' && !hasCap(t.caps, 'roles')) throw new HttpError(409, 'update_required');
   throw new HttpError(409, 'last_main');
 }
 

@@ -180,8 +180,14 @@ async function syncIn(t) {
       moved = true;
       return last;
     },
-    // Only a main pushes a reset (the server refuses it from others), so `reset:` is never queued elsewhere.
-    queue(key) { if (row && !(key === 'reset:' && row.role !== 'main')) keys.add(key); },
+    // Only a main pushes a reset (the server refuses it from others), so `reset:` is never queued elsewhere; a
+    // scanner pushes days only, so nothing else is ever queued there (its join upload, a restore, a card stub).
+    queue(key) {
+      if (!row) return;
+      if (key === 'reset:' && row.role !== 'main') return;
+      if (row.role === 'scanner' && !String(key).startsWith('day:')) return;
+      keys.add(key);
+    },
     observe(ts) {
       if (row && Number.isFinite(ts) && ts > (Number(clock.last) || 0)) { clock.last = ts; moved = true; }
     },

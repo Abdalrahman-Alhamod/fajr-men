@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS devices (
   role       TEXT NOT NULL,             -- 'main' | 'member' | 'scanner'
   joined_at  INTEGER NOT NULL,
   last_seen  INTEGER NOT NULL,          -- written at most once an hour
-  removed    INTEGER NOT NULL DEFAULT 0 -- 0 active, 1 removed by a main, 2 group deleted
+  removed    INTEGER NOT NULL DEFAULT 0, -- 0 active, 1 removed by a main, 2 group deleted
+  caps       TEXT NOT NULL DEFAULT ''   -- what the app understands, comma-separated ('roles': the scanner role)
 );
 CREATE INDEX IF NOT EXISTS devices_group ON devices (group_id);
 

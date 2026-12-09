@@ -1237,9 +1237,10 @@ test('sync (final #9): the device list is asked for on the first run, on manual 
     s.fake.setRole(s.devs.A.token, 'member');
     const before = asks();
     const res = await sync.syncNow({ reason: 'periodic' });
-    assertEqual(res.ok, false);
+    assertEqual(res.ok, true, 'the refused reset is dropped once the role is known, and the run ends well');
     assertEqual(asks(), before + 1, 'asked after the refusal');
     assertEqual((await repo.getSyncState()).role, 'member');
+    assertEqual((await repo.listOutbox()).length, 0);
   } finally { await cleanup(); }
 });
 
@@ -1349,6 +1350,7 @@ test('roles (review focus 1): a demoted phone drops its unsent edits, sends its 
     s.fake.resetCounts();
     const res = await sync.syncNow({ reason: 'periodic' });
     assert(res.ok, 'the run succeeds: ' + res.error);
+    assertEqual(s.fake.calls.filter((c) => c.path === '/v1/pull' && c.since === '0').length, 1, 'pulled again from 0, once');
     const pushes = s.fake.calls.filter((c) => c.path === '/v1/push').length;
     assertEqual(pushes, 2, 'one refused push, one with the day');
     assertEqual((await repo.listOutbox()).length, 0, 'nothing left queued');
@@ -1399,7 +1401,7 @@ test('roles: a scanner takes the group\'s student, photo and setting rows as the
   } finally { await cleanup(); }
 });
 
-test('roles: a main made a scanner with a reset and an edit queued gets there in two runs, without a loop', async () => {
+test('roles: a main made a scanner with a reset and an edit queued gets there in one run, without a loop', async () => {
   try {
     const s = await setup();
     await s.device('A', 'main');
@@ -1411,10 +1413,14 @@ test('roles: a main made a scanner with a reset and an edit queued gets there in
     await repo.updateStudent(st.id, { halaqa: 'ج' });
     await repo.markPresent(st.id, todayYmd(), 'manual');
     s.fake.setRole(s.devs.B.token, 'scanner');
-    const first = await sync.syncNow({ reason: 'periodic' });
-    assertEqual([first.ok, first.error], [false, 'unknown'], 'the reset is refused as forbidden');
+    const events = [];
+    const on = (e) => events.push(e.detail);
+    window.addEventListener('fajr:sync-demoted', on);
+    let first;
+    try { first = await sync.syncNow({ reason: 'periodic' }); } finally { window.removeEventListener('fajr:sync-demoted', on); }
+    assert(first.ok, 'the pull reveals the role: the same run gets through: ' + first.error);
     assertEqual((await repo.getSyncState()).role, 'scanner', 'the role is learned');
-    assert((await sync.syncNow({ reason: 'manual' })).ok, 'the second run gets through');
+    assertEqual(events, [{ dropped: 2 }], 'the reset and the edit were cancelled, said once');
     assertEqual((await repo.listOutbox()).length, 0);
     assertEqual((await repo.getStudent(st.id)).halaqa, 'أ');
     assert(s.fake.rows(s.group).some((r) => r.kind === 'day'), 'the scan reached the server');
@@ -1448,5 +1454,93 @@ test('roles (lifecycle): a scanner invite joins as scanner; a main can set any d
     const a = await repo.getSyncState();
     await rejects(sync.setDeviceRole(a.deviceId, 'scanner'), sync.LIFECYCLE_TEXT.last_main, 'last_main');
     assertEqual((await repo.getSyncState()).role, 'main');
+  } finally { await cleanup(); }
+});
+
+test('roles (fix 1): a scanner join uploads only its days: no notice, one full pull; a scanner edit queues nothing', async () => {
+  const events = [];
+  const on = (e) => events.push(e.detail);
+  window.addEventListener('fajr:sync-demoted', on);
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    const st = await repo.createStudent({ name: 'يوسف' });
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const inv = await sync.createInvite({ role: 'scanner' });
+    await l.use('B');
+    const own = await repo.createStudent({ name: 'محلي فقط' });
+    await repo.markPresent(own.id, todayYmd(), 'manual');
+    l.fake.resetCounts();
+    await sync.joinWithCode(inv.code, { deviceName: 'ب' });
+    await sync.syncIdle();
+    assertEqual(events.length, 0, 'no demotion notice');
+    assertEqual(l.fake.calls.filter((c) => c.path === '/v1/pull' && c.since === '0').length, 1, 'one full pull');
+    assertEqual(l.fake.calls.filter((c) => c.path === '/v1/push').length, 1, 'one push (the day), never refused');
+    assertEqual((await repo.listOutbox()).length, 0);
+    assert(await repo.getStudent(st.id), 'got the group\'s student');
+    // Edits on a scanner queue nothing (the UI hides them; this is the safety net).
+    await repo.updateStudent(st.id, { halaqa: 'س' });
+    await repo.createStudent({ name: 'آخر' });
+    await repo.saveSettings({ mosqueName: 'لا' });
+    assertEqual((await repo.listOutbox()).length, 0, 'nothing queued');
+    await repo.markPresent(st.id, todayYmd(), 'manual');
+    assertEqual((await repo.listOutbox()).map((e) => e.key), [`day:${todayYmd()}`], 'scans are queued');
+  } finally { window.removeEventListener('fajr:sync-demoted', on); await cleanup(); }
+});
+
+test('roles (fix 3): a main made a member with a reset and an edit queued sends the edit in the same run', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    const st = await repo.createStudent({ name: 'سعد' });
+    assert((await s.run('A')).ok);
+    await s.device('B', 'main');
+    assert((await s.run('B')).ok);
+    await repo.resetAttendance();
+    await repo.updateStudent(st.id, { halaqa: 'ج' });
+    s.fake.setRole(s.devs.B.token, 'member');
+    const res = await sync.syncNow({ reason: 'periodic' });
+    assert(res.ok, 'one run: ' + res.error);
+    assertEqual((await repo.getSyncState()).role, 'member');
+    assertEqual((await repo.listOutbox()).length, 0);
+    assertEqual(s.fake.rows(s.group).filter((r) => r.kind === 'reset').length, 0, 'the reset was dropped');
+    await s.use('A');
+    assert((await s.run('A')).ok);
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'ج', 'the edit arrived');
+  } finally { await cleanup(); }
+});
+
+test('roles (fix 2): every authenticated call says X-Fajr-Caps: roles and a join sends caps', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    const inv = await sync.createInvite();
+    await l.use('B');
+    await sync.joinWithCode(inv.code, { deviceName: 'ب' });
+    await sync.syncIdle();
+    await sync.listDevices();
+    const authed = l.fake.calls.filter((c) => !['/v1/challenge', '/v1/groups', '/v1/join'].includes(c.path));
+    assert(authed.length > 3, 'some authenticated calls');
+    assertEqual([...new Set(authed.map((c) => c.caps))], ['roles']);
+    assertEqual(l.fake.calls.find((c) => c.path === '/v1/join').body.caps, ['roles']);
+  } finally { await cleanup(); }
+});
+
+test('roles (fix 2): update_required has its own words, main side and join side; the invite still works', async () => {
+  try {
+    const l = await lifecycle();
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    // An old phone (no roles capability) in the group.
+    const old = l.fake.addDevice((await repo.getSyncState()).group, 'member', 'قديم', '');
+    await rejects(sync.setDeviceRole(old.deviceId, 'scanner'), 'حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً', 'update_required');
+    assertEqual(sync.LIFECYCLE_TEXT.update_required, 'حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً');
+    const inv = await sync.createInvite({ role: 'scanner' });
+    await l.use('B');
+    l.fake.inject(({ path, n }) => (path === '/v1/join' && n === 1 ? { status: 409, error: 'update_required' } : undefined));
+    await rejects(sync.joinWithCode(inv.code, { deviceName: 'ب' }), 'حدّث التطبيق ثم امسح رمز الانضمام مرة أخرى', 'update_required');
+    l.fake.inject(null);
+    assertEqual((await sync.joinWithCode(inv.code, { deviceName: 'ب' })).role, 'scanner');
   } finally { await cleanup(); }
 });

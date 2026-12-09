@@ -25,11 +25,14 @@
 // A run also asks for the device list, to learn this device's role when another main changed it: the first run after
 // start, every manual run, every 6th run otherwise, and right after the server refused a push as forbidden. Every pull
 // page also carries the role (stored before the page is applied: a scanner applies records differently).
-// Demotion to scanner: a push refused with 403 forbidden_kind (a scanner may push only `day` records) drops the
-// queued keys that are not `day:` (repo.dropRefusedEdits: role scanner, pull again from seq 0 so the group's
-// versions replace the dropped edits), pushes the days again in the same run, and dispatches `fajr:sync-demoted`
-// ({dropped}) on window once (the header shows the notice). A second forbidden_kind in the same push step is
-// reported like any refused push (no loop).
+// Demotion to scanner, learned from a push refused with 403 forbidden_kind (a scanner may push only `day` records) or
+// from the role a pull page or the device list reports: the queued keys that are not `day:` are dropped
+// (repo.dropRefusedEdits). When edits were dropped from a device that was not a scanner yet, the pull restarts from
+// seq 0 so the group's versions replace them, and `fajr:sync-demoted` ({dropped}) is dispatched on window, once per
+// run (the header shows the notice). After a refused push the days are pushed again in the same run; a second
+// forbidden_kind in the same push step is reported like any refused push (no loop). A main made member or scanner
+// drops its queued `reset:` (never accepted from them), and a push refused as forbidden for it is retried at the end
+// of the same run.
 // The group lifecycle (create, join, invite, devices, recovery, leave) is at the end of this file.
 // Nothing here logs: tokens, keys and payloads never reach the console.
 
@@ -307,15 +310,19 @@ async function run(reason) {
   try {
     const keys = await importKeys(state.dataKey);
     const o = { server: state.server, token: state.token, fetch: deps.fetch, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout };
-    const push = { refused: null, tooLarge: 0, demoted: false, dropped: 0 };
+    const push = { refused: null, tooLarge: 0, demoted: false, announced: false };
+    const wasMain = state.role === 'main';
     await pushStep(o, keys, state, counts, push);
     // A refused push (403 forbidden, 413, 422, 507) never stops the pull: this device keeps receiving the group.
-    await pullAll(o, keys, state, counts);
+    await pullAll(o, keys, state, counts, push);
     if (roleRuns === 0 || reason === 'manual' || push.refused?.code === 'forbidden') {
-      await learnRole(o, state);
+      if (await learnRole(o, state, push)) await pullAll(o, keys, state, counts, push); // demoted: from 0
       roleRuns = 0;
     }
     roleRuns = (roleRuns + 1) % ROLE_EVERY;
+    // A main's reset refused because it is no longer main: that reset is gone now (setSyncState, dropRefusedEdits),
+    // so the rest of the outbox goes out in this run.
+    if (push.refused?.code === 'forbidden' && wasMain && state.role !== 'main') push.refused = null;
     if (!push.refused && (await repo.listOutbox()).length) await pushStep(o, keys, state, counts, push);
     if (push.refused) {
       await patchState(state, { lastPullAt: deps.now() }); // the pull itself succeeded
@@ -386,20 +393,38 @@ async function patchState(state, patch) {
 
 // The device's current role, once per run (another main may have promoted or demoted it): stored when it changed
 // (setSyncState seeds the group reset on a demotion). A failure here is left to the pull of the next run.
-async function learnRole(o, state) {
+async function learnRole(o, state, push) {
   let list;
-  try { list = (await api.listDevices(o))?.devices; } catch (_) { return; }
+  try { list = (await api.listDevices(o))?.devices; } catch (_) { return false; }
   const me = Array.isArray(list) ? list.find((d) => d && d.me === true) : null;
-  if (me) await storeRole(state, me.role);
+  return me ? storeRole(state, me.role, push) : false;
 }
 
 const ROLES = ['main', 'member', 'scanner'];
 
-// Store a role the server reported for this device (the device list or a pull page) when it changed.
-async function storeRole(state, role) {
-  if (!ROLES.includes(role) || role === state.role) return;
+// Store a role the server reported for this device (the device list or a pull page) when it changed. Becoming a
+// scanner drops what a scanner cannot send (becomeScanner). True when that was a demotion (lastSeq is now 0).
+async function storeRole(state, role, push) {
+  if (!ROLES.includes(role) || role === state.role) return false;
+  if (role === 'scanner') return becomeScanner(state, push);
   await patchState(state, { role });
   state.role = role;
+  return false;
+}
+
+// Drop the queued keys a scanner cannot send and store the role (repo.dropRefusedEdits), then follow the stored
+// state. A demotion (edits dropped on a device that was not a scanner) is announced at once, at most once per run.
+async function becomeScanner(state, push) {
+  const { dropped, demoted } = await repo.dropRefusedEdits(state);
+  const cur = await repo.getSyncState();
+  if (!cur || cur.group !== state.group || cur.token !== state.token) throw new Stopped();
+  state.role = cur.role;
+  state.lastSeq = cur.lastSeq;
+  if (demoted && !push.announced) {
+    push.announced = true;
+    announceDemotion(dropped.length);
+  }
+  return demoted;
 }
 
 // Codes of a push the server refuses for its content (not for who we are, nor for the rate): retrying the same rows
@@ -416,14 +441,7 @@ async function pushStep(o, keys, state, counts, push) {
     await noteTooLarge(state, push);
     if (!push.demoted) return;
     if (i > 0) { push.refused = new api.SyncError('forbidden_kind', 403); return; }
-    const dropped = await repo.dropRefusedEdits(state);
-    const cur = await repo.getSyncState();
-    if (!cur || cur.group !== state.group || cur.token !== state.token) throw new Stopped();
-    state.role = cur.role;
-    state.lastSeq = cur.lastSeq;
-    // Said at once (a later failure of this run must not hide it), at most once per run.
-    if (dropped.length && !push.dropped) announceDemotion(dropped.length);
-    push.dropped += dropped.length;
+    await becomeScanner(state, push);
   }
 }
 
@@ -474,14 +492,18 @@ async function pushAll(o, keys, state, counts, push) {
   await flush();
 }
 
-// Pull from lastSeq until done; apply each page, then advance lastSeq to the page's `next`.
-async function pullAll(o, keys, state, counts) {
+// Pull from lastSeq until done; apply each page, then advance lastSeq to the page's `next`. A page whose role turns
+// this device into a scanner with edits dropped is not applied: the pull starts again from 0.
+async function pullAll(o, keys, state, counts, push) {
   let since = Number(state.lastSeq) || 0;
   for (;;) {
     const page = await api.pull(o, since);
     if (!page || !Array.isArray(page.rows) || !Number.isSafeInteger(page.next)) throw new api.SyncError('bad_answer', 200);
     // Before applying: a scanner takes pulled records differently (repo-sync applyRemote).
-    if (page.role !== undefined) await storeRole(state, page.role);
+    if (page.role !== undefined && (await storeRole(state, page.role, push))) {
+      since = 0;
+      continue;
+    }
     const items = [];
     for (const row of page.rows) {
       const item = await decode(keys, row);
@@ -551,6 +573,9 @@ export const LIFECYCLE_TEXT = Object.freeze({
   aborted: 'أُلغيت العملية',
   forbidden: 'لم يعد هذا الجهاز رئيسياً',
   sole_main: 'أنت الجهاز الرئيسي الوحيد — اجعل جهازاً آخر رئيسياً أولاً، أو احذف مزامنة المسجد',
+  // A device whose app is too old to be a scanner (409 update_required): on the main, and on the joining phone.
+  update_required: 'حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً',
+  update_required_join: 'حدّث التطبيق ثم امسح رمز الانضمام مرة أخرى',
   other: 'تعذّرت العملية — حاول مرة أخرى',
 });
 
@@ -571,6 +596,7 @@ function asLifecycle(e, { joining = false } = {}) {
   if (code === 'unreachable') return lifecycleError(deps.online() ? 'unreachable' : 'offline', LIFECYCLE_TEXT.unreachable);
   // Joining: a secret the group does not know, or a group that no longer exists, is a code that does not work.
   if (joining && (code === 'unauthorized' || code === 'no_group' || code === 'bad_request')) return lifecycleError('invalid_code');
+  if (joining && code === 'update_required') return lifecycleError(code, LIFECYCLE_TEXT.update_required_join);
   return lifecycleError(code, LIFECYCLE_TEXT[code] ?? LIFECYCLE_TEXT.other);
 }
 
