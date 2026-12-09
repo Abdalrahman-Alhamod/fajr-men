@@ -39,11 +39,22 @@ const HEADER_WORDS = [
   ['phone', /هاتف|جوال|موبايل|phone|mobile/],
   ['name', /اسم|name/],
 ];
+// A cell is a loose header only when every word in it is a header word (so a name such as «أسماء محمد» never is).
+const HEADER_VOCAB = new Set([
+  ...['اسم', 'الاسم', 'اسماء', 'الاسماء', 'الطالب', 'طالب', 'الثلاثي', 'الرباعي', 'الكامل', 'الكاملة',
+    'رقم', 'الرقم', 'هاتف', 'الهاتف', 'جوال', 'الجوال', 'موبايل', 'الموبايل', 'ولي', 'الأمر', 'أمر',
+    'تاريخ', 'التاريخ', 'الميلاد', 'ميلاد', 'الحلقة', 'حلقة', 'المجموعة', 'مجموعة'].map(normalizeArabic),
+  'name', 'full', 'student', 'phone', 'mobile', 'parent', 'birth', 'date', 'group', 'no', 'number',
+]);
+const onlyHeaderWords = t => {
+  const words = t.split(/[\s/\\\-:*().،,؛;_|#]+/).filter(Boolean);
+  return words.length > 0 && words.every(w => HEADER_VOCAB.has(w));
+};
 const TITLE_START = /^(قائمه|كشف|سجل|جدول)/; // «قائمة طلاب الحلقة» is a title, not a header
 /** @returns {{field: string, exact: boolean}|null} */
 function headerField(t) {
   for (const f of FIELDS) if (ALIAS_KEYS[f].has(t)) return { field: f, exact: true };
-  if (TITLE_START.test(t)) return null;
+  if (TITLE_START.test(t) || !onlyHeaderWords(t)) return null;
   for (const [f, re] of HEADER_WORDS) if (re.test(t)) return { field: f, exact: false };
   return null;
 }

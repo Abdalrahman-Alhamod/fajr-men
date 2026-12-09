@@ -199,3 +199,22 @@ test('direction marks inside a name are ignored for duplicates and stored names'
   assert.equal(p.items[0].name, 'أحمد علي');
   assert.equal(run([['الاسم'], ['‫أحمد علي‬']], [{ name: 'أحمد علي' }]).items[0].status, 'exists');
 });
+
+test('names that contain header letters are never taken as a header', () => {
+  assert.equal(detectColumns([['أسماء محمد'], ['محمد'], ['علي']]).headerRow, -1);
+  const b = detectColumns([['عبد الحلقة الأول'], ['محمد'], ['علي']]);
+  assert.equal(b.headerRow, -1);
+  assert.equal(b.map.name, 0);
+  const rows = [['عبد الحليم', '0501234567'], ['اسم الله', '0501234567'], ['خالد', '0501234567']];
+  const c = detectColumns(rows);
+  assert.equal(c.headerRow, -1);
+  assert.equal(run(rows).items.length, 3);
+  assert.equal(detectColumns([['حلقة النور'], ['محمد']]).headerRow, -1);
+});
+
+test('header words only: longer real headers still map', () => {
+  assert.deepEqual(detectColumns([['الاسم الرباعي'], ['زيد']]), { headerRow: 0, map: { name: 0, halaqa: -1, phone: -1, birth: -1 } });
+  assert.equal(detectColumns([['اسم الطالب الرباعي'], ['x']]).map.name, 0);
+  assert.equal(detectColumns([['رقم جوال ولي الأمر'], ['x']]).map.phone, 0);
+  assert.equal(detectColumns([['الحلقة / المجموعة'], ['x']]).map.halaqa, 0);
+});
