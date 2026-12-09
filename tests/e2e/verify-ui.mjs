@@ -1,6 +1,6 @@
 // Dev tool: end-to-end UI verification of the running app in headless Chromium via CDP (no deps).
 // Usage: node tests/e2e/verify-ui.mjs [baseUrl=http://127.0.0.1:8765/] [outDir]
-//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles (subset
+//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles,parent (subset
 //   of phases), MATRIX=calendars,boundaries,shapes,cards,layout (subset of the matrix phase),
 //   CHROME_BIN (browser binary; default chromium).
 // Needs a static server for the repo (e.g. python3 tests/serve.py 8765), `chromium` and `pdftoppm` (poppler) to
@@ -71,6 +71,13 @@
 //          (the notice «هذا الجهاز للمسح فقط…»), settings (the notice above what stays editable) and sync tab; the
 //          main's device list (the «ماسح» badge, «جعله مشرفاً») and its invite dialog with «ماسح» chosen. The a11y
 //          audit, overflow and Latin digits on each. Screenshots in roles/.
+//  parent — the parent page (v1.6.0) against a local dev sync server: a main phone (demo data) creates the group and
+//          publishes; its cards page with the back on shows «رمز ولي الأمر على ظهر البطاقة» on and a parent QR behind
+//          every card; one child's back QR, read off a 3× screenshot, is its parent link and is opened in a second
+//          browser: the snapshot at 390 light/dark and 1280 (month tabs, calendar, honor board, «آخر تحديث»; ArrowLeft
+//          moves to the previous month), then the states at 390 light/dark: no data, invalid link, offline with the
+//          cached snapshot, offline with nothing cached. The a11y audit, overflow and Latin digits on each. Screenshots
+//          in parent/.
 // Prints a PASS/FAIL line per check and VERIFY:PASS / VERIFY:FAIL at the end.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -83,7 +90,7 @@ import { chooseLayout as pickLayout } from './picker.mjs';
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir(), 'verify-ui-'));
 mkdirSync(outDir, { recursive: true });
-const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles').split(',').map((s) => s.trim()));
+const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles,parent').split(',').map((s) => s.trim()));
 const CHROME = process.env.CHROME_BIN || 'chromium';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -3087,6 +3094,23 @@ async function startDevSync() {
   return { url: `http://127.0.0.1:${port}`, stop: () => proc.kill() };
 }
 
+/** A phone with demo data creates a sync group on `serverUrl` through the UI; true once it is the main and synced. */
+async function createGroup(A, serverUrl) {
+  await A.goto(SEED_ROUTE('#/settings?tab=sync'));
+  await A.settled();
+  await A.click('[data-sync-panel] .sync-advanced summary');
+  await A.type('[data-sync-panel] [data-sync-server]', serverUrl);
+  await A.click('[data-sync-panel] [data-act="sync-create"]');
+  await A.waitFor(`!!document.querySelector('.modal [data-sync-name]')`, 5000);
+  await A.type('.modal [data-sync-name]', 'جوال المشرف');
+  await A.click('.modal [data-action="create"]');
+  await A.waitFor(`!!document.querySelector('.modal [data-sync-progress].is-done')`, 30000);
+  await A.click('.modal [data-action="saved"]');
+  const main = await A.waitFor(`document.querySelector('[data-sync-panel]')?.dataset.state === 'main'`, 10000);
+  await A.evaluate(`import('/js/data/sync.js').then((m) => m.syncIdle()).then(() => true)`);
+  return main;
+}
+
 async function phaseRoles() {
   const dir = join(outDir, 'roles');
   mkdirSync(dir, { recursive: true });
@@ -3100,18 +3124,7 @@ async function phaseRoles() {
     await A.viewport(390, 844);
     await S.viewport(390, 844);
     // The main phone creates the group (demo data).
-    await A.goto(SEED_ROUTE('#/settings?tab=sync'));
-    await A.settled();
-    await A.click('[data-sync-panel] .sync-advanced summary');
-    await A.type('[data-sync-panel] [data-sync-server]', server.url);
-    await A.click('[data-sync-panel] [data-act="sync-create"]');
-    await A.waitFor(`!!document.querySelector('.modal [data-sync-name]')`, 5000);
-    await A.type('.modal [data-sync-name]', 'جوال المشرف');
-    await A.click('.modal [data-action="create"]');
-    await A.waitFor(`!!document.querySelector('.modal [data-sync-progress].is-done')`, 30000);
-    await A.click('.modal [data-action="saved"]');
-    const aMain = await A.waitFor(`document.querySelector('[data-sync-panel]')?.dataset.state === 'main'`, 10000);
-    await idle(A);
+    const aMain = await createGroup(A, server.url);
     // The second phone joins with a «ماسح» invite (the code as the QR carries it).
     const code = await A.evaluate(`${SYNC}.then((m) => m.createInvite({ role: 'scanner' })).then((r) => r.code)`);
     await S.goto(base + '#/settings?tab=sync');
@@ -3225,6 +3238,156 @@ async function phaseRoles() {
   console.log(`roles: screenshots in ${dir}`);
 }
 
+// ---------------------------------------------------------------- phase: parent ----------------------------
+// The overflow / Latin-digit audit of the app's views, pointed at parent.html's root.
+const PARENT_AUDIT = AUDIT.replace(`[document.getElementById('view'), document.getElementById('topbar'), document.getElementById('nav')]`, `[document.getElementById('app')]`);
+
+async function phaseParent() {
+  const dir = join(outDir, 'parent');
+  mkdirSync(dir, { recursive: true });
+  const tools = await import('./qr-tools.mjs');
+  const parentJs = await import('../../js/core/parent.js');
+  let server = null, A = null, P = null;
+  const KID = 'FAJR22';
+  try {
+    server = await startDevSync();
+    A = await launch();
+    await A.viewport(390, 844);
+    const aMain = await createGroup(A, server.url);
+    await A.evaluate(`import('/js/data/parent-publish.js').then((m) => m.publishIdle()).then(() => true)`);
+    const kid = await A.evaluate(`Promise.all([import('/js/data/repo.js'), import('/js/core/parent.js')]).then(async ([r, p]) => {
+      const st = await r.getSyncState(); const s = (await r.listStudents()).find((x) => x.id === ${JSON.stringify(KID)});
+      const ids = await p.parentIds(st.dataKey, s.id); return { name: s.name, pid: ids.pid, pkey: ids.pkey }; })`);
+    const got = await fetch(`${server.url}/v1/parent/${kid.pid}`).then((r) => r.status).catch(() => 0);
+    if (!check('parent: a main phone creates the group, syncs and publishes the snapshots', aMain && got === 200, `main=${aMain} GET=${got}`)) return;
+
+    // ---- the cards back with sync on: the parent QR behind each card, the switch, and the QR read off the screen ----
+    await A.evaluate(saveSettingsJs({ cardBack: true, cardLayout: 'md-p' }));
+    await A.hash('#/students');
+    await A.hash('#/cards');
+    await cardsReady(A);
+    const sw = await A.evaluate(`(() => { const el = document.querySelector('#view [data-card-parent]');
+      const row = el?.closest('label, .option-row, .field') || el; return { shown: !!el && !!row && row.offsetParent !== null && !row.closest('[hidden]'), on: !!el && (el.checked ?? el.getAttribute('aria-checked') === 'true') }; })()`);
+    const backs = await A.evaluate(`(() => { const all = [...document.querySelectorAll('#view .card-sheet.is-back .qr-back')];
+      return { n: all.length, parent: all.filter((c) => c.classList.contains('has-parent') && c.querySelector('.back-parent-qr svg')).length,
+        ids: new Set(all.map((c) => c.dataset.id)).size,
+        caption: all.every((c) => c.querySelector('.back-parent-caption')?.textContent === 'صفحة ولي الأمر') }; })()`);
+    const fronts = await A.evaluate(`document.querySelectorAll('#view .card-sheet:not(.is-back) .qr-card').length`);
+    check('parent cards: with sync on, «رمز ولي الأمر على ظهر البطاقة» is shown and on', sw.shown && sw.on, JSON.stringify(sw));
+    check('parent cards: every back carries its own student\'s parent QR with «صفحة ولي الأمر»', backs.n === fronts && backs.parent === fronts && backs.ids === fronts && backs.caption,
+      `${JSON.stringify(backs)} fronts=${fronts}`);
+    await A.evaluate(`document.querySelector('#view .is-back-frame').scrollIntoView({ block: 'start' }), scrollBy(0, -80), true`);
+    await A.waitFor(`!document.querySelector('#toasts .toast')`, 8000); // «تم إنشاء مزامنة المسجد» fades out
+    await sleep(250);
+    await A.screenshot(join(dir, 'cards-back-390.png'));
+    {
+      const p = a11yProblems(await A.evaluate(A11Y_AUDIT));
+      check('a11y parent cards page with sync on', !p.length, p.join('; '));
+    }
+    // The QR behind the child's card, read from a 3× screenshot of it, is the link the parent opens.
+    await A.viewport(820, 1300, { scale: 3 });
+    await sleep(300);
+    const clip = await A.evaluate(`(() => { const q = document.querySelector('#view .qr-back[data-id=${JSON.stringify(KID)}] .back-parent-qr');
+      q.scrollIntoView({ block: 'center' }); const r = q.getBoundingClientRect(); const m = 8;
+      return { x: r.left + scrollX - m, y: r.top + scrollY - m, width: r.width + 2 * m, height: r.height + 2 * m }; })()`);
+    await sleep(250);
+    const shot = await A.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 3 } });
+    writeFileSync(join(dir, 'cards-back-parent-qr.png'), Buffer.from(shot.data, 'base64'));
+    const read = tools.decodeQr(tools.decodePng(Buffer.from(shot.data, 'base64')));
+    const link = read && parentJs.parseParentUrl(read.data);
+    const url = read?.data || '';
+    check(`parent cards: ${KID}'s back QR decodes to its parent link (this site, this server)`, !!link && link.pid === kid.pid && link.pkey === kid.pkey
+      && url.startsWith(base + 'parent.html#') && link.server === server.url, url);
+    await A.viewport(390, 844);
+    check('parent cards: no page JS errors', !A.errors.length, A.errors.slice(0, 3).join(' | '));
+    if (!link) return;
+
+    // ---- parent.html: the snapshot at 390 light/dark and 1280 ----
+    P = await launch();
+    await P.send('Network.enable');
+    const open = async (u, ready) => {
+      await P.goto('about:blank');
+      await P.goto(u);
+      const ok = await P.waitFor(ready, 20000);
+      await P.evaluate('document.fonts.ready.then(() => true)');
+      await sleep(300);
+      return ok;
+    };
+    const audit = async (tag) => {
+      const p = a11yProblems(await P.evaluate(A11Y_AUDIT));
+      check(`a11y parent ${tag}`, !p.length, p.join('; '));
+      const a = await P.evaluate(PARENT_AUDIT);
+      check(`parent ${tag}: no overflow and no Latin digits`, a.overflow <= 1 && !a.latin.length, `overflow ${a.overflow}; ${JSON.stringify(a.latin.slice(0, 5))}`);
+      if (a.clipped.length) warn(`parent ${tag}: clipped text ${JSON.stringify(a.clipped.slice(0, 4))}`);
+    };
+    const SNAP = `document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kid.name)}`;
+    const STATE = (s) => `!!document.querySelector('.pp-state[data-state="${s}"]')`;
+    const confs = [
+      { name: '390-light', w: 390, h: 844, dark: false },
+      { name: '390-dark', w: 390, h: 844, dark: true },
+      { name: '1280-light', w: 1280, h: 800, dark: false },
+    ];
+    for (const conf of confs) {
+      await P.viewport(conf.w, conf.h, { dark: conf.dark });
+      const shown = await open(url, SNAP);
+      const v = await P.evaluate(`(() => ({ theme: document.documentElement.dataset.theme,
+        days: document.querySelectorAll('.pp-cal .cal-day.is-present, .pp-cal .cal-day.is-absent').length,
+        tabs: document.querySelectorAll('.pp-tabs [role="tab"]').length, honor: document.querySelectorAll('.pp-honor-row').length,
+        updated: (document.querySelector('.pp-updated')?.textContent || '').startsWith('آخر تحديث: '), title: document.title }))()`);
+      check(`parent ${conf.name}: the snapshot shows the child, the month tabs, the calendar, the honor board and «آخر تحديث»`,
+        shown && v.theme === (conf.dark ? 'dark' : 'light') && v.days > 0 && v.tabs === 2 && v.honor > 0 && v.updated && v.title.startsWith(kid.name), JSON.stringify(v));
+      await P.screenshot(join(dir, `${conf.name}-snapshot.png`), { full: true });
+      await audit(`${conf.name} snapshot`);
+    }
+    // The previous month tab (keyboard: ArrowLeft moves to the next tab in RTL).
+    await P.viewport(390, 844);
+    await open(url, SNAP);
+    await P.evaluate(`document.querySelector('.pp-tabs [role="tab"]').focus(), true`);
+    for (const type of ['keyDown', 'keyUp']) await P.send('Input.dispatchKeyEvent', { type, key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+    await sleep(200);
+    check('parent: ArrowLeft selects the previous month tab and moves the focus there', await P.evaluate(`(() => { const t = document.querySelectorAll('.pp-tabs [role="tab"]');
+      return t[1].getAttribute('aria-selected') === 'true' && document.activeElement === t[1] && document.querySelector('.pp-panel').getAttribute('aria-labelledby') === t[1].id; })()`));
+    await P.screenshot(join(dir, '390-light-previous-month.png'), { full: true });
+
+    // ---- the states: no data, invalid link, offline with the cached snapshot, offline with nothing cached ----
+    const rnd = () => Buffer.from(Array.from({ length: 16 }, () => Math.floor(Math.random() * 256))).toString('base64url');
+    const unknown = parentJs.parentUrl(base, rnd(), rnd(), server.url);
+    for (const conf of confs.slice(0, 2)) {
+      await P.viewport(conf.w, conf.h, { dark: conf.dark });
+      check(`parent ${conf.name}: an unpublished child shows «لم تُنشر بيانات بعد…»`, await open(unknown, STATE('no-data'))
+        && await P.evaluate(`document.querySelector('.pp-state-text').textContent === 'لم تُنشر بيانات بعد — يظهر الحضور بعد أول مزامنة للمشرفين'`));
+      await P.screenshot(join(dir, `${conf.name}-no-data.png`));
+      await audit(`${conf.name} no data`);
+
+      check(`parent ${conf.name}: a broken link shows «الرابط غير صالح أو انتهت صلاحيته»`, await open(base + 'parent.html#not-a-link', STATE('invalid'))
+        && await P.evaluate(`document.querySelector('.pp-state-text').textContent === 'الرابط غير صالح أو انتهت صلاحيته'`));
+      await P.screenshot(join(dir, `${conf.name}-invalid.png`));
+      await audit(`${conf.name} invalid`);
+
+      // The sync server cannot be reached (the page itself still loads).
+      await P.send('Network.setBlockedURLs', { urls: ['*/v1/parent/*'] });
+      check(`parent ${conf.name}: offline, the cached snapshot is shown`, await open(url, SNAP) && !await P.evaluate(`!!document.querySelector('.pp-state')`));
+      await P.screenshot(join(dir, `${conf.name}-offline-cached.png`), { full: true });
+      await audit(`${conf.name} offline cached`);
+      check(`parent ${conf.name}: offline with nothing cached offers «إعادة المحاولة»`, await open(unknown, STATE('offline'))
+        && await P.evaluate(`[...document.querySelectorAll('.pp-state button')].some((x) => x.textContent === 'إعادة المحاولة')`));
+      await P.screenshot(join(dir, `${conf.name}-offline.png`));
+      await audit(`${conf.name} offline`);
+      await P.send('Network.setBlockedURLs', { urls: [] });
+    }
+    const errs = P.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError|Failed to load resource|404/.test(e || ''));
+    check('parent: no page JS errors', !errs.length, errs.slice(0, 3).join(' | '));
+  } catch (err) {
+    check('parent: completed without exception', false, String(err?.stack || err));
+    await P?.screenshot(join(dir, 'zz-failure-parent.png')).catch(() => {});
+    await A?.screenshot(join(dir, 'zz-failure-main.png')).catch(() => {});
+  } finally {
+    for (const b of [A, P]) { try { await b?.close(); } catch {} }
+    try { server?.stop(); } catch {}
+  }
+  console.log(`parent: screenshots in ${dir}`);
+}
+
 // ---------------------------------------------------------------- main -------------------------------------
 console.log(`verify-ui: ${base} → ${outDir}`);
 try {
@@ -3239,6 +3402,7 @@ try {
   if (only.has('pages')) await phasePages();
   if (only.has('import')) await phaseImport();
   if (only.has('roles')) await phaseRoles();
+  if (only.has('parent')) await phaseParent();
 } catch (err) {
   check('verify-ui completed without exception', false, String(err?.stack || err));
 }
