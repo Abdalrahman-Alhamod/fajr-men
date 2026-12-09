@@ -340,6 +340,17 @@ function backSheet(students, { layout, single, mosqueName, logoSrc, opts, entrie
   return el;
 }
 
+export const PARENT_LOCAL_NOTE = 'تنبيه: هذه النسخة تعمل من عنوان محلي، ورمز ولي الأمر المطبوع منها لن يعمل خارج هذه الشبكة — اطبع من التطبيق المثبّت.';
+
+/**
+ * True when the app runs from a plain-http address (a local copy on the network, not the installed https app): a
+ * parent QR printed from it links to that address, which a parent's phone cannot open elsewhere.
+ * @param {{protocol: string}} [loc]
+ */
+export function localAddress(loc = location) {
+  return loc.protocol !== 'https:';
+}
+
 /** The app's own base URL (the folder of index.html and parent.html), for the parent QR. */
 export function appSite() {
   return new URL('.', location.href).href;
@@ -758,6 +769,8 @@ export async function render(root, params = {}) {
     refresh();
   });
   parentRow.hidden = !canParent;
+  // printed from a local http copy, the parent link only works on this network: say so
+  const localNote = h('p', { class: 'field-hint cards-local-note', 'data-parent-local': '', role: 'note', hidden: true }, PARENT_LOCAL_NOTE);
   // a small size holds fewer contact codes on its back than are set: say so under the option
   const backNote = h('p', { class: 'field-hint cards-back-note', 'data-back-note': '', hidden: true });
 
@@ -840,7 +853,7 @@ export async function render(root, params = {}) {
       h('div', { class: 'cards-head-text' }, title, sub),
       backLink),
     h('div', { class: 'cards-controls' }, layoutField, (!single && all.length) ? filters : null,
-      h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, parentRow, backNote, cutsRow)),
+      h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, parentRow, localNote, backNote, cutsRow)),
     actions,
     tip));
 
@@ -893,6 +906,7 @@ export async function render(root, params = {}) {
     backRow.hidden = L.kind === 'sticker';
     parentRow.hidden = !canParent || L.kind === 'sticker';
     paintBackRow();
+    localNote.hidden = !(backs && withParent && localAddress());
     const backFits = backEntries.length && L.kind !== 'sticker'
       ? backLayout(state.layout, { count: backEntries.length, punch: state.punch, phone: backEntries.some((e) => e.key === 'phone'), parent: withParent }).count : 0;
     backNote.hidden = !(backs && backEntries.length && backFits < backEntries.length);

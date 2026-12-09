@@ -1241,6 +1241,7 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .cards-options { display: grid; gap: 10px; }
 .cards-options > [hidden] { display: none; }
 .cards-back-note { margin-block-start: -4px; padding-inline: 14px; color: var(--c-accent); }
+.cards-local-note { margin-block-start: -4px; padding-inline: 14px; color: var(--c-accent); font-weight: 600; }
 .cards-photo-filter { flex: 1 1 100%; flex-wrap: wrap; }
 .pick-filters { display: flex; gap: 8px; flex-wrap: wrap; }
 .pick-item .badge { flex: none; }

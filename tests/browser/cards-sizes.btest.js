@@ -1,7 +1,7 @@
 // Printed sheets in every size and orientation: packed slots (some turned), matching backs, punch on/off.
 import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
-import { render as renderCards, qrCard, backLayout, parentTextSizes } from '../../js/views/cards.js';
+import { render as renderCards, qrCard, backLayout, parentTextSizes, localAddress, PARENT_LOCAL_NOTE } from '../../js/views/cards.js';
 import { layoutOf, cardSlots, perPage, badgeBoxes, badgeBrandBox, PRESET_VALUES } from '../../js/core/card-layouts.js';
 import { renderStudentCard } from '../../js/ui/card-export.js';
 import { takeCleanups } from '../../js/ui/shell.js';
@@ -702,6 +702,30 @@ test('card back setting: hidden and never printed without sync; with sync on by 
     assert(row().hidden, 'sync left: hidden');
     assert(root.querySelector('[data-card-back]').disabled, 'nothing to print on the back');
     assertEqual(root.querySelectorAll('.card-sheet.is-back').length, 0, 'no back pages');
+  });
+});
+
+test('cards page from a local http address: a warning while the parent QR prints, none otherwise', async () => {
+  assertEqual(PARENT_LOCAL_NOTE, 'تنبيه: هذه النسخة تعمل من عنوان محلي، ورمز ولي الأمر المطبوع منها لن يعمل خارج هذه الشبكة — اطبع من التطبيق المثبّت.');
+  assertEqual(localAddress({ protocol: 'https:' }), false, 'the installed https app');
+  assertEqual(localAddress({ protocol: 'http:' }), true, 'a local copy');
+  assertEqual(location.protocol, 'http:', 'the runner itself is served over http');
+  await withDb(async (root) => {
+    await seed(2);
+    const note = () => root.querySelector('[data-parent-local]');
+    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, cardParentQr: true, cardLayout: 'std-p' });
+    await view(root);
+    assert(note() && note().hidden, 'no sync: no parent QR, no warning');
+    await repo.setSyncState(syncState());
+    await view(root);
+    assert(!note().hidden, 'the parent QR prints: warned');
+    assertEqual(note().textContent, PARENT_LOCAL_NOTE);
+    root.querySelector('[data-card-parent]').click();
+    for (let i = 0; i < 100 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
+    assert(note().hidden, 'parent QR off: no warning');
+    await repo.saveSettings({ cardParentQr: true, cardBack: false });
+    await view(root);
+    assert(note().hidden, 'back off: no warning');
   });
 });
 
