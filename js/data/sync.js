@@ -403,17 +403,23 @@ async function learnRole(o, state, push) {
 const ROLES = ['main', 'member', 'scanner'];
 
 // Store a role the server reported for this device (the device list or a pull page) when it changed. Becoming a
-// scanner drops what a scanner cannot send (becomeScanner). True when that was a demotion (lastSeq is now 0).
+// scanner drops what a scanner cannot send (becomeScanner). True when the pull must start again from 0: a demotion
+// to scanner, or a main made member with an unsent reset (repo setSyncState resets lastSeq to take the group's).
 async function storeRole(state, role, push) {
   if (!ROLES.includes(role) || role === state.role) return false;
   if (role === 'scanner') return becomeScanner(state, push);
   await patchState(state, { role });
   state.role = role;
+  const cur = await repo.getSyncState();
+  if (cur?.lastSeq === 0 && state.lastSeq !== 0) {
+    state.lastSeq = 0;
+    return true;
+  }
   return false;
 }
 
 // Drop the queued keys a scanner cannot send and store the role (repo.dropRefusedEdits), then follow the stored
-// state. A demotion (edits dropped on a device that was not a scanner) is announced at once, at most once per run.
+// state. A demotion (edits dropped) is announced at once, at most once per run.
 async function becomeScanner(state, push) {
   const { dropped, demoted } = await repo.dropRefusedEdits(state);
   const cur = await repo.getSyncState();
@@ -517,7 +523,7 @@ async function pullAll(o, keys, state, counts, push) {
     const advanced = page.next > since;
     if (advanced) {
       await patchState(state, { lastSeq: page.next });
-      since = page.next;
+      since = state.lastSeq = page.next;
     }
     if (page.done || !page.rows.length || !advanced) return;
   }

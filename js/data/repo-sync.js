@@ -104,11 +104,16 @@ export async function setSyncState(patch, { ended } = {}) {
     if (!cur) { // creating or joining a group again
       await req(meta.delete(ENDED));
       await req(meta.delete(GROUP_RESET));
-    } else if (cur.role === 'main' && patch.role && patch.role !== 'main') await seedGroupReset(t);
-    // Not main (any more): a queued reset can never be pushed (the server refuses it), so it goes now instead of
-    // costing a refused push. Note: the group reset seeded above is the local resetAt, which may be that unsent reset;
-    // this phone then filters by a reset the group never got (its own attendance before it is already gone here).
-    if (cur && patch.role && patch.role !== 'main') await req(t.objectStore('outbox').delete('reset:'));
+    } else if (cur.role === 'main' && patch.role && patch.role !== 'main') {
+      const box = t.objectStore('outbox');
+      if (await req(box.get('reset:'))) {
+        // Its last reset was never sent, so it is not the group's: drop it (the server refuses it from a non-main),
+        // forget the group reset and pull again from seq 0, where the group's own reset row is adopted.
+        await req(box.delete('reset:'));
+        await req(meta.delete(GROUP_RESET));
+        patch = { ...patch, lastSeq: 0 };
+      } else await seedGroupReset(t);
+    }
     await req(meta.put({ ...(cur || {}), ...patch, key: 'sync' }));
     return true;
   });
@@ -127,10 +132,10 @@ async function seedGroupReset(t) {
 
 /**
  * This device is a scanner (the server refused a push with 403 forbidden_kind, or reported the role): in ONE
- * transaction, drop every queued key that is not a `day:` and store the role `scanner`. It is a demotion when the
- * stored role was not already scanner and edits were dropped: those edits are cancelled, and the pull restarts from
+ * transaction, drop every queued key that is not a `day:` and store the role `scanner`. It is a demotion when edits
+ * were dropped (a scanner never queues them): those edits are cancelled, and the pull restarts from
  * seq 0 so the group's version of each dropped key comes back and replaces the local one (a scanner takes pulled
- * student, photo and setting records as they are). Already a scanner: the keys are only dropped. Nothing happens
+ * student, photo and setting records as they are). Nothing dropped: only the role is stored. Nothing happens
  * unless the stored state is still `state`'s group and token.
  * @param {{group: string, token: string}} state
  * @returns {Promise<{dropped: string[], demoted: boolean}>}
@@ -147,7 +152,9 @@ export async function dropRefusedEdits(state) {
       await req(box.delete(key));
       dropped.push(key);
     }
-    const demoted = cur.role !== 'scanner' && dropped.length > 0;
+    // Only days are ever queued on a scanner (repo.js syncIn), so anything else here was queued before this device
+    // knew it is a scanner (even when the role was stored meanwhile, e.g. from the device list): a demotion.
+    const demoted = dropped.length > 0;
     if (cur.role === 'main') {
       // A reset that was never sent is not the group's: forget it, the pull from 0 brings the group's own. Otherwise
       // the group's reset is the one this main pushed (seedGroupReset).

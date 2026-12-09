@@ -1544,3 +1544,51 @@ test('roles (fix 2): update_required has its own words, main side and join side;
     assertEqual((await sync.joinWithCode(inv.code, { deviceName: 'ب' })).role, 'scanner');
   } finally { await cleanup(); }
 });
+
+test('roles (fix round 2): a scanner role learned from the device list still cancels the queued edits with one notice and a full pull', async () => {
+  const events = [];
+  const on = (e) => events.push(e.detail);
+  window.addEventListener('fajr:sync-demoted', on);
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    const st = await repo.createStudent({ name: 'خالد', halaqa: 'أ' });
+    assert((await s.run('A')).ok);
+    await s.device('B');
+    assert((await s.run('B')).ok);
+    await repo.updateStudent(st.id, { halaqa: 'ب' });
+    s.fake.setRole(s.devs.B.token, 'scanner');
+    await sync.listDevices();
+    assertEqual((await repo.getSyncState()).role, 'scanner', 'learned from the list');
+    s.fake.resetCounts();
+    assert((await sync.syncNow({ reason: 'periodic' })).ok);
+    assertEqual(events, [{ dropped: 1 }], 'one notice');
+    assertEqual(s.fake.calls.filter((c) => c.path === '/v1/pull' && c.since === '0').length, 1, 'one full pull');
+    assertEqual((await repo.getStudent(st.id)).halaqa, 'أ', 'the group\'s version came back');
+    assertEqual((await repo.listOutbox()).length, 0);
+    assert((await sync.syncNow({ reason: 'periodic' })).ok);
+    assertEqual(events.length, 1, 'still one notice');
+  } finally { window.removeEventListener('fajr:sync-demoted', on); await cleanup(); }
+});
+
+test('roles (fix round 2): a main made member with an unsent reset takes the group\'s own reset, not its unsent one', async () => {
+  try {
+    const s = await setup();
+    await s.device('A', 'main');
+    await repo.createStudent({ name: 'سعد' });
+    await repo.resetAttendance(Date.now() - 60_000);
+    const groupReset = (await repo.getSettings()).resetAt;
+    assert((await s.run('A')).ok);
+    await s.device('B', 'main');
+    assert((await s.run('B')).ok);
+    assertEqual((await repo.getSettings()).resetAt, groupReset);
+    await repo.resetAttendance();
+    assert((await repo.getSettings()).resetAt > groupReset, 'an unsent later reset');
+    s.fake.setRole(s.devs.B.token, 'member');
+    assert((await sync.syncNow({ reason: 'periodic' })).ok);
+    assertEqual((await repo.getSyncState()).role, 'member');
+    assertEqual((await readMeta(s.devs.B.name, 'group-reset'))?.resetAt, groupReset, 'the group\'s reset');
+    assertEqual((await repo.getSettings()).resetAt, groupReset, 'adopted');
+    assertEqual(s.fake.rows(s.group).filter((r) => r.kind === 'reset').length, 1, 'only A\'s reset on the server');
+  } finally { await cleanup(); }
+});
