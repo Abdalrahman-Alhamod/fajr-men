@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PRESETS, PRESET_VALUES, DEFAULT_LAYOUT, PAGE_MM, PAGE_MARGIN_MM, MIN_QR_MM, layoutOf, legacyLayoutPatch, parseCustom,
   packSheet, perPage, sheetCount, cardSlots, cropMarks, qrSymbolMm, badgeBoxes, badgeBrandBox, checkLayout, symbolMmInBox, BADGE_BAND_MM,
-  BADGE_NAME_LH, LANDSCAPE_BRAND_MIN_MM } from '../js/core/card-layouts.js';
+  BADGE_NAME_LH, BRAND_MIN_MM } from '../js/core/card-layouts.js';
 
 const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 const ALL = [...PRESET_VALUES, 'custom:82x102', 'custom:188x268', 'custom:44.5x61.2'];
@@ -457,7 +457,7 @@ test('the standard badge keeps 7.4 mm of its panel for the halaqa pill', () => {
 const LANDSCAPE_VALUES = [...PRESET_VALUES.filter((v) => v.endsWith('-l')), 'custom:90x60', 'custom:186x43', 'custom:98x43', 'custom:188x100', 'custom:130x80'];
 
 test('landscape: the mosque name never prints below 2.2 mm; a narrow side panel becomes a brand row', () => {
-  assert.equal(LANDSCAPE_BRAND_MIN_MM, 2.2);
+  assert.equal(BRAND_MIN_MM, 2.2);
   for (const v of LANDSCAPE_VALUES) {
     assert.equal(layoutOf(v).orient, 'l', v);
     for (const o of COMBOS) {
@@ -512,5 +512,27 @@ test('large portrait: the mosque name never prints below 2.2 mm, two lines of it
   // md-p and the narrower sizes keep their brand sizes (golden)
   for (const v of ['std-p', 'md-p', 'wide-p']) {
     assert.ok(badgeBrandBox(v, { photo: true, halaqa: true, punch: true }).min < 2.2, v);
+  }
+});
+
+test('large portrait: the short brand panel beside the photo (B) grows its mosque name with the card', () => {
+  // lg-p (84 × 104, the 9 × 11 cm holder): md-p's 2.2 mm grown with the card and the wider panel, ≈ 3 mm
+  for (const o of COMBOS.filter((c) => c.photo)) {
+    const tag = `lg-p ${JSON.stringify(o)}`;
+    const b = badgeBoxes('lg-p', o), bb = badgeBrandBox('lg-p', o);
+    assert.equal(b.arr, 'B', tag);
+    assert.ok(bb.max >= 2.8 - 1e-9, `${tag}: brand max ${bb.max.toFixed(2)} mm`);
+    assert.ok(bb.max <= 3.2 + 1e-9 && bb.max <= b.nameMin + 1e-9, `${tag}: never larger than the student's name floor`);
+    assert.deepEqual(hardRuleErrors('lg-p', b, o), [], `${tag}: the student's name still fits`);
+  }
+  for (const v of BIG_PORTRAIT) {
+    for (const o of COMBOS) {
+      const b = badgeBoxes(v, o);
+      if (b.arr !== 'B') continue;
+      const bb = badgeBrandBox(v, o);
+      // two lines at the largest size fit the panel, beside the logo
+      assert.ok(bb.h >= 2 * bb.max * bb.lh - 1e-9, `${v} ${JSON.stringify(o)}: ${bb.h.toFixed(2)} mm for 2 × ${bb.max.toFixed(2)} mm`);
+      assert.ok(b.panel.y + 1 + bb.logo + bb.gap + bb.h <= b.panel.y + b.panel.h - 1 + 1e-9, `${v}: logo + text inside the panel`);
+    }
   }
 });

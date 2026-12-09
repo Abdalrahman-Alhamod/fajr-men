@@ -126,7 +126,8 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
   // Same rule as the PNG badge (ui/board-canvas drawBadge, column mode): «رجال الفجر» goes under the mosque name
   // only when the name fits whole in 2 lines at (nearly) the largest size, in the panel less the product line.
   const productH = bb.h - 3.6;
-  // (never below the brand's floor: on a landscape badge the product line goes before the name shrinks under 2.2 mm)
+  // (never below the brand's floor: on a landscape badge and on a portrait one over 70 mm wide the product line
+  // goes before the name shrinks under 2.2 mm, core/card-layouts BRAND_MIN_MM)
   const s2 = fitNameSize(brandName, { w: bb.w, h: productH, max: bb.max, min: Math.max(bb.min, bb.max - 0.4), lh: bb.lh }, 2);
   const withProduct = !!mosqueName && bb.product && fitsLines(brandName, bb.w, s2, 2)
     && (fitsLines(brandName, bb.w, s2, 1) ? 1 : 2) * s2 * bb.lh <= productH + 1e-9;

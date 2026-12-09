@@ -110,19 +110,21 @@ function ellipsize(ctx, s, maxW) {
 
 /**
  * Wrap `s` into at most `maxLines` lines of width ≤ maxW (ctx.font must be set). Two-line wraps are
- * balanced (the split with the narrowest widest line wins); whatever still does not fit is ellipsized.
+ * balanced (the split with the narrowest widest line wins) unless `balance` is false (each line takes as many
+ * words as fit, as a browser wraps the printed card); whatever still does not fit is ellipsized.
  * @param {CanvasRenderingContext2D} ctx
  * @param {string} s
  * @param {number} maxW px
  * @param {number} [maxLines]
+ * @param {boolean} [balance]
  * @returns {string[]}
  */
-function wrapLines(ctx, s, maxW, maxLines = 2) {
+function wrapLines(ctx, s, maxW, maxLines = 2, balance = true) {
   const words = toArabicDigits(String(s ?? '')).trim().split(/\s+/).filter(Boolean);
   const width = (t) => ctx.measureText(t).width;
   const whole = words.join(' ');
   if (maxLines <= 1 || words.length < 2 || width(whole) <= maxW) return [ellipsize(ctx, whole, maxW)];
-  if (maxLines === 2) {
+  if (maxLines === 2 && balance) {
     let best = null;
     for (let i = 1; i < words.length; i++) {
       const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
@@ -934,17 +936,18 @@ const BADGE_MIN_PX = 1200; // the short side, px (54 mm → ≥ 560 dpi, 84 mm �
 const MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
 
 /**
- * Lines of `s` (≤ maxLines) fitted in a w×h px box: the largest size from maxPx down to minPx in steps of `step` px
- * (the printed card's 0.1 mm steps, views/cards.js fitNameSize); else ellipsized at minPx.
+ * Lines of `s` (≤ maxLines) fitted in a w×h px box: the largest size from maxPx down to minPx in steps of `step` px;
+ * else ellipsized at minPx. Lines break as on the printed card (views/cards.js fitNameSize): 0.1 mm steps, each
+ * line taking as many words as fit.
  */
 function fitBox(ctx, s, w, h, weight, maxPx, minPx, maxLines, lh, step) {
   for (let i = 0, px = maxPx; px >= minPx - 1e-6; px = maxPx - ++i * step) {
     ctx.font = font(weight, px);
-    const lines = wrapLines(ctx, s, w, maxLines);
+    const lines = wrapLines(ctx, s, w, maxLines, false);
     if (!lines.some((l) => l.endsWith('…')) && lines.length * px * lh <= h) return { lines, px };
   }
   ctx.font = font(weight, minPx);
-  return { lines: wrapLines(ctx, s, w, maxLines), px: minPx };
+  return { lines: wrapLines(ctx, s, w, maxLines, false), px: minPx };
 }
 
 /**
@@ -1085,7 +1088,7 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
       } else if (b.arr === 'B' || b.arr === 'LH') {
         const fs = m(2.7 * g);
         ctx.font = font(700, fs);
-        const lines = wrapLines(ctx, hal, m(H.w - 3.2), b.arr === 'LH' ? 3 : 2);
+        const lines = wrapLines(ctx, hal, m(H.w - 3.2), b.arr === 'LH' ? 3 : 2, false);
         const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
         const ph = lines.length * fs * 1.25 + m(1), pw = Math.min(m(H.w), tw + m(3.2));
         rrect(ctx, cx - pw / 2, cy - ph / 2, pw, ph, m(1.6));

@@ -283,8 +283,6 @@ const LH_MIN_PHOTO = 12; // landscape 'LH': a smaller photo is dropped
  * 70 mm); the «رجال الفجر» line goes before the name gets smaller, and a short panel grows to hold two lines of it.
  */
 export const BRAND_MIN_MM = 2.2;
-/** @deprecated name of BRAND_MIN_MM from when only landscape badges had the floor */
-export const LANDSCAPE_BRAND_MIN_MM = BRAND_MIN_MM;
 const TOO_SMALL = 'المقاس صغير جداً على محتوى البطاقة';
 const QR_TOO_SMALL = 'رمز QR سيكون أصغر من أن يُقرأ';
 
@@ -327,8 +325,8 @@ function portrait(L, { photo, halaqa }, c) {
     if (a) return a;
     const qB = Math.min(cw, qrBottom - (top + ph) - 0.1);
     if (qB >= qrMin - 1e-9) {
-      // the short panel: logo and two lines of the mosque name (at least c.brandMin when the size has a floor)
-      const panel = { x: p, y: top, w: colW, h: Math.max(13.2 * (ph / 36), c.brandMin ? ((2 * c.brandMin * 1.2 + 0.6) * 13.2) / 5.8 : 0) };
+      // the short panel: logo and two lines of the mosque name (on a card with a floor: two lines at its largest size)
+      const panel = { x: p, y: top, w: colW, h: c.brandMin ? bPanelHFor(bBrandMaxFor(colW, c.grow, c.brandMin)) : 13.2 * (ph / 36) };
       const hal = halaqa ? { x: p, y: top + ph - 7, w: colW, h: 7 } : null; // up to 2 lines
       const y = panel.y + panel.h + 0.6;
       const name = { x: p, y, w: colW, h: (hal ? hal.y - 0.4 : top + ph) - y };
@@ -430,7 +428,7 @@ function compose(L, { photo, halaqa, punch }, small = false) {
   const c = {
     W, t, p: L.safeMm, top: punch ? BADGE_BAND_MM + 0.8 : L.safeMm, nameMin, nameNeed: 2 * nameMin * BADGE_NAME_LH,
     qrMin: qrBoxFor(Math.max(MIN_QR_MM, L.minSymbolMm)), idH: lerp(2.6, 2.8, t), idGap: lerp(1.6, 1.5, t),
-    headerH: lerp(9.5, 11, t) * grow, brandMin: brandMinOf(L),
+    headerH: lerp(9.5, 11, t) * grow, brandMin: brandMinOf(L), grow,
     nameTop: (photo ? lerp(5.2, 6, t) : lerp(6.5, 8, t)) * grow, // the name's largest size before fitting its box
   };
   const r = (L.orient === 'l' ? landscape : portrait)(L, { photo, halaqa }, c);
@@ -534,6 +532,20 @@ export function symbolMmInBox(boxMm, modules) {
   return (boxMm * modules) / (modules + 2 * QUIET);
 }
 
+// 'B' panel (the short panel beside the photo) on a card with a mosque-name floor: such a card is over 70 mm wide,
+// so its photo is the full 36 mm and the panel's logo stays the md-p one (5.4 mm, 7.4 mm with the padding); the
+// extra height goes to two lines of the name.
+const B_LOGO_ROOM = 7.4 + 0.6; // logo + padding, then the logo↔text gap (mm)
+const B_LH = 1.2;
+/** Height (mm) of a floored 'B' panel whose brand box holds two lines at `size`. */
+const bPanelHFor = (size) => B_LOGO_ROOM + 2 * size * B_LH;
+/**
+ * Largest mosque name (mm) in a floored 'B' panel `panelW` wide: md-p's 2.2 mm, grown like the card's fonts
+ * (`grow`) and with the square root of the extra panel width (a wider panel fits a longer line at a larger size),
+ * at most 3.2 mm (the large badge's student-name floor, so the mosque name never outgrows the student's).
+ */
+const bBrandMaxFor = (panelW, grow, floor) => clamp(2.2 * grow * Math.sqrt(panelW / 25.8), floor, 3.2);
+
 /** Room for the mosque name in a panel arrangement (see badgeBrandBox); `floor`: its smallest size (brandMinOf), 0 for none. */
 function brandOf(b, arr, t, halaqa, floor = 0) {
   const P = b.panel;
@@ -545,9 +557,11 @@ function brandOf(b, arr, t, halaqa, floor = 0) {
   }
   if (arr === 'B') {
     // the short panel beside the photo: a smaller logo leaves two clear lines for the name
+    if (floor) {
+      return { mode: 'column', w: P.w - 2.4, h: P.h - B_LOGO_ROOM, max: bBrandMaxFor(P.w, b.grow, floor), min: floor, lines: 2, logo: 5.4, gap: 0.6, lh: B_LH, product: false };
+    }
     const f = P.h / 13.2;
-    const min = floor || 1.5;
-    return { mode: 'column', w: P.w - 2.4, h: P.h - 7.4 * f - 0.6, max: Math.max(min, clamp(2.2 * f, 1.5, 4)), min, lines: 2, logo: 5.4 * f, gap: 0.6, lh: 1.2, product: false };
+    return { mode: 'column', w: P.w - 2.4, h: P.h - 7.4 * f - 0.6, max: clamp(2.2 * f, 1.5, 4), min: 1.5, lines: 2, logo: 5.4 * f, gap: 0.6, lh: B_LH, product: false };
   }
   // 'A' (portrait, the halaqa pill inside the panel when shown) and 'L' (landscape, the pill under the name)
   const f = clamp(P.h / 26, 0.4, 1.6);

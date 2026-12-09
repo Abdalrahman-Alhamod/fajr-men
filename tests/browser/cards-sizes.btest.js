@@ -206,7 +206,17 @@ async function readPng(blob, cardW, scale = 1) {
   const img = x.getImageData(0, 0, c.width, c.height);
   const k = c.width / cardW;
   const px = (mmX, mmY) => { const i = (Math.floor(mmY * k) * c.width + Math.floor(mmX * k)) * 4; return [...img.data.slice(i, i + 3)]; };
-  const out = { w: bmp.width, h: bmp.height, data: jsQR(img.data, c.width, c.height)?.data ?? null, px };
+  /** Pixels within `tol` of `rgb` (every 4th pixel each way), outside the `skip` boxes (mm). */
+  const count = (rgb, skip = [], tol = 4) => {
+    let n = 0;
+    for (let y = 0; y < c.height; y += 4) for (let xx = 0; xx < c.width; xx += 4) {
+      if (skip.some((sk) => sk && xx >= (sk.x - 0.3) * k && xx <= (sk.x + sk.w + 0.3) * k && y >= (sk.y - 0.3) * k && y <= (sk.y + sk.h + 0.3) * k)) continue;
+      const i = (y * c.width + xx) * 4;
+      if (Math.abs(img.data[i] - rgb[0]) <= tol && Math.abs(img.data[i + 1] - rgb[1]) <= tol && Math.abs(img.data[i + 2] - rgb[2]) <= tol) n++;
+    }
+    return n;
+  };
+  const out = { w: bmp.width, h: bmp.height, data: jsQR(img.data, c.width, c.height)?.data ?? null, px, count };
   bmp.close();
   return out;
 }
@@ -254,4 +264,28 @@ test('card PNG: landscape with the punch mark off has no band; on, the band is t
       if (!punch) assert(b.panel.y < 8 && navy(png.px(b.panel.x + 0.6, b.panel.y + b.panel.h / 2)), `${tag}: the content starts at the top`);
     }
   }
+});
+
+test('card PNG: the halaqa off (or none) draws no halaqa tag; the boxes without it, the QR decodes', async () => {
+  const s = { ...PNG_STUDENT };
+  const want = `FAJR1|${s.id}|${s.name}`;
+  const TAG = [0xFC, 0xEF, 0xD2]; // the halaqa tag / pill background
+  for (const value of ['std-l', 'in4x3-l', 'lg-p', 'custom:90x110']) {
+    const L = layoutOf(value);
+    for (const photo of [true, false]) {
+      const tag = `${value} photo=${photo}`;
+      const off = await readPng(await renderStudentCard(s, { layout: value, photo, showHalaqa: false }), L.cardW);
+      const on = await readPng(await renderStudentCard(s, { layout: value, photo, showHalaqa: true }), L.cardW);
+      assertEqual(off.data, want, tag);
+      assert(Math.abs((off.w / off.h) / (L.cardW / L.cardH) - 1) <= 0.005, `${tag}: ratio`);
+      const bOn = badgeBoxes(value, { photo, halaqa: true, punch: true }), b = badgeBoxes(value, { photo, halaqa: false, punch: true });
+      assert(on.count(TAG, [bOn.panel, bOn.photo]) > 50, `${tag}: halaqa on draws its tag (${on.count(TAG, [bOn.panel, bOn.photo])})`);
+      assertEqual(off.count(TAG, [b.panel, b.photo]), 0, `${tag}: no halaqa tag`); // (the app mark and the photo frame's edge have cream too)
+      assertEqual(b.halaqa, null, tag);
+    }
+  }
+  // a student without a halaqa: the same as the option off
+  const none = await readPng(await renderStudentCard({ ...s, halaqa: '' }, { layout: 'lg-p', photo: true }), 84);
+  const nb = badgeBoxes('lg-p', { photo: true, halaqa: false, punch: true });
+  assertEqual(none.count(TAG, [nb.panel, nb.photo]), 0, 'no halaqa: no tag');
 });
