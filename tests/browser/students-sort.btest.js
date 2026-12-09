@@ -78,26 +78,21 @@ test('sort select: five options in the spec order, labelled «ترتيب», defa
 
 test('sort select: most/least reorder by this month; the choice is saved and restored', async () => {
   await withDb(async (root, dbName) => {
-    const a = await repo.createStudent({ name: 'أ', registeredOn: addDays(todayYmd(), -5) });
-    const b = await repo.createStudent({ name: 'ب', registeredOn: addDays(todayYmd(), -5) });
-    const c = await repo.createStudent({ name: 'ج', registeredOn: addDays(todayYmd(), -5) });
-    const t = todayYmd();
-    await putRecords(dbName, [
-      { studentId: c.id, date: t }, { studentId: c.id, date: addDays(t, -1) }, { studentId: c.id, date: addDays(t, -2) },
-      { studentId: b.id, date: t }, { studentId: b.id, date: addDays(t, -1) },
-      { studentId: a.id, date: t },
-    ]);
+    await repo.createStudent({ name: 'أ' });
+    await repo.createStudent({ name: 'ب' });
+    const c = await repo.createStudent({ name: 'ج' });
+    await putRecords(dbName, [{ studentId: c.id, date: todayYmd() }]); // only today: never before the month's first day
     await view(root);
     assertEqual(titles(root), ['أ', 'ب', 'ج']);
     await pick(root, 'most');
-    assertEqual(titles(root), ['ج', 'ب', 'أ']);
+    assertEqual(titles(root), ['ج', 'أ', 'ب']);
     await pick(root, 'least');
     assertEqual(titles(root), ['أ', 'ب', 'ج']);
     await pick(root, 'most');
     assertEqual((await repo.getSettings()).studentsSort, 'most');
     await view(root); // leave and come back
     assertEqual(root.querySelector('select[data-sort]').value, 'most');
-    assertEqual(titles(root), ['ج', 'ب', 'أ']);
+    assertEqual(titles(root), ['ج', 'أ', 'ب']);
     await repo.saveSettings({ studentsSort: 'bogus' });
     await view(root);
     assertEqual(root.querySelector('select[data-sort]').value, 'name');
@@ -116,8 +111,9 @@ test('sort select: «آخر تعديل» shows «تغيّرت الصورة» or 
     await pick(root, 'edited');
     assertEqual(titles(root), ['ب', 'أ']);
     const sub = (i) => root.querySelectorAll('.student-row')[i].querySelector('.sort-edited')?.textContent;
-    assertEqual(sub(0), 'تغيّرت الصورة · الآن');
-    assertEqual(sub(1), 'عُدّل · الآن');
+    assert(/^تغيّرت الصورة /.test(sub(0)), 'photo change: ' + sub(0));
+    assert(/^عُدّل /.test(sub(1)), 'edit: ' + sub(1));
+    assert(!sub(1).includes('·'), 'no dot between the verb and the time');
     await pick(root, 'name');
     assert(!root.querySelector('.sort-edited'), 'gone in other orders');
   });
@@ -133,6 +129,7 @@ test('sort select: combines with the search and the halaqa filter', async () => 
     await tick(5);
     await repo.createStudent({ name: 'خالد', halaqa: 'النور' });
     await view(root);
+    try {
     await pick(root, 'added');
     assertEqual(titles(root), ['خالد', 'سعد ثالث', 'سعد ثان', 'سعد أول']);
     const q = root.querySelector('input[type="search"]');
@@ -147,15 +144,21 @@ test('sort select: combines with the search and the halaqa filter', async () => 
     assertEqual(titles(root), ['سعد ثالث', 'سعد أول']);
     await pick(root, 'name');
     assertEqual(titles(root), ['سعد ثالث', 'سعد أول'].sort((x, y) => x.localeCompare(y, 'ar')));
-    q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true }));
-    hs.value = '\u0000all'; hs.dispatchEvent(new Event('change', { bubbles: true }));
-    await tick(250);
+    } finally {
+      // the list keeps its search/halaqa in module state: leave it clear for the next test
+      const q2 = root.querySelector('input[type="search"]'), h2 = root.querySelector('select.halaqa-filter');
+      if (q2) { q2.value = ''; q2.dispatchEvent(new Event('input', { bubbles: true })); }
+      if (h2) { h2.value = '\u0000all'; h2.dispatchEvent(new Event('change', { bubbles: true })); }
+      await tick(250);
+    }
   });
 });
 
 test('edit form: saving an existing student with a photo untouched changes neither updatedAt nor photoAt; a new halaqa stamps', async () => {
+  const prevUnsupported = window.fajrUnsupported;
   window.fajrUnsupported = true; // importing the form pulls in app.js: do not boot the app inside the test page
-  const { render: renderForm } = await import('../../js/views/student-form.js');
+  let renderForm;
+  try { ({ render: renderForm } = await import('../../js/views/student-form.js')); } finally { window.fajrUnsupported = prevUnsupported; }
   await withDb(async (root) => {
     const s0 = await repo.createStudent({ name: 'طالب', halaqa: 'النور', photo: await photoBlob() });
     await tick(5);
@@ -172,8 +175,8 @@ test('edit form: saving an existing student with a photo untouched changes neith
     root.replaceChildren();
     await renderForm(root, { id: s.id });
     await tick(20);
-    const inp = root.querySelector('input[list], input[name="halaqa"], .student-form input[autocomplete="off"]');
-    const halaqa = [...root.querySelectorAll('input')].find((i) => i.value === 'النور') || inp;
+    const halaqa = root.querySelector('input[list]'); // the halaqa field is the form's only input with a suggestions list
+    assertEqual(halaqa.value, 'النور');
     halaqa.value = 'الهدى';
     halaqa.dispatchEvent(new Event('input', { bubbles: true }));
     root.querySelector('form.student-form').requestSubmit();

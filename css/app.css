@@ -675,6 +675,7 @@ textarea.input { min-height: 96px; resize: vertical; }
 .student-row { padding-inline-end: 10px; }
 /* Long lists (hundreds of students): rows outside the viewport skip layout/paint until scrolled near. */
 .student-list > li { content-visibility: auto; contain-intrinsic-size: auto 66px; }
+.student-list-edited > li { contain-intrinsic-size: auto 88px; } /* «آخر تعديل» adds a third line */
 /* content-visibility clips paint to the row (and .list hides overflow): draw the focus ring inside the row. */
 .student-list .list-item:focus-visible { outline-offset: -3px; }
 .student-row .list-sub { display: flex; align-items: center; gap: 6px; }

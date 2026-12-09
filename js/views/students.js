@@ -108,7 +108,7 @@ export async function render(root) {
       class: 'input sort-select', 'data-sort': '', 'aria-label': 'ترتيب',
       onChange: () => {
         sort = sortSel.value;
-        saveSettings({ studentsSort: sort }).catch(() => {});
+        saveSettings({ studentsSort: sort }).catch((e) => console.warn('studentsSort not saved', e));
         paint();
       },
     }, SORTS.map(([v, label]) => h('option', { value: v }, label)));
@@ -133,7 +133,7 @@ export async function render(root) {
             h('span', { class: 'dot', 'aria-hidden': 'true' }),
             h('span', { class: 'student-id', dir: 'ltr' }, s.id),
             sort === 'edited' && !s.fromCard
-              ? h('span', { class: 'sort-edited' }, `${s.photoAt != null && s.photoAt === s.updatedAt ? 'تغيّرت الصورة' : 'عُدّل'} · ${timeAgo(s.updatedAt)}`) : null)),
+              ? h('span', { class: 'sort-edited' }, `${s.photoAt != null && s.photoAt === s.updatedAt ? 'تغيّرت الصورة' : 'عُدّل'} ${timeAgo(s.updatedAt)}`) : null)),
         h('span', { class: 'month-count', title: 'أيام الحضور هذا الشهر' },
           h('span', { class: ['month-count-num', n === 0 && 'is-zero'] }, toArabicDigits(n)),
           h('span', { class: 'month-count-cap' }, n <= 1 ? 'يوم' : n === 2 ? 'يومان' : n >= 3 && n <= 10 ? 'أيام' : 'يوماً'),
@@ -164,7 +164,7 @@ export async function render(root) {
         })));
         return;
       }
-      mount(listHost, h('ul', { class: 'list student-list' }, sortStudents(shown, sort, stats).map(row)));
+      mount(listHost, h('ul', { class: ['list student-list', sort === 'edited' && 'student-list-edited'] }, sortStudents(shown, sort, stats).map(row)));
     }
 
     paint();
