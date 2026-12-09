@@ -79,7 +79,12 @@ async function typeInModal(text) {
   input.value = text;
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
-function chooseFile(root, file) {
+/**
+ * Choose a restore file the way a user can: once «استعادة» is enabled again. The previous data operation shows
+ * its toast before it redraws the page and ends; a file chosen in between is ignored (one operation at a time).
+ */
+async function chooseFile(root, file) {
+  await waitFor(() => { const b = root.querySelector('[data-act="restore"]'); return b && !b.disabled; }, 'restore button enabled');
   const input = root.querySelector('input[data-file="restore"]');
   const dt = new DataTransfer();
   dt.items.add(file);
@@ -142,7 +147,7 @@ test('settings UI: a merge that would remove data shows counts and makes a safeg
     const file = await repo.exportBackup();
     Object.assign(file.students.find((x) => x.id === a.id), { deleted: true, updatedAt: Date.now() + 1000 });
     root = await mountSettings();
-    chooseFile(root, new File([JSON.stringify(file)], 'f.json', { type: 'application/json' }));
+    await chooseFile(root, new File([JSON.stringify(file)], 'f.json', { type: 'application/json' }));
     await waitFor(() => topModal()?.textContent.includes('سيحذف بعض البيانات الحالية'), 'merge option warns');
     await clickModal('merge');
     await waitFor(() => topModal()?.textContent.includes(mergeRemovalMessage({ studentsRemoved: 1, attendanceRemoved: 2 })), 'counts in confirm');
@@ -224,13 +229,13 @@ test('settings UI: reset auto-backs-up, merge of that file keeps attendance empt
     const file = new File([JSON.stringify(await s.lastJson())], 'b.json', { type: 'application/json' });
 
     // merge
-    chooseFile(root, file);
+    await chooseFile(root, file);
     await clickModal('merge');
     await waitFor(() => lastToast().startsWith('تم الدمج'), 'merge toast');
     assertEqual((await repo.listAttendance()).length, 0, 'merge keeps attendance empty');
 
     // replace (requires a second, danger confirmation)
-    chooseFile(root, file);
+    await chooseFile(root, file);
     await clickModal('replace');
     await clickModal('confirm');
     await waitFor(() => s.downloads.length === 2, 'safeguard backup before replace');
@@ -262,9 +267,9 @@ test('settings UI: corrupt and foreign files leave data untouched', async () => 
     await fresh();
     await seed();
     root = await mountSettings();
-    chooseFile(root, new File(['{not json'], 'x.json', { type: 'application/json' }));
+    await chooseFile(root, new File(['{not json'], 'x.json', { type: 'application/json' }));
     await waitFor(() => lastToast() === 'الملف تالف', 'corrupt toast');
-    chooseFile(root, new File([JSON.stringify({ app: 'other' })], 'y.json', { type: 'application/json' }));
+    await chooseFile(root, new File([JSON.stringify({ app: 'other' })], 'y.json', { type: 'application/json' }));
     await waitFor(() => lastToast() === 'الملف ليس نسخة احتياطية لهذا التطبيق', 'foreign toast');
     assert(!topModal(), 'no mode modal for invalid files');
     assertEqual((await repo.listAttendance()).length, 3);
@@ -318,7 +323,7 @@ test('settings UI: declining the replace confirm leaves data untouched', async (
     const exported = await repo.exportBackup();
     await repo.createStudent({ name: 'جديد' });
     root = await mountSettings();
-    chooseFile(root, new File([JSON.stringify(exported)], 'b.json', { type: 'application/json' }));
+    await chooseFile(root, new File([JSON.stringify(exported)], 'b.json', { type: 'application/json' }));
     await clickModal('replace');
     const text = topModal().textContent;
     assert(text.includes('الآن على الجهاز') && text.includes('في الملف'), 'shows current vs file counts');
