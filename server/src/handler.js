@@ -23,6 +23,9 @@ export const JOIN_PER_HOUR_GROUP = 60;
 export const DEVICE_REQS = 300; // per device per window, in memory per isolate (best effort)
 export const DEVICE_WINDOW = 10 * 60_000;
 export const DEVICE_ROWS = 5000; // rows written per device per hour, in memory per isolate (best effort)
+export const PARENT_MAX_ITEMS = 100;
+export const PARENT_MAX_DATA = 20000; // chars of base64url: a 12 KB plaintext encrypts to about 16.5 KB
+export const PARENT_GET_PER_MINUTE = 60; // per client IP, in memory per isolate (best effort)
 export const DEFAULT_POW_BITS = 18;
 export const CHALLENGE_TTL = 10 * 60_000;
 export const INVITE_TTL = 10 * 60_000;
@@ -45,7 +48,7 @@ const DAY = 24 * HOUR;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
   'Access-Control-Expose-Headers': 'Retry-After',
   'Access-Control-Max-Age': '86400',
@@ -222,6 +225,20 @@ function deviceRowsLeft(id, now) {
 function chargeDeviceRows(id, rows) {
   const h = deviceRows.get(id);
   if (h) h.n += rows;
+}
+
+/** In-memory per-IP limit for the public parent GET; no D1 write per request. */
+const parentHits = new Map();
+
+/** @param {string} ip @param {number} now */
+function parentLimit(ip, now) {
+  let h = parentHits.get(ip);
+  if (!h || h.until <= now) {
+    if (parentHits.size > 10_000) parentHits.clear();
+    h = { n: 0, until: now + 60_000 };
+    parentHits.set(ip, h);
+  }
+  if (++h.n > PARENT_GET_PER_MINUTE) throw new HttpError(429, 'rate_limited', Math.max(1, Math.ceil((h.until - now) / 1000)));
 }
 
 // ---- Client capabilities ----
@@ -488,6 +505,7 @@ function dropGroupStmts(env, where, args, now) {
   return [
     env.DB.prepare(`DELETE FROM records WHERE group_id IN (${ids})`).bind(...args),
     env.DB.prepare(`DELETE FROM invites WHERE group_id IN (${ids})`).bind(...args),
+    env.DB.prepare(`DELETE FROM parent WHERE group_id IN (${ids})`).bind(...args),
     env.DB.prepare(`UPDATE devices SET removed = 2, name = '', last_seen = ? WHERE group_id IN (${ids})`).bind(now, ...args),
     env.DB.prepare(`DELETE FROM groups WHERE ${where}`).bind(...args),
   ];
@@ -579,6 +597,74 @@ async function pushRoute(req, env, me, now) {
   return json({ accepted, seq: out[out.length - 1].results[0].seq });
 }
 
+/**
+ * PUT /v1/parent: upsert encrypted snapshots, newer wins. A pid that belongs to another group is refused and listed.
+ * @param {Request} req @param {any} env @param {Me} me @param {number} now
+ */
+async function parentPutRoute(req, env, me, now) {
+  const b = await readJson(req);
+  const items = b?.items;
+  if (!Array.isArray(items) || items.length > PARENT_MAX_ITEMS) throw bad();
+  /** @type {Map<string, {pid: string, data: string, updatedAt: number}>} */
+  const byPid = new Map();
+  for (const it of items) {
+    const { pid, data, updatedAt } = it ?? {};
+    if (typeof pid !== 'string' || pid.length !== 22 || !B64URL.test(pid)) throw bad();
+    if (typeof data !== 'string' || !data.length || data.length > PARENT_MAX_DATA) throw bad();
+    if (!Number.isSafeInteger(updatedAt) || updatedAt <= 0 || updatedAt > now + MAX_FUTURE) throw bad();
+    const prev = byPid.get(pid);
+    if (!prev || updatedAt > prev.updatedAt) byPid.set(pid, { pid, data, updatedAt });
+  }
+  const list = [...byPid.values()];
+  /** @type {Map<string, {group_id: string, updated_at: number}>} */
+  const stored = new Map();
+  for (let i = 0; i < list.length; i += D1_MAX_PARAMS) {
+    const part = list.slice(i, i + D1_MAX_PARAMS);
+    const { results } = await env.DB.prepare(
+      `SELECT pid, group_id, updated_at FROM parent WHERE pid IN (${part.map(() => '?').join(',')})`,
+    )
+      .bind(...part.map((r) => r.pid))
+      .all();
+    for (const s of results) stored.set(s.pid, s);
+  }
+  const refused = list.filter((r) => stored.get(r.pid) && stored.get(r.pid).group_id !== me.group_id).map((r) => r.pid);
+  const fresh = list.filter((r) => {
+    const old = stored.get(r.pid);
+    return !old || (old.group_id === me.group_id && r.updatedAt > old.updated_at);
+  });
+  if (!fresh.length) return json({ accepted: 0, refused });
+  const budget = deviceRowsLeft(me.id, now);
+  if (fresh.length > budget.left) throw new HttpError(429, 'rate_limited', budget.retryAfter);
+
+  // The conflict guard repeats the ownership and age checks, so a racing upload still cannot take another group's row.
+  const guard = ` ON CONFLICT (pid) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
+     WHERE parent.group_id = excluded.group_id AND excluded.updated_at > parent.updated_at`;
+  const per = 29; // 1 shared + 3 per row = 88 parameters
+  const stmts = [];
+  for (let i = 0; i < fresh.length; i += per) {
+    const part = fresh.slice(i, i + per);
+    const args = [me.group_id];
+    const values = part.map((r, j) => {
+      args.push(r.pid, r.data, r.updatedAt);
+      return `(?${2 + j * 3}, ?1, ?${3 + j * 3}, ?${4 + j * 3})`;
+    });
+    stmts.push(env.DB.prepare(`INSERT INTO parent (pid, group_id, data, updated_at) VALUES ${values.join(', ')}${guard}`).bind(...args));
+  }
+  const out = await env.DB.batch(stmts);
+  let accepted = 0;
+  for (const o of out) accepted += o.meta.changes;
+  chargeDeviceRows(me.id, accepted);
+  return json({ accepted, refused });
+}
+
+/** GET /v1/parent/:pid: public, rate limited per IP. @param {Request} req @param {any} env @param {string} pid @param {number} now */
+async function parentGetRoute(req, env, pid, now) {
+  parentLimit(clientIp(req), now);
+  const r = await env.DB.prepare('SELECT data, updated_at FROM parent WHERE pid = ?').bind(pid).first();
+  if (!r) return json({ error: 'not_found' }, 404);
+  return json({ data: r.data, updatedAt: r.updated_at });
+}
+
 /** @param {URL} url @param {any} env @param {Me} me */
 async function pullRoute(url, env, me) {
   const sinceS = url.searchParams.get('since') ?? '0';
@@ -627,10 +713,16 @@ export async function handle(request, env) {
     if (method === 'POST' && path === '/v1/groups') return await createGroupRoute(request, env, now);
     if (method === 'POST' && path === '/v1/join') return await joinRoute(request, env, now);
 
+    const par = /^\/v1\/parent\/([A-Za-z0-9_-]{22})$/.exec(path);
+    if (method === 'GET' && (par || /^\/v1\/parent\/[^/]*$/.test(path))) {
+      if (!par) return json({ error: 'not_found' }, 404);
+      return await parentGetRoute(request, env, par[1], now);
+    }
+
     const dev = /^\/v1\/devices\/([A-Za-z0-9_-]{1,64})$/.exec(path);
     const known =
       dev ||
-      ['/v1/invites', '/v1/recovery', '/v1/devices', '/v1/groups/me', '/v1/push', '/v1/pull'].includes(path);
+      ['/v1/invites', '/v1/recovery', '/v1/devices', '/v1/groups/me', '/v1/push', '/v1/pull', '/v1/parent'].includes(path);
     if (!known) return json({ error: 'not_found' }, 404);
 
     const me = await auth(request, env, now);
@@ -639,6 +731,7 @@ export async function handle(request, env) {
     if (method === 'GET' && path === '/v1/devices') return await listDevices(env, me);
     if (method === 'DELETE' && path === '/v1/groups/me') return await deleteGroup(env, me, now);
     if (method === 'POST' && path === '/v1/push') return await pushRoute(request, env, me, now);
+    if (method === 'PUT' && path === '/v1/parent') return await parentPutRoute(request, env, me, now);
     if (method === 'GET' && path === '/v1/pull') return await pullRoute(url, env, me);
     if (dev && method === 'DELETE') {
       if (dev[1] === 'me') return await removeDevice(env, me, me.id);
@@ -668,11 +761,12 @@ export async function handle(request, env) {
 export async function cleanup(env) {
   const now = nowOf(env);
   const where = '(has_data = 0 AND created_at < ?) OR updated_at < ?';
+  const drop = dropGroupStmts(env, where, [now - EMPTY_GROUP_TTL, now - IDLE_GROUP_TTL], now);
   const out = await env.DB.batch([
-    ...dropGroupStmts(env, where, [now - EMPTY_GROUP_TTL, now - IDLE_GROUP_TTL], now),
+    ...drop,
     env.DB.prepare('DELETE FROM invites WHERE expires_at < ?').bind(now - DAY),
     env.DB.prepare('DELETE FROM rate WHERE until < ?').bind(now),
     env.DB.prepare('DELETE FROM devices WHERE removed = 2 AND last_seen < ?').bind(now - ORPHAN_DEVICE_TTL),
   ]);
-  return { groups: out[3].meta.changes };
+  return { groups: out[drop.length - 1].meta.changes };
 }

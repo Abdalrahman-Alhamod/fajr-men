@@ -720,3 +720,134 @@ test('caps: PATCH to scanner needs the target to have said roles; caps follow th
   const last = await call(env, 'PATCH', `/v1/devices/${g.deviceId}`, { token: g.token, body: { role: 'scanner' } });
   assert.deepEqual([last.status, last.json], [409, { error: 'last_main' }]);
 });
+
+// ---- v1.6.0 parent snapshots ----
+
+const pidOf = (n) => String(n).padStart(22, 'p').replace(/[^A-Za-z0-9_-]/g, 'q');
+const pitem = (n, updatedAt, data = 'AAAA') => ({ pid: pidOf(n), data, updatedAt });
+
+test('parent: PUT needs a device token; any role may publish; GET needs none', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const m = await member(env, g);
+  const body = { items: [pitem(1, 10)] };
+  assert.equal((await call(env, 'PUT', '/v1/parent', { body })).status, 401);
+  assert.equal((await call(env, 'PUT', '/v1/parent', { body, token: 'nope' })).status, 401);
+  const r = await call(env, 'PUT', '/v1/parent', { body, token: m.token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { accepted: 1, refused: [] });
+  const sc = await join(env, g.group, (await call(env, 'POST', '/v1/invites', { token: g.token, body: { role: 'scanner' } })).json.secret);
+  assert.equal(sc.status, 200);
+  assert.equal((await call(env, 'PUT', '/v1/parent', { body: { items: [pitem(2, 10)] }, token: sc.json.token })).status, 200);
+  const got = await call(env, 'GET', `/v1/parent/${pidOf(1)}`, { ip: '10.7.7.7' });
+  assert.equal(got.status, 200);
+  assert.deepEqual(got.json, { data: 'AAAA', updatedAt: 10 });
+  assert.equal(got.headers.get('cache-control'), 'no-store');
+  assert.equal(got.headers.get('access-control-allow-origin'), '*');
+});
+
+test('parent: validation and the 100-item cap', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const put = (items) => call(env, 'PUT', '/v1/parent', { token: g.token, body: { items } });
+  assert.equal((await put(Array.from({ length: 101 }, (_, i) => pitem(i, 10)))).status, 422);
+  assert.equal((await put(Array.from({ length: 100 }, (_, i) => pitem(i, 10)))).json.accepted, 100);
+  assert.equal((await call(env, 'PUT', '/v1/parent', { token: g.token, body: [] })).status, 422);
+  assert.equal((await put([{ pid: 'short', data: 'x', updatedAt: 10 }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1) + '!', data: 'x', updatedAt: 10 }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 5, updatedAt: 10 }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: '', updatedAt: 10 }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 'x'.repeat(20001), updatedAt: 10 }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 'x'.repeat(20000), updatedAt: 11 }])).status, 200);
+  assert.equal((await put([{ pid: pidOf(1), data: 'x', updatedAt: 1.5 }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 'x', updatedAt: 0 }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 'x', updatedAt: T0 + 400 * DAY }])).status, 422);
+});
+
+test('parent: newer wins, an older or equal upload is ignored', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const put = (items) => call(env, 'PUT', '/v1/parent', { token: g.token, body: { items } });
+  const get = async () => (await call(env, 'GET', `/v1/parent/${pidOf(1)}`)).json;
+  await put([pitem(1, 10, 'one')]);
+  assert.equal((await put([pitem(1, 10, 'same')])).json.accepted, 0);
+  assert.equal((await put([pitem(1, 5, 'old')])).json.accepted, 0);
+  assert.deepEqual(await get(), { data: 'one', updatedAt: 10 });
+  assert.equal((await put([pitem(1, 20, 'two')])).json.accepted, 1);
+  assert.deepEqual(await get(), { data: 'two', updatedAt: 20 });
+  // a duplicate pid in one call keeps the newest
+  assert.equal((await put([pitem(1, 30, 'a'), pitem(1, 40, 'b')])).json.accepted, 1);
+  assert.deepEqual(await get(), { data: 'b', updatedAt: 40 });
+});
+
+test('parent: another group\'s pid is refused and never overwritten', { skip }, async () => {
+  const env = await setup();
+  const a = await createGroup(env);
+  const b = await createGroup(env);
+  await call(env, 'PUT', '/v1/parent', { token: a.token, body: { items: [pitem(1, 10, 'mine')] } });
+  const r = await call(env, 'PUT', '/v1/parent', { token: b.token, body: { items: [pitem(1, 99, 'theirs'), pitem(2, 99, 'ok')] } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { accepted: 1, refused: [pidOf(1)] });
+  assert.deepEqual((await call(env, 'GET', `/v1/parent/${pidOf(1)}`)).json, { data: 'mine', updatedAt: 10 });
+  assert.equal((await env.DB.prepare('SELECT group_id FROM parent WHERE pid = ?').bind(pidOf(1)).first('group_id')), a.group);
+  assert.deepEqual((await call(env, 'GET', `/v1/parent/${pidOf(2)}`)).json, { data: 'ok', updatedAt: 99 });
+});
+
+test('parent: GET 404 for unknown or malformed pid, no-store and CORS on it too', { skip }, async () => {
+  const env = await setup();
+  for (const p of [pidOf(9), 'x', 'a'.repeat(23)]) {
+    const r = await call(env, 'GET', `/v1/parent/${p}`);
+    assert.equal(r.status, 404, p);
+    assert.deepEqual(r.json, { error: 'not_found' });
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  }
+});
+
+test('parent: GET is rate limited per IP in memory, with Retry-After; no D1 write', { skip }, async () => {
+  const env = await setup();
+  const ip = '10.55.0.1';
+  for (let i = 0; i < 60; i++) assert.equal((await call(env, 'GET', `/v1/parent/${pidOf(9)}`, { ip })).status, 404);
+  const r = await call(env, 'GET', `/v1/parent/${pidOf(9)}`, { ip });
+  assert.equal(r.status, 429);
+  assert.deepEqual(r.json, { error: 'rate_limited' });
+  assert.ok(Number(r.headers.get('retry-after')) >= 1);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal((await call(env, 'GET', `/v1/parent/${pidOf(9)}`, { ip: '10.55.0.2' })).status, 404);
+  assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM rate').first('n'), 0);
+  env.NOW = T0 + 61_000;
+  assert.equal((await call(env, 'GET', `/v1/parent/${pidOf(9)}`, { ip })).status, 404);
+});
+
+test('parent: PUT counts against the rows-written budget', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  let n = 0;
+  const batch = () => Array.from({ length: 100 }, () => pitem(++n, 10));
+  for (let i = 0; i < 50; i++) assert.equal((await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: batch() } })).status, 200);
+  const r = await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: batch() } });
+  assert.equal(r.status, 429);
+  assert.ok(Number(r.headers.get('retry-after')) >= 1);
+});
+
+test('parent: group deletion and cleanup remove the parent rows', { skip }, async () => {
+  const env = await setup();
+  const g = await createGroup(env);
+  const keep = await createGroup(env);
+  await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: [pitem(1, 10), pitem(2, 10)] } });
+  await call(env, 'PUT', '/v1/parent', { token: keep.token, body: { items: [pitem(3, 10)] } });
+  assert.equal((await call(env, 'DELETE', '/v1/groups/me', { token: g.token })).status, 200);
+  assert.equal((await call(env, 'GET', `/v1/parent/${pidOf(1)}`)).status, 404);
+  assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM parent').first('n'), 1);
+  // idle group purge
+  await env.DB.prepare('UPDATE groups SET created_at = ?, updated_at = ? WHERE id = ?').bind(T0 - 600 * DAY, T0 - 550 * DAY, keep.group).run();
+  assert.deepEqual(await cleanup(env), { groups: 1 });
+  assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM parent').first('n'), 0);
+});
+
+test('parent: the migration file creates the same table', { skip }, async () => {
+  const DB = createD1();
+  await DB.exec(readFileSync(new URL('../../server/migrations/0003_parent.sql', import.meta.url), 'utf8'));
+  await DB.exec(readFileSync(new URL('../../server/migrations/0003_parent.sql', import.meta.url), 'utf8'));
+  assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM parent').first('n'), 0);
+});

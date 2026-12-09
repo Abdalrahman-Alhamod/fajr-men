@@ -51,3 +51,12 @@ CREATE TABLE IF NOT EXISTS rate (
   n     INTEGER NOT NULL,
   until INTEGER NOT NULL
 );
+
+-- Encrypted parent-page snapshots, one row per student. The server cannot read them; GET /v1/parent/:pid is public.
+CREATE TABLE IF NOT EXISTS parent (
+  pid        TEXT PRIMARY KEY,
+  group_id   TEXT NOT NULL,
+  data       TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS parent_group ON parent (group_id);
