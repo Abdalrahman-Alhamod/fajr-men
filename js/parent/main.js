@@ -81,14 +81,21 @@ function mark(st) {
  * @property {number} [timeout]     ms before a request counts as failed
  */
 
+/** The latest boot per root: a load overtaken by a newer one (a hashchange to another child) never renders. */
+const generations = new WeakMap();
+
 /**
  * Show the page for a link. Resolves with the state shown last: 'snapshot', 'cached' (the server was not reachable
- * or busy), 'no-data', 'invalid' or 'offline'.
+ * or busy), 'no-data', 'invalid' or 'offline'; 'stale' when a newer boot on the same root took over meanwhile (this
+ * one then shows and stores nothing more).
  * @param {BootOpts} [opts]
- * @returns {Promise<'snapshot'|'cached'|'no-data'|'invalid'|'offline'>}
+ * @returns {Promise<'snapshot'|'cached'|'no-data'|'invalid'|'offline'|'stale'>}
  */
 export async function boot(opts = {}) {
   const root = opts.root || /** @type {HTMLElement} */ (document.getElementById('app'));
+  const gen = (generations.get(root) || 0) + 1;
+  generations.set(root, gen);
+  const stale = () => generations.get(root) !== gen;
   const href = opts.href ?? location.href;
   const now = opts.now || (() => Date.now());
   const storage = opts.storage !== undefined ? opts.storage : safeStorage();
@@ -100,6 +107,7 @@ export async function boot(opts = {}) {
 
   const key = CACHE_PREFIX + link.pid;
   const cached = await readCache(storage, key, link.pkey);
+  if (stale()) return 'stale';
   if (cached) showSnapshot(root, cached.snap, now());
   else showState(root, 'loading', TEXT.loading);
 
@@ -109,6 +117,7 @@ export async function boot(opts = {}) {
   } catch (_) {
     res = null;
   }
+  if (stale()) return 'stale';
   if (res && res.status === 404) {
     // Nothing stored: not published yet, or (when this phone had seen it) the group is gone.
     if (cached) { drop(storage, key); return showState(root, 'invalid', TEXT.invalid); }
@@ -116,6 +125,7 @@ export async function boot(opts = {}) {
   }
   let body = null;
   if (res && res.ok) { try { body = await res.json(); } catch (_) { body = null; } }
+  if (stale()) return 'stale';
   if (!body || typeof body.data !== 'string') {
     // Offline, timed out, rate limited, a server error: the cached snapshot stays, else offer a retry.
     if (cached) return 'cached';
@@ -127,9 +137,11 @@ export async function boot(opts = {}) {
     snap = await decryptSnapshot(link.pkey, body.data);
     if (!isSnapshot(snap)) throw new Error('shape');
   } catch (_) {
+    if (stale()) return 'stale';
     drop(storage, key);
     return showState(root, 'invalid', TEXT.invalid);
   }
+  if (stale()) return 'stale';
   const updatedAt = Number(body.updatedAt) || 0;
   if (cached && cached.updatedAt > updatedAt) return 'snapshot'; // an older copy (another server replica): keep ours
   try { storage?.setItem(key, JSON.stringify({ data: body.data, updatedAt })); } catch (_) { /* full or private mode */ }

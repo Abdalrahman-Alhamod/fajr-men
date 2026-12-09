@@ -403,6 +403,36 @@ test('parent page: offline shows the cached snapshot with its age; nothing cache
   } finally { p.done(); }
 });
 
+test('parent page: a newer boot (hashchange) wins over a slower earlier one on the same root', async () => {
+  const keyA = newKey(), keyB = newKey();
+  const pidB = b64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  const snapA = sampleSnapshot();
+  const snapB = { ...sampleSnapshot(), name: 'بلال سعيد' };
+  const dataA = await encryptSnapshot(keyA, snapA), dataB = await encryptSnapshot(keyB, snapB);
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const root = document.createElement('div');
+  document.body.append(root);
+  try {
+    const first = boot({ root, href: `https://example.org/parent.html#${PID}.${keyA}`, storage: memoryStorage(),
+      fetch: async () => { await held; return answer(200, { data: dataA, updatedAt: 1 }); } });
+    await new Promise((r) => setTimeout(r, 0));
+    const second = await boot({ root, href: `https://example.org/parent.html#${pidB}.${keyB}`, storage: memoryStorage(),
+      fetch: async () => answer(200, { data: dataB, updatedAt: 1 }) });
+    assertEqual(second, 'snapshot');
+    release();
+    assertEqual(await first, 'stale', 'the earlier load knows it is stale');
+    assertEqual(root.querySelector('.pp-name').textContent, 'بلال سعيد', 'the newer link stays on screen');
+    // A stale offline answer does not replace it either.
+    const third = boot({ root, href: `https://example.org/parent.html#${PID}.${keyA}`, storage: memoryStorage(),
+      fetch: () => new Promise(() => {}), timeout: 40 });
+    const fourth = await boot({ root, href: `https://example.org/parent.html#${pidB}.${keyB}`, storage: memoryStorage(),
+      fetch: async () => answer(200, { data: dataB, updatedAt: 1 }) });
+    assertEqual([fourth, await third], ['snapshot', 'stale']);
+    assertEqual(root.querySelector('.pp-name')?.textContent, 'بلال سعيد', 'no retry screen over it');
+  } finally { root.remove(); }
+});
+
 test('parent page: the real parent.html loads only its own modules and renders a served snapshot', async () => {
   const pkey = newKey();
   const pid = b64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
