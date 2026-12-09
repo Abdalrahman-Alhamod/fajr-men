@@ -13,7 +13,8 @@
 //  flows — add a student with a photo, manual attendance updating scan/today/honor/reports, delete, theme
 //          switch, backup export → reset → merge restore → replace restore.
 //  qr    — the size picker (recommended size first, «مقاسات أخرى», a custom size refused and accepted; 390/1280,
-//          light/dark screenshots), then QR card export for the layouts std-p, md-p, wide-l, std-l and stickers
+//          light/dark screenshots), a print preview of std-p, std-l, lg-p and a custom size and the back side on a
+//          mixed sheet (screen and printed page screenshots, cards on their turned/mirrored slots), then QR card export for the layouts std-p, md-p, wide-l, std-l and stickers
 //          × {all, one halaqa, no halaqa,
 //          3 hand-picked through the selection sheet, single ?id}: DOM sheets/counts/no name-QR overlap, every
 //          card SVG and the print-emulated screenshot decode; the real printed PDF has ceil(n/perPage) A4 pages,
@@ -65,6 +66,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
+import { chooseLayout as pickLayout } from './picker.mjs';
 
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir(), 'verify-ui-'));
@@ -590,30 +592,9 @@ async function cardsReady(b) {
 // The layouts the QR phases print: the four old ones (as their new values) and the stickers.
 const QR_LAYOUTS = ['std-p', 'md-p', 'wide-l', 'std-l', 'stickers'];
 
-/**
- * Pick a layout value through the size picker like a user: «مقاسات أخرى» opened when needed, the size, then the
- * orientation; a custom size is typed (inside opening = printed + 2 mm) and committed with a change event.
- */
+/** Pick a layout value through the size picker like a user (tests/e2e/picker.mjs, real CDP taps and typing). */
 async function chooseLayout(b, layout) {
-  const L = (await import('../../js/core/card-layouts.js')).layoutOf(layout);
-  const now = () => b.evaluate(`document.querySelector('#view .cards-page')?.dataset.layout`);
-  if (await now() !== L.key) {
-    const more = '#view [data-sizes-more]';
-    if (L.preset !== 'std' && await b.evaluate(`document.querySelector('${more}').getAttribute('aria-expanded') !== 'true'`)) await b.click(more);
-    await b.click(`#view [data-size="${L.preset}"]`);
-    if (L.preset === 'custom') {
-      for (const [attr, mm] of [['data-custom-w', L.cardW + 2], ['data-custom-h', L.cardH + 2]]) {
-        await b.type(`#view [${attr}]`, String(Math.round(mm * 10) / 10));
-        await b.evaluate(`document.querySelector('#view [${attr}]').dispatchEvent(new Event('change', { bubbles: true })), true`);
-      }
-    } else if (L.preset !== 'stickers' && await b.evaluate(`document.querySelector('#view [data-orient="${L.orient}"]').getAttribute('aria-pressed') !== 'true'`)) {
-      await cardsReady(b);
-      await b.click(`#view [data-orient="${L.orient}"]`);
-    }
-  }
-  await cardsReady(b);
-  const got = await now();
-  if (got !== L.key) throw new Error(`chooseLayout: wanted ${L.key}, the page shows ${got}`);
+  await pickLayout({ evaluate: (e) => b.evaluate(e), click: (sel) => b.click(sel), type: (sel, t) => b.type(sel, t), ready: () => cardsReady(b) }, layout);
 }
 
 /** Hand-pick `ids` through the real selection sheet (search box + checkboxes). */
@@ -662,7 +643,7 @@ async function verifyPdf(b, { tag, file, layout, single, expected, perPage, pdfO
     const img = tools.decodePng(readFileSync(join(dir, f)));
     let k = 0;
     for (const s of slots) {
-      const res = tools.decodeQr(img, { x: s.x * PX_PER_MM, y: s.y * PX_PER_MM, w: s.w * PX_PER_MM, h: s.h * PX_PER_MM });
+      const res = tools.decodeSlot(img, { x: s.x * PX_PER_MM, y: s.y * PX_PER_MM, w: s.w * PX_PER_MM, h: s.h * PX_PER_MM, rot: s.rot });
       if (!res) continue;
       k++;
       all.push(res.data);
@@ -765,6 +746,77 @@ async function qrPicker(dir) {
   } finally { await b.close(); }
 }
 
+/**
+ * A print preview per orientation and size (std-p, std-l, lg-p and a custom 90×110 mm size), then the back side
+ * on a mixed sheet (std-p: upright strips and turned strips): each first sheet on screen (qr/preview-<layout>.png)
+ * and the first printed page rasterized (qr/preview-<layout>-print.png; the back is printed page 2). Checks the
+ * cards per sheet, the turned cards, and that each back sits behind its card (mirrored for the long-edge flip).
+ */
+async function qrPreviews(dir, { pdfOk, layouts }) {
+  const b = await launch();
+  const name = (v) => v.replace(/[^\w-]+/g, '-');
+  const sheetShot = async (selector, file) => {
+    await b.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' }), true`);
+    await sleep(250);
+    const r = await b.evaluate(`(() => { const x = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: x.left, y: x.top, width: x.width, height: x.height }; })()`);
+    const shot = await b.send('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } });
+    writeFileSync(file, Buffer.from(shot.data, 'base64'));
+  };
+  const printPage = (file, page) => {
+    if (!pdfOk) return;
+    spawnSync(PDFTOPPM, ['-png', '-r', '110', '-f', String(page), '-l', String(page), '-singlefile', file, file.replace(/\.pdf$/, '-print')]);
+  };
+  // Cards of the first sheet (front or back) in mm of the sheet: their drawn box and whether they are turned.
+  const cardsOf = (sheetSel) => b.evaluate(`(() => {
+    const sheet = document.querySelector(${JSON.stringify(sheetSel)}); const g = sheet.getBoundingClientRect(); const k = g.width / 210;
+    return [...sheet.querySelectorAll('.qr-card')].map((c) => { const r = c.getBoundingClientRect();
+      return { x: (r.left - g.left) / k, y: (r.top - g.top) / k, w: r.width / k, h: r.height / k, turned: /rotate/.test(c.style.transform) }; });
+  })()`);
+  const near = (a, s) => ['x', 'y', 'w', 'h'].every((p) => Math.abs(a[p] - s[p]) <= 0.6);
+  try {
+    await b.viewport(820, 1300);
+    await b.goto(SEED_ROUTE('#/cards'));
+    await b.settled();
+    await cardsReady(b);
+    for (const layout of ['std-p', 'std-l', 'lg-p', 'custom:90x110']) {
+      const tag = `qr preview[${layout}]`;
+      await chooseLayout(b, layout);
+      const slots = layouts.cardSlots(layout);
+      const cards = await cardsOf('#view .card-sheet:not(.is-back)');
+      check(`${tag}: the first sheet holds ${slots.length} cards, ${slots.filter((x) => x.rot).length} of them turned, each on its slot`,
+        cards.length === slots.length && cards.every((c, i) => c.turned === !!slots[i].rot && near(c, slots[i])), JSON.stringify(cards.map((c) => [+c.x.toFixed(1), +c.y.toFixed(1), c.turned])));
+      await sheetShot('#view .sheet-frame', join(dir, `preview-${name(layout)}.png`));
+      const file = join(dir, `preview-${name(layout)}.pdf`);
+      writeFileSync(file, Buffer.from((await b.send('Page.printToPDF', { preferCSSPageSize: true, printBackground: false })).data, 'base64'));
+      printPage(file, 1);
+    }
+    // the back side: contact links set, «طباعة الوجه الخلفي» on, the standard portrait size (a mixed sheet)
+    await b.evaluate(saveSettingsJs({ socialLinks: { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men', facebook: 'facebook.com/fajr.men', phone: '+966501234567' }, cardBack: true, cardLayout: 'std-p' }));
+    await b.hash('#/students');
+    await b.hash('#/cards');
+    await cardsReady(b);
+    const tag = 'qr preview[std-p back]';
+    const slots = layouts.cardSlots('std-p');
+    const fronts = await b.evaluate(`document.querySelectorAll('#view .card-sheet:not(.is-back)').length`);
+    const backs = await b.evaluate(`document.querySelectorAll('#view .card-sheet.is-back').length`);
+    check(`${tag}: one back sheet after each front sheet`, fronts === 3 && backs === 3
+      && await b.evaluate(`[...document.querySelectorAll('#view .sheet-frame')].every((f, i) => f.classList.contains('is-back-frame') === (i % 2 === 1))`), `fronts=${fronts} backs=${backs}`);
+    const back = await cardsOf('#view .card-sheet.is-back');
+    check(`${tag}: a back behind every card of the mixed sheet (mirrored, the turned ones turned)`, slots.some((x) => x.rot) && slots.some((x) => !x.rot)
+      && back.length === slots.length && back.every((c, i) => c.turned === !!slots[i].rot && near(c, { ...slots[i], x: 210 - slots[i].x - slots[i].w })), JSON.stringify(back.map((c) => [+c.x.toFixed(1), +c.y.toFixed(1), c.turned])));
+    await sheetShot('#view .is-back-frame', join(dir, 'preview-std-p-back.png'));
+    const file = join(dir, 'preview-std-p-back.pdf');
+    const pdf = Buffer.from((await b.send('Page.printToPDF', { preferCSSPageSize: true, printBackground: false })).data, 'base64');
+    writeFileSync(file, pdf);
+    check(`${tag}: the printout has 6 pages (front, back, ...)`, pdfPageCount(pdf) === 6, `pages=${pdfPageCount(pdf)}`);
+    printPage(file, 2);
+    await b.evaluate(saveSettingsJs({ cardBack: false }));
+    check('qr preview: no page JS errors', !b.errors.length, b.errors.join(' | '));
+  } catch (err) {
+    check('qr preview: completed without exception', false, String(err?.stack || err));
+  } finally { await b.close(); }
+}
+
 async function phaseQr() {
   const dir = join(outDir, 'qr');
   mkdirSync(dir, { recursive: true });
@@ -772,6 +824,7 @@ async function phaseQr() {
   const pdfOk = havePdftoppm();
   const tools = await import('./qr-tools.mjs');
   const layouts = await import('../../js/core/card-layouts.js');
+  await qrPreviews(dir, { pdfOk, layouts });
   const summary = [];
   let students = [];
   let b = await launch();

@@ -2,6 +2,8 @@
 //   decodePng(buf)            → {width, height, data: RGBA Uint8ClampedArray} (8-bit, non-interlaced; via node:zlib)
 //   jsQR                      → the vendored decoder (vendor/jsQR.js, UMD) loaded into a vm context
 //   decodeQr(img, rect?)      → payload string | null (+ .location in mm-agnostic px) for a crop
+//   rotate(img, deg)          → the image turned by a multiple of 90° clockwise
+//   decodeSlot(img, slot)     → decodeQr of a card slot {x, y, w, h, rot} (px), turned back upright when rot ≠ 0
 //   halfSize(img)             → 2×2 box-filtered downscale (a phone re-sharing the image)
 //   readZip(buf)              → [{name, method, flags, crc, data}] by walking the central directory (store only)
 import { readFileSync } from 'node:fs';
@@ -81,6 +83,31 @@ export function crop(img, r) {
   const data = new Uint8ClampedArray(w * hgt * 4);
   for (let y = 0; y < hgt; y++) data.set(img.data.subarray(((y0 + y) * img.width + x0) * 4, ((y0 + y) * img.width + x1) * 4), y * w * 4);
   return { width: w, height: hgt, data };
+}
+
+/** An RGBA image turned by a multiple of 90 degrees clockwise (any other angle is taken as 0). */
+export function rotate(img, deg) {
+  const q = ((Math.round(deg / 90) % 4) + 4) % 4;
+  if (!q) return img;
+  const { width: w, height: hgt } = img;
+  const W = q === 2 ? w : hgt, H = q === 2 ? hgt : w;
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < hgt; y++) {
+    for (let x = 0; x < w; x++) {
+      const [X, Y] = q === 1 ? [hgt - 1 - y, x] : q === 2 ? [w - 1 - x, hgt - 1 - y] : [y, w - 1 - x];
+      data.set(img.data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4), (Y * W + X) * 4);
+    }
+  }
+  return { width: W, height: H, data };
+}
+
+/**
+ * Decode one card slot {x, y, w, h, rot} (px) of a page: the crop is turned back upright first when the card
+ * was turned on the sheet (`rot` degrees), so the decoder sees the card the way it is read once cut.
+ */
+export function decodeSlot(img, slot) {
+  const c = crop(img, slot);
+  return slot.rot ? decodeQr(rotate(c, -slot.rot)) : decodeQr(c);
 }
 
 /** jsQR like the app's scanner (dontInvert). Returns {data, location} or null. */

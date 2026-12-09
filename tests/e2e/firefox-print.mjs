@@ -1,11 +1,14 @@
 // Dev tool: prints the QR cards page with headless Firefox (WebDriver BiDi browsingContext.print, A4, margins 0)
-// for each layout and decodes every card slot of the rasterized PDF like verify-ui does (Chromium-independent
-// check of the print layout). Usage: node tests/e2e/firefox-print.mjs [baseUrl] [outDir]. Needs firefox + poppler.
+// for every preset × orientation, the stickers and one custom size (chosen through the size picker), and decodes
+// every card slot of the rasterized PDF like verify-ui does, turned slots turned back upright (Chromium-independent
+// check of the print layout): ⌈25 / perPage⌉ pages, 25 unique QRs, the smallest QR ≥ the layout's minSymbolMm.
+// Usage: node tests/e2e/firefox-print.mjs [baseUrl] [outDir]. Needs firefox + poppler.
 // Prints FIREFOX-PRINT:PASS / FAIL.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { chooseLayout } from './picker.mjs';
 const tools = await import('./qr-tools.mjs');
 const layouts = await import('../../js/core/card-layouts.js');
 const base = (process.argv[2] || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
@@ -32,32 +35,45 @@ try {
   await send('browsingContext.navigate', { context: ctx, url: `${base}?seed=1#/cards`, wait: 'complete' });
   await sleep(4000);
   const k = 200 / 25.4;
-  // TODO(Task 6): the five layout buttons ([data-layout], LAYOUT_KEYS) are gone; drive the size picker instead
-  // ([data-size], [data-orient], [data-custom-w|h], see js/views/cards.js) over every preset × orientation and one
-  // custom size, with perPage() for the page count. Until then this script fails loudly here.
-  if (!layouts.LAYOUT_KEYS) throw new Error('not updated for the size picker yet (TODO Task 6)');
-  for (const L of layouts.LAYOUT_KEYS) {
-    await ev(`document.querySelector('[data-layout="${L}"]').click(); true`);
-    await sleep(2000);
-    const busy = await ev(`String(!!document.querySelector('.card-sheets[aria-busy]'))`);
+  const driver = {
+    evaluate: async (expr) => (await ev(expr)).value,
+    click: (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).click(), true`),
+    type: (sel, text) => ev(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.focus(); el.value = ${JSON.stringify(text)};
+      el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`),
+    ready: async () => {
+      for (let i = 0; i < 300; i++) {
+        if ((await ev(`String(!!document.querySelector('#view .cards-toolbar') && !document.querySelector('#view .card-sheets[aria-busy="true"]'))`)).value === 'true') break;
+        await sleep(100);
+      }
+      await ev('document.fonts.ready.then(() => true)');
+      await sleep(300);
+    },
+  };
+  // every preset in both orientations, the stickers, and one custom size (a 92 × 112 mm holder opening)
+  for (const L of [...layouts.PRESET_VALUES, 'custom:90x110']) {
+    await chooseLayout(driver, L);
+    const name = L.replace(/[^\w-]+/g, '-');
     const r = await send('browsingContext.print', { context: ctx, background: false, margin: { top: 0, bottom: 0, left: 0, right: 0 }, page: { width: 21, height: 29.7 }, shrinkToFit: false });
-    const pdf = join(out, `ff-${L}.pdf`);
+    const pdf = join(out, `ff-${name}.pdf`);
     writeFileSync(pdf, Buffer.from(r.data, 'base64'));
-    spawnSync(PDFTOPPM, ['-png', '-r', '200', pdf, join(out, `ff-${L}`)]);
-    const pngs = readdirSync(out).filter((f) => f.startsWith(`ff-${L}-`) && f.endsWith('.png')).sort();
-    const per = layouts.layoutOf(L).cols * layouts.layoutOf(L).rows;
+    spawnSync(PDFTOPPM, ['-png', '-r', '200', pdf, join(out, `ff-${name}`)]);
+    const pngs = readdirSync(out).filter((f) => f.startsWith(`ff-${name}-`) && f.endsWith('.png')).sort();
+    const per = layouts.perPage(L);
+    const slots = layouts.cardSlots(L);
+    const want = Math.ceil(25 / per);
     const got = []; let minMm = Infinity;
     for (const f of pngs) {
       const img = tools.decodePng(readFileSync(join(out, f)));
-      for (const s of layouts.cardSlots(L)) {
-        const d = tools.decodeQr(img, { x: s.x * k, y: s.y * k, w: s.w * k, h: s.h * k });
+      for (const s of slots) {
+        const d = tools.decodeSlot(img, { x: s.x * k, y: s.y * k, w: s.w * k, h: s.h * k, rot: s.rot });
         if (d) { got.push(d.data); minMm = Math.min(minMm, tools.symbolPx(d.location) / k); }
       }
     }
     const pages = spawnSync('pdfinfo', [pdf], { encoding: 'utf8' }).stdout.match(/Pages:\s+(\d+)/)?.[1];
-    const ok = Number(pages) === Math.ceil(25 / per) && got.length === 25 && new Set(got).size === 25 && minMm >= (layouts.layoutOf(L).minSymbolMm || 25);
+    const minWant = layouts.layoutOf(L).minSymbolMm;
+    const ok = Number(pages) === want && pngs.length === want && got.length === 25 && new Set(got).size === 25 && minMm >= minWant;
     if (!ok) failed++;
-    console.log(`${ok ? 'PASS' : 'FAIL'} firefox ${L}: busy=${busy.value} pages=${pages} (want ${Math.ceil(25 / per)}) decoded=${got.length} unique=${new Set(got).size} minQR=${minMm.toFixed(1)}mm`);
+    console.log(`${ok ? 'PASS' : 'FAIL'} firefox ${L}: ${per}/page, turned ${slots.filter((s) => s.rot).length} pages=${pages} (want ${want}) decoded=${got.length} unique=${new Set(got).size} minQR=${minMm.toFixed(1)}mm (want ≥ ${minWant})`);
   }
 } catch (err) { failed++; console.log('FAIL firefox: ' + err.message); }
 finally { try { await send('session.end'); } catch {} ff.kill(); }
