@@ -46,7 +46,7 @@ const DAY = 24 * HOUR;
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Fajr-Caps',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
   'Access-Control-Expose-Headers': 'Retry-After',
   'Access-Control-Max-Age': '86400',
 };
@@ -225,8 +225,9 @@ function chargeDeviceRows(id, rows) {
 }
 
 // ---- Client capabilities ----
-// A client says what it understands: `X-Fajr-Caps` on every authenticated request (comma-separated) and `caps` in the
-// join body. `roles`: it knows the scanner role (v1.5 and later); a device without it is never made a scanner
+// A client says what it understands: the `caps` query parameter on every authenticated request (comma-separated) and
+// `caps` in the join body. Not a custom header: that would need a CORS preflight allowance, so a newer app would fail
+// every call against a Worker that predates it; an unknown query parameter is simply ignored. `roles`: it knows the scanner role (v1.5 and later); a device without it is never made a scanner
 // (409 update_required), because an older app would push edits the server must refuse and stop syncing.
 
 const CAP = /^[a-z0-9_-]{1,20}$/;
@@ -267,7 +268,7 @@ async function auth(req, env, now) {
   if (me.removed) throw new HttpError(403, 'removed');
   deviceLimit(me.id, now);
   // The capabilities follow what the app says on each request; written only when they change (an app update).
-  const caps = cleanCaps(req.headers.get('X-Fajr-Caps') || '');
+  const caps = cleanCaps(new URL(req.url).searchParams.get('caps') || '');
   if (caps !== (me.caps ?? '')) {
     await env.DB.prepare('UPDATE devices SET caps = ? WHERE id = ?').bind(caps, me.id).run();
     me.caps = caps;
@@ -402,7 +403,8 @@ async function inviteRoute(req, env, me, now) {
   await env.DB.prepare('INSERT INTO invites (hash, group_id, expires_at, used, role) VALUES (?, ?, ?, 0, ?)')
     .bind(await sha256Hex(secret), me.group_id, expiresAt, role)
     .run();
-  return json({ secret, expiresAt });
+  // The role is echoed: an app asking for a scanner invite can tell a Worker that ignored the request (no echo).
+  return json({ secret, expiresAt, role });
 }
 
 /** @param {any} env @param {Me} me */

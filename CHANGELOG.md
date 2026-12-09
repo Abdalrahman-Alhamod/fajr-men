@@ -31,8 +31,9 @@ must run 1.5.0 before it can become a «ماسح»: on an older app the main sho
   and says «تغيّر دور هذا الجهاز إلى ماسح — أُلغيت تعديلاته غير المرسلة».
 
 ### Changed
-- The app tells the sync server which features it understands (`X-Fajr-Caps`), so a phone on an older app is never
-  made a «ماسح». Sync server API: invites take a role, `PATCH /v1/devices/:id` takes `scanner`, pulls return the
+- The app tells the sync server which features it understands (a `caps` query parameter), so a phone on an older
+  app is never made a «ماسح». Against a sync server that has not been updated yet, syncing works as before and a
+  «ماسح» invite or «جعله ماسحاً» says «حدّث خادم المزامنة أولاً». Sync server API: invites take (and answer) a role, `PATCH /v1/devices/:id` takes `scanner`, pulls return the
   caller's role, and a scanner pushing anything but attendance gets 403 `forbidden_kind` (server/README.md → API).
 
 ### Fixed

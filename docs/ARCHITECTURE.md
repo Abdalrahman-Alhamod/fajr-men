@@ -487,11 +487,13 @@ With sync off (no `meta.sync` row) nothing below runs and the data stays as befo
   (`createInvite({role})`), and the QR is hidden while the new one is on its way. The device list shows a role badge
   per device and «جعله ماسحاً» / «جعله مشرفاً» (`setDeviceRole`, PATCH; `last_main` guard). A scanner pushes `day`
   records only; anything else is refused whole with 403 `forbidden_kind`.
-- **Capability handshake**: the client sends `X-Fajr-Caps: roles` on every authenticated call (`sync-api.js`) and
+- **Capability handshake**: the client adds `caps=roles` to the query of every authenticated call (`sync-api.js`;
+  a query parameter, not a custom header, so it never fails an older Worker's CORS preflight) and
   `caps: ['roles']` when it joins; the server refuses to make a device without it a scanner (409 `update_required`,
   the invite stays unused): «حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً» on the main, «حدّث التطبيق
-  ثم امسح رمز الانضمام مرة أخرى» on the joining phone. The server must be migrated and deployed before this client is
-  published (an old Worker's CORS preflight refuses the header; [`SYNC-SERVER.md`](SYNC-SERVER.md) §1).
+  ثم امسح رمز الانضمام مرة أخرى» on the joining phone. An older Worker ignores the caps and an invite's role: the
+  invite answer then has no `role` echo, and `createInvite({role: 'scanner'})` refuses it (code `server_outdated`,
+  «حدّث خادم المزامنة أولاً»), as does `setDeviceRole(id, 'scanner')` on its 422 ([`SYNC-SERVER.md`](SYNC-SERVER.md) §1).
 - The scan view never records a sync code (it shows where to use it); a sync code is never parsed as a student card.
 
 ### 13.2 What travels

@@ -46,7 +46,9 @@ about 18 months, plus expired invites and old rate-limit rows.
 ## Migrations
 
 Fresh installs use `schema.sql` only. An existing database needs `migrations/0002_roles.sql` run once, BEFORE deploying the Worker.
-The order for the device roles release (app 1.5.0), from this `server/` folder:
+First make sure your **local** `wrangler.toml` has your real `database_id` (the committed file has the placeholder
+`REPLACE_WITH_YOUR_D1_ID`; `npx wrangler d1 list` shows the id). The order for the device roles release (app 1.5.0),
+from this `server/` folder:
 
 ```sh
 npx wrangler d1 execute fajr-sync --remote --file=migrations/0002_roles.sql   # 1. the database
@@ -55,13 +57,14 @@ npx wrangler deploy                                                           # 
 ```
 
 It adds `invites.role` (the role an invite gives) and `devices.caps` (what each app says it understands; a device is
-made a scanner only once its app has sent `X-Fajr-Caps: roles`, i.e. it runs v1.5 or later). It is not idempotent:
+made a scanner only once its app has sent `caps=roles`, i.e. it runs v1.5 or later). It is not idempotent:
 running it twice fails on the duplicate column.
 
-Why this order: the new Worker reads and writes the new columns, so it fails against an unmigrated database. And the
-1.5.0 app sends the `X-Fajr-Caps` header, which an old Worker does not allow in its CORS preflight: against an old
-Worker every authenticated call of a 1.5.0 app fails («تعذّرت المزامنة»). Old apps keep working with the new Worker
-(an invite without a role is a member invite; no header means no capabilities).
+Why this order: the new Worker reads and writes the new columns, so it fails against an unmigrated database. The
+1.5.0 app is safe against an old Worker: the old Worker ignores `caps` and syncs as before. It cannot make a scanner,
+though: it ignores an invite's `role` (and does not echo it) and refuses `role: 'scanner'` in a PATCH, so the app
+refuses a scanner invite or «جعله ماسحاً» with «حدّث خادم المزامنة أولاً» until the Worker is updated. Old apps keep
+working with the new Worker (an invite without a role is a member invite; no `caps` means no capabilities).
 
 ## Secrets: read this before you push
 
@@ -112,10 +115,11 @@ Per-IP counters use the full IPv4 address and the /64 prefix of an IPv6 address.
 ## API (`/v1`)
 
 All bodies are JSON. Errors are `{error: code}`. Authenticated routes take `Authorization: Bearer <device token>`.
-CORS allows any origin and the headers `Authorization`, `Content-Type` and `X-Fajr-Caps` (`Retry-After` is exposed).
+CORS allows any origin and the headers `Authorization` and `Content-Type` (`Retry-After` is exposed).
 
-Clients say what they understand: `X-Fajr-Caps: roles` on every authenticated request and `caps: ['roles']` in the
-join body (v1.5 and later). The server stores it per device (`devices.caps`) and never makes a device without
+Clients say what they understand: the query parameter `caps=roles` on every authenticated request and
+`caps: ['roles']` in the join body (v1.5 and later). A query parameter, not a custom header, so a newer app still
+passes the CORS preflight of an older Worker. The server stores it per device (`devices.caps`) and never makes a device without
 `roles` a scanner: that join or role change answers 409 `update_required` (an invite is not used up by it).
 
 | Route | Body / query | Answer |
@@ -123,7 +127,7 @@ join body (v1.5 and later). The server stores it per device (`devices.caps`) and
 | `GET /v1/challenge` | | `{challenge, bits}` (valid 10 min, creates one group) |
 | `POST /v1/groups` | `{challenge, nonce, deviceName}` | `{group, token, deviceId, recovery}` |
 | `POST /v1/join` | `{group, secret, deviceName, caps?}` | `{token, deviceId, role}` with the invite's role (`'member'` or `'scanner'`), or with the recovery secret `{token, deviceId, role: 'main', recovery}` (rotated) |
-| `POST /v1/invites` (main) | `{role?: 'member'\|'scanner'}` (default `member`; no body is a member invite) | `{secret, expiresAt}` (10 min, one join) |
+| `POST /v1/invites` (main) | `{role?: 'member'\|'scanner'}` (default `member`; no body is a member invite) | `{secret, expiresAt, role}` (10 min, one join; `role`: the role it gives) |
 | `POST /v1/recovery` (main) | | `{recovery}`; the old one stops working |
 | `GET /v1/devices` | | `{devices: [{id, name, role, joinedAt, lastSeen, me}]}` |
 | `PATCH /v1/devices/:id` (main) | `{role: 'main'\|'member'\|'scanner'}` | `{ok: true}`; 409 `last_main` when it would leave no main, 409 `update_required` for `scanner` on an app without `roles` |

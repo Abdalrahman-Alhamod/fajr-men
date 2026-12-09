@@ -38,7 +38,7 @@ The typical case is a volunteer at the door. They should only scan attendance. T
 **Role discovery.** The device list (`GET /v1/devices`) is main-only. So `GET /v1/pull` responses gain a `role` field holding the caller's current role. Clients read it on every pull. The existing periodic device-list lookup stays for main devices.
 
 **Deployment.**
-- Apply the migration with `wrangler d1 migrations apply` (or `execute`) to the production D1.
+- Apply the migration with `wrangler d1 execute fajr-sync --remote --file=migrations/0002_roles.sql` to the production D1 (once; the local `wrangler.toml` must hold the real `database_id`).
 - Deploy the Worker, then update `docs/SYNC-SERVER.md`.
 - The order is server first, then the client.
 

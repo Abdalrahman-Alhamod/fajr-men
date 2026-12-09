@@ -1510,7 +1510,7 @@ test('roles (fix 3): a main made a member with a reset and an edit queued sends 
   } finally { await cleanup(); }
 });
 
-test('roles (fix 2): every authenticated call says X-Fajr-Caps: roles and a join sends caps', async () => {
+test('roles (fix 2): every authenticated call says caps=roles in its query (no custom header) and a join sends caps', async () => {
   try {
     const l = await lifecycle();
     await l.use('A');
@@ -1523,7 +1523,27 @@ test('roles (fix 2): every authenticated call says X-Fajr-Caps: roles and a join
     const authed = l.fake.calls.filter((c) => !['/v1/challenge', '/v1/groups', '/v1/join'].includes(c.path));
     assert(authed.length > 3, 'some authenticated calls');
     assertEqual([...new Set(authed.map((c) => c.caps))], ['roles']);
+    assertEqual(l.fake.calls.filter((c) => c.capsHeader !== null).length, 0, 'no X-Fajr-Caps header');
     assertEqual(l.fake.calls.find((c) => c.path === '/v1/join').body.caps, ['roles']);
+  } finally { await cleanup(); }
+});
+
+test('roles (final fix 1): a Worker from before roles: a scanner invite or «جعله ماسحاً» is refused as «حدّث خادم المزامنة أولاً»; member invites still work', async () => {
+  try {
+    const l = await lifecycle({ fake: { legacy: true } });
+    await l.use('A');
+    await sync.createGroup({ server: SERVER, deviceName: 'أ' });
+    // The old Worker ignores the role and issues a member invite: never shown as a scanner invite.
+    await rejects(sync.createInvite({ role: 'scanner' }), 'حدّث خادم المزامنة أولاً', 'server_outdated');
+    const inv = await sync.createInvite({ role: 'member' });
+    assert(inv.code, 'a member invite');
+    await l.use('B');
+    await sync.joinWithCode(inv.code, { deviceName: 'ب' });
+    await sync.syncIdle();
+    await l.use('A');
+    const b = (await sync.listDevices()).find((d) => !d.me);
+    assert(b, 'B is listed');
+    await rejects(sync.setDeviceRole(b.id, 'scanner'), 'حدّث خادم المزامنة أولاً', 'server_outdated');
   } finally { await cleanup(); }
 });
 

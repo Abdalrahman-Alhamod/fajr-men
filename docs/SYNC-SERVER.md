@@ -46,17 +46,20 @@ the server URL.
 `ALTER` script in `server/migrations/`, run once on the existing database **before** the Worker that needs it is
 deployed ([`server/README.md` → Migrations](../server/README.md#migrations)).
 
-**Device roles (app 1.5.0).** The order matters. From `server/`:
+**Device roles (app 1.5.0).** The order matters. First put your real `database_id` in your **local**
+`wrangler.toml` (the committed file has the placeholder `REPLACE_WITH_YOUR_D1_ID`; `npx wrangler d1 list` shows the
+id). Then, from `server/`:
 
 1. `npx wrangler d1 execute fajr-sync --remote --file=migrations/0002_roles.sql` (adds `invites.role` and
    `devices.caps`; run it once: a second run fails on the duplicate column);
 2. `npx wrangler deploy`;
 3. then publish the app 1.5.0.
 
-The new Worker reads the new columns on every request, so it must not run before the migration. The 1.5.0 app sends
-an `X-Fajr-Caps` header that an older Worker does not allow in its CORS preflight, so the app must not be published
-before the Worker. Older apps keep working with the new Worker. A self-hosted server follows the same three steps
-before its mosque updates the app.
+The new Worker reads the new columns on every request, so it must not run before the migration. The 1.5.0 app does
+not break against an older Worker (its capabilities travel in a query parameter the old Worker ignores), but no
+scanner can be made until the Worker is updated: the app refuses a scanner invite or «جعله ماسحاً» with «حدّث خادم
+المزامنة أولاً». Older apps keep working with the new Worker. A self-hosted server follows the same three steps
+before its mosque uses the scanner role.
 
 ## 1.1 What the server enforces: device roles
 
@@ -70,7 +73,8 @@ Each device of a group has a role, stored on the server and enforced there, so a
 
 API changes in 1.5.0 (the full table is in [`server/README.md` → API](../server/README.md#api-v1)):
 
-- `POST /v1/invites` takes `{role: 'member'|'scanner'}` (default `member`; old apps send no body). `POST /v1/join`
+- `POST /v1/invites` takes `{role: 'member'|'scanner'}` (default `member`; old apps send no body) and answers the
+  role it gave (`role`); an answer without it comes from an older Worker. `POST /v1/join`
   gives the device the invite's role; a recovery join is `main`.
 - `PATCH /v1/devices/:id` (main) takes `role` in `main|member|scanner`. Any change away from `main` keeps at least one
   main (409 `last_main`).
@@ -79,7 +83,7 @@ API changes in 1.5.0 (the full table is in [`server/README.md` → API](../serve
   غير المرسلة».
 - `GET /v1/pull` answers with `role`, the caller's current role, so every phone learns a change at its next sync (the
   device list stays main-only).
-- **Capability handshake.** Apps from 1.5.0 send `X-Fajr-Caps: roles` on every authenticated request and
+- **Capability handshake.** Apps from 1.5.0 send the query parameter `caps=roles` on every authenticated request and
   `caps: ['roles']` in the join body; the server keeps it per device (`devices.caps`). A scanner invite joined by an
   older app, or «جعله ماسحاً» on a device whose app has not sent `roles` yet, answers 409 `update_required` (the
   invite is not used up). The main shows «حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً». An older

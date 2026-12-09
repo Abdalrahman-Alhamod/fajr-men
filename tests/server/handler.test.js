@@ -23,14 +23,15 @@ async function setup() {
 
 let ipSeq = 0;
 /**
- * An authenticated call sends `X-Fajr-Caps: roles` like a current client; `caps: null` sends none (a v1.4 client).
+ * An authenticated call adds `caps=roles` to its query like a current client; `caps: null` sends none (a v1.4
+ * client). `headers` adds request headers.
  * @param {any} env @param {string} method @param {string} path
- * @param {{body?: any, token?: string, ip?: string, raw?: string, caps?: string|null}} [o]
+ * @param {{body?: any, token?: string, ip?: string, raw?: string, caps?: string|null, headers?: Record<string, string>}} [o]
  */
 async function call(env, method, path, o = {}) {
-  const headers = { 'CF-Connecting-IP': o.ip ?? '10.0.0.1' };
+  const headers = { 'CF-Connecting-IP': o.ip ?? '10.0.0.1', ...(o.headers || {}) };
   if (o.token) headers.Authorization = `Bearer ${o.token}`;
-  if (o.token && o.caps !== null) headers['X-Fajr-Caps'] = o.caps ?? 'roles';
+  if (o.token && o.caps !== null) path += `${path.includes('?') ? '&' : '?'}caps=${encodeURIComponent(o.caps ?? 'roles')}`;
   let body;
   if (o.raw !== undefined) body = o.raw;
   else if (o.body !== undefined) body = JSON.stringify(o.body);
@@ -113,7 +114,8 @@ test('CORS preflight and unknown token', { skip }, async () => {
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   assert.match(res.headers.get('access-control-allow-headers'), /Authorization/);
   assert.match(res.headers.get('access-control-allow-headers'), /Content-Type/);
-  assert.match(res.headers.get('access-control-allow-headers'), /X-Fajr-Caps/);
+  // Caps travel in the query: no custom header, so a client never fails the preflight of a Worker that predates them.
+  assert.doesNotMatch(res.headers.get('access-control-allow-headers'), /X-Fajr/i);
   const r = await call(env, 'GET', '/v1/devices', { token: 'nope' });
   assert.equal(r.status, 401);
   assert.deepEqual(r.json, { error: 'unauthorized' });
@@ -565,8 +567,12 @@ test('roles: invite role is stored and given on join; default and unknown handli
   assert.equal((await member(env, g)).role, 'member');
   const none = await call(env, 'POST', '/v1/invites', { token: g.token, body: {} });
   assert.equal(none.status, 200);
+  assert.equal(none.json.role, 'member', 'the invite says the role it gives');
   assert.equal((await join(env, g.group, none.json.secret)).json.role, 'member');
+  const sc = await call(env, 'POST', '/v1/invites', { token: g.token, body: { role: 'scanner' } });
+  assert.equal(sc.json.role, 'scanner');
   const mem = await call(env, 'POST', '/v1/invites', { token: g.token, body: { role: 'member' } });
+  assert.equal(mem.json.role, 'member');
   assert.equal((await join(env, g.group, mem.json.secret)).json.role, 'member');
   for (const role of ['main', 'boss', 5]) {
     const r = await call(env, 'POST', '/v1/invites', { token: g.token, body: { role } });
@@ -678,7 +684,7 @@ test('caps: a scanner invite needs the roles capability at join; the invite is n
   assert.equal(await capsOf(env, m.json.deviceId), '');
 });
 
-test('caps: PATCH to scanner needs the target to have said roles; caps follow the header, written only on change', { skip }, async () => {
+test('caps: PATCH to scanner needs the target to have said roles; caps follow the query, written only on change', { skip }, async () => {
   const env = await setup();
   const g = await createGroup(env);
   const mi = await invite(env, g.token);
@@ -699,8 +705,11 @@ test('caps: PATCH to scanner needs the target to have said roles; caps follow th
   await call(env, 'GET', '/v1/pull?since=0', { token: m.token });
   await call(env, 'GET', '/v1/pull?since=0', { token: m.token, caps: 'roles, roles ,x' });
   assert.equal(writes, 2, 'written when they change only');
+  // A header is not where caps are read: the request without the query param has none.
+  await call(env, 'GET', '/v1/pull?since=0', { token: m.token, caps: null, headers: { 'X-Fajr-Caps': 'roles' } });
+  assert.equal(await capsOf(env, m.deviceId), '');
   await call(env, 'GET', '/v1/pull?since=0', { token: m.token });
-  assert.equal(writes, 3);
+  assert.equal(writes, 4);
   env.DB.prepare = prepare;
   assert.equal(await capsOf(env, m.deviceId), 'roles');
   r = await toScanner();

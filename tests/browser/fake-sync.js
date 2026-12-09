@@ -28,9 +28,12 @@
 //     DELETE /v1/devices/me (leave), DELETE/PATCH /v1/devices/<id> (main; PATCH {role}): unknown device 422, the
 //     group's last main 409 last_main; DELETE /v1/groups/me (main) drops the group (its devices then get no_group).
 //   - main-only routes from a member 403 forbidden.
-//   - capabilities: every authenticated request stores the `X-Fajr-Caps` header's list as the device's caps, and a
+//   - capabilities: every authenticated request stores its `caps` query parameter's list as the device's caps, and a
 //     join stores the body's `caps`. A scanner invite joined without `roles` 409 update_required (the invite is not
-//     burned); PATCH {role: 'scanner'} of a device whose caps lack `roles` 409 update_required.
+//     burned); PATCH {role: 'scanner'} of a device whose caps lack `roles` 409 update_required. The invite answer
+//     echoes its `role`.
+//   - `legacy: true` plays a Worker from before roles (v1.4): no caps, an invite's `role` is ignored (a member invite,
+//     no echo), and PATCH {role: 'scanner'} is 422 bad_request.
 // Simplified: no group byte/record caps, no request-rate window (tests inject 429s), no last_seen updates, secrets
 // are kept in clear, the device name is only trimmed. `pageSize` lowers MAX_PULL_ROWS so tests exercise the paging
 // loop.
@@ -61,10 +64,10 @@ const rid = (p) => `${p}${++counter}${Math.random().toString(36).slice(2, 8)}`;
 
 /**
  * @param {{pageSize?: number, pullBytes?: number, rowsBudget?: number, retryAfter?: number, now?: () => number,
- *   powBits?: number, maxDevices?: number}} [opts]
+ *   powBits?: number, maxDevices?: number, legacy?: boolean}} [opts]
  */
 export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, rowsBudget = Infinity, retryAfter = 60, now = () => Date.now(),
-  powBits = 4, maxDevices = 20 } = {}) {
+  powBits = 4, maxDevices = 20, legacy = false } = {}) {
   /** @type {Map<string, {seq: number, records: Map<string, any>, recovery: string|null}>} */
   const groups = new Map();
   /** @type {Map<string, {id: string, group: string, role: string, removed: number, rowsUsed: number, name: string, joinedAt: number, lastSeen: number}>} */
@@ -77,13 +80,13 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
   const perPath = new Map();
   let injector = null;
 
-  function auth(headers) {
+  function auth(headers, url) {
     const m = /^Bearer\s+(\S+)$/.exec(headers.get('Authorization') || '');
     const dev = m && devices.get(m[1]);
     if (!dev) throw new HttpError(401, 'unauthorized');
     if (dev.removed === 2 || !groups.has(dev.group)) throw new HttpError(404, 'no_group');
     if (dev.removed) throw new HttpError(403, 'removed');
-    dev.caps = cleanCaps(headers.get('X-Fajr-Caps') || '');
+    if (!legacy) dev.caps = cleanCaps(url.searchParams.get('caps') || '');
     return dev;
   }
 
@@ -187,7 +190,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
   // Remove a device or change its role, keeping one active main (the handler's guarded update and whyNot).
   function changeDevice(dev, id, role) {
     const t = active(dev.group).find((d) => d.id === id);
-    if (!t) throw bad();
+    if (!t || (legacy && role === 'scanner')) throw bad();
     const mains = active(dev.group).filter((d) => d.role === 'main').length;
     if (role === 'scanner' && !hasRoles(t.caps)) throw new HttpError(409, 'update_required');
     if (t.role === 'main' && role !== 'main' && mains <= 1) throw new HttpError(409, 'last_main');
@@ -211,16 +214,16 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
       if (!devPath && !['/v1/invites', '/v1/recovery', '/v1/devices', '/v1/groups/me', '/v1/push', '/v1/pull'].includes(path)) {
         return json({ error: 'not_found' }, 404);
       }
-      const dev = auth(headers);
+      const dev = auth(headers, url);
       if (method === 'POST' && path === '/v1/push') return push(dev, String(init.body ?? ''));
       if (method === 'GET' && path === '/v1/pull') return pull(dev, url);
       if (method === 'POST' && path === '/v1/invites') {
         mainOnly(dev);
-        const role = body(init).role ?? 'member';
+        const role = legacy ? 'member' : body(init).role ?? 'member';
         if (role !== 'member' && role !== 'scanner') throw bad();
         const secret = rid('i'), expiresAt = now() + INVITE_TTL;
         invites.set(secret, { group: dev.group, expiresAt, used: false, role });
-        return json({ secret, expiresAt });
+        return json(legacy ? { secret, expiresAt } : { secret, expiresAt, role });
       }
       if (method === 'POST' && path === '/v1/recovery') {
         mainOnly(dev);
@@ -268,7 +271,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     const n = (perPath.get(path) || 0) + 1;
     perPath.set(path, n);
     const call = { method, path, n, bodyLength: typeof init.body === 'string' ? init.body.length : 0,
-      caps: new Headers(init.headers || {}).get('X-Fajr-Caps'), since: url.searchParams.get('since'),
+      caps: url.searchParams.get('caps'), capsHeader: new Headers(init.headers || {}).get('X-Fajr-Caps'), since: url.searchParams.get('since'),
       body: path === '/v1/join' && typeof init.body === 'string' ? JSON.parse(init.body) : undefined };
     calls.push(call);
     const what = injector ? await injector(call) : undefined;

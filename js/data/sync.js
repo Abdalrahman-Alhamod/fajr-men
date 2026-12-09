@@ -582,6 +582,8 @@ export const LIFECYCLE_TEXT = Object.freeze({
   // A device whose app is too old to be a scanner (409 update_required): on the main, and on the joining phone.
   update_required: 'حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً',
   update_required_join: 'حدّث التطبيق ثم امسح رمز الانضمام مرة أخرى',
+  // The sync server's Worker predates roles: it cannot make a scanner (docs/SYNC-SERVER.md, deploy order).
+  server_outdated: 'حدّث خادم المزامنة أولاً',
   other: 'تعذّرت العملية — حاول مرة أخرى',
 });
 
@@ -749,7 +751,11 @@ export function joinWithCode(text, { deviceName, onProgress } = /** @type {any} 
 export function createInvite({ role = 'member' } = {}) {
   return exclusive(async () => {
     const st = await requireState();
-    const res = await mainCall(st, () => api.createInvite(authed(st), role === 'scanner' ? 'scanner' : 'member'));
+    const asked = role === 'scanner' ? 'scanner' : 'member';
+    const res = await mainCall(st, () => api.createInvite(authed(st), asked));
+    // A Worker from before roles ignores the role and answers a member invite without saying so: never shown as a
+    // scanner invite (it would join as a full member).
+    if (asked === 'scanner' && res?.role !== 'scanner') throw lifecycleError('server_outdated');
     const code = encodeInvite({ server: st.server, group: st.group, secret: res.secret, key: st.dataKey, expiresAt: res.expiresAt });
     return { code, expiresAt: res.expiresAt };
   });
@@ -817,7 +823,13 @@ export function setDeviceRole(id, role) {
   return exclusive(async () => {
     if (!ROLES.includes(role)) throw lifecycleError('other');
     const st = await requireState();
-    await mainCall(st, () => api.setRole(authed(st), String(id), role));
+    try {
+      await mainCall(st, () => api.setRole(authed(st), String(id), role));
+    } catch (e) {
+      // A Worker from before roles refuses the scanner role as a bad request.
+      if (role === 'scanner' && e instanceof api.SyncError && e.code === 'bad_request') throw lifecycleError('server_outdated');
+      throw e;
+    }
     if (String(id) === st.deviceId) await setRoleIfSame(st, role);
   });
 }

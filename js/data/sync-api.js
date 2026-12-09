@@ -7,8 +7,9 @@
 // message.
 
 /**
- * What this app understands, sent as `X-Fajr-Caps` on every authenticated request and as `caps` in a join: `roles`,
- * the scanner role (the server makes a device a scanner only when it said so).
+ * What this app understands, sent as the `caps` query parameter on every authenticated request and as `caps` in a
+ * join: `roles`, the scanner role (the server makes a device a scanner only when it said so). A query parameter, not
+ * a custom header: a header needs the Worker's CORS allowance, so a Worker that predates it would refuse every call.
  */
 export const CAPS = Object.freeze(['roles']);
 
@@ -53,11 +54,11 @@ async function call(o, method, path, body) {
   const f = o.fetch || globalThis.fetch.bind(globalThis);
   const setT = o.setTimeout || ((fn, ms) => globalThis.setTimeout(fn, ms));
   const clearT = o.clearTimeout || ((id) => globalThis.clearTimeout(id));
-  const url = String(o.server || '').replace(/\/+$/, '') + path;
+  let url = String(o.server || '').replace(/\/+$/, '') + path;
   const headers = {};
   if (o.token) {
     headers.Authorization = `Bearer ${o.token}`;
-    headers['X-Fajr-Caps'] = CAPS.join(',');
+    url += `${path.includes('?') ? '&' : '?'}caps=${encodeURIComponent(CAPS.join(','))}`;
   }
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -117,7 +118,11 @@ export const createGroup = (o, body) => call(o, 'POST', '/v1/groups', body);
  */
 export const join = (o, body) => call(o, 'POST', '/v1/join', { ...body, caps: [...CAPS] });
 
-/** @param {ApiOpts} o @param {'member'|'scanner'} [role] @returns {Promise<{secret: string, expiresAt: number}>} */
+/**
+ * @param {ApiOpts} o @param {'member'|'scanner'} [role]
+ * @returns {Promise<{secret: string, expiresAt: number, role?: string}>} `role`: the role the invite gives (a Worker
+ *   from before roles answers none, and its invite is a member invite whatever was asked)
+ */
 export const createInvite = (o, role = 'member') => call(o, 'POST', '/v1/invites', { role });
 
 /** @param {ApiOpts} o @returns {Promise<{recovery: string}>} */
