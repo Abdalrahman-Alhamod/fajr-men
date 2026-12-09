@@ -285,9 +285,12 @@ const GOLDEN = {
       brand: { mode: 'header', w: 48.7, h: 9.4, max: 3.4, min: 1.7, lines: 2, logo: 8.5, gap: 2, lh: 1.25, product: false } },
   },
 };
+// boxes (mm positions and sizes) within 1 mm; font sizes, line counts, logo and the like within 0.1
+const BOX_KEYS = new Set(['x', 'y', 'w', 'h']);
 const near = (a, b, tol, tag) => {
   if (b === null || typeof b !== 'object') {
-    if (typeof b === 'number') assert.ok(Math.abs(a - b) <= tol + 1e-9, `${tag}: ${a} vs ${b}`);
+    const t = BOX_KEYS.has(tag.split('.').pop()) ? tol : 0.1;
+    if (typeof b === 'number') assert.ok(Math.abs(a - b) <= t + 1e-9, `${tag}: ${a} vs ${b} (±${t})`);
     else assert.equal(a, b, tag);
     return;
   }
@@ -335,7 +338,9 @@ function hardRuleErrors(value, b, { punch, halaqa }) {
   if (Math.abs(b.qr.w - b.qr.h) > 1e-9) errs.push('qr not square');
   if (symbolMmInBox(b.qr.w, 33) < Math.max(MIN_QR_MM, L.minSymbolMm) - 1e-9) errs.push(`qr symbol ${symbolMmInBox(b.qr.w, 33).toFixed(2)} mm`);
   if (b.name.h < 2 * b.nameMin * BADGE_NAME_LH - 1e-9) errs.push(`name ${b.name.h.toFixed(2)} mm tall`);
-  if (b.name.w < 0.6 * b.text.w - 1e-9) errs.push(`name ${b.name.w.toFixed(2)} of a ${b.text.w.toFixed(2)} mm text column`);
+  if (b.name.w < 25 - 1e-9) errs.push(`name ${b.name.w.toFixed(2)} mm wide`);
+  if (b.nameMin < 2.9 - 1e-9) errs.push(`nameMin ${b.nameMin}`);
+  if (Math.min(L.cardW, L.cardH) >= 70 && b.nameMin < 3.2 - 1e-9) errs.push(`nameMin ${b.nameMin} on a large card`);
   if (b.nameMax < b.nameMin) errs.push('nameMax < nameMin');
   if (!!b.halaqa !== !!halaqa) errs.push('halaqa box');
   return errs;
@@ -404,4 +409,46 @@ test('custom sizes: refused only when no combination works, degraded before refu
   assert.equal(b.photo, null);
   assert.equal(b.panelMode, 'header');
   assert.equal(badgeBoxes(r.value, { photo: false, halaqa: true, punch: true }).degraded, false);
+});
+
+test('a narrow portrait drops the photo rather than squeeze the brand panel', () => {
+  assert.equal(checkLayout('custom:43x98').ok, true);
+  assert.equal(badgeBoxes('custom:43x98').degraded, true);
+  assert.equal(badgeBoxes('custom:43x98').photo, null);
+});
+
+test('acceptance is monotonic: a wider card never fails where a narrower one fits', () => {
+  for (const h of [70, 100]) {
+    const seq = [];
+    for (let w = 45; w <= 120; w += 5) seq.push(parseCustom(w, h).ok ? 'ok' : 'no');
+    const s = seq.join(' ');
+    assert.ok(!/ok( no)+ ok/.test(s), `height ${h}: ${s}`);
+  }
+  assert.equal(parseCustom(65, 70).ok, true);
+  assert.equal(parseCustom(70, 70).ok, true);
+});
+
+test('a refused custom size resolves to the standard badge everywhere', () => {
+  assert.equal(checkLayout('custom:44x44').ok, false);
+  assert.equal(layoutOf('custom:44x44').key, 'std-p');
+  assert.deepEqual(badgeBoxes('custom:44x44'), badgeBoxes('std-p'));
+  assert.equal(perPage('custom:44x44'), perPage('std-p'));
+});
+
+test('the photo stops at 36 mm; larger cards give the room to the QR', () => {
+  for (const v of BADGE_VALUES) for (const o of COMBOS) {
+    const b = badgeBoxes(v, o);
+    if (b.photo) assert.ok(b.photo.w <= 36 + 1e-9 && b.photo.h <= 36 + 1e-9, `${v}: photo ${b.photo.w}`);
+  }
+  const lg = badgeBoxes('lg-p', { photo: true, halaqa: true, punch: true });
+  assert.ok(lg.photo, 'lg-p keeps its photo');
+  assert.ok(lg.qr.w >= badgeBoxes('md-p', { photo: true, halaqa: true, punch: true }).qr.w - 1e-9, `lg-p QR ${lg.qr.w}`);
+});
+
+test('the standard badge keeps 7.4 mm of its panel for the halaqa pill', () => {
+  const bb = badgeBrandBox('std-p', { photo: true, halaqa: true, punch: true });
+  assert.ok(Math.abs(bb.h - 9.3) < 1e-9, `brand text ${bb.h} mm`);
+  const b = badgeBoxes('std-p', { photo: true, halaqa: true, punch: true });
+  // logo + brand text + gaps end above the pill
+  assert.ok(b.panel.y + 1.4 + bb.logo + 0.9 + bb.h <= b.halaqa.y + 1e-9);
 });
