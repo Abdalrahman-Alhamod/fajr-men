@@ -1,0 +1,178 @@
+// Parent page core: the read-only snapshot of one child, its scoped ids/keys, the QR link and its encryption.
+// Pure (Web Crypto only), shared by the app (publisher, card back, scanner) and parent.html.
+import { b64urlEncode, b64urlDecode, importKeys, sha256Hex } from './sync-crypto.js';
+import { sessionDays, presenceIndex, studentStats, dayStatus } from './attendance.js';
+import { topAttendees } from './honor.js';
+import { monthOf, monthRange, shiftMonth, monthLabel, datesInRange } from './dates.js';
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+/** Plaintext cap of a snapshot (bytes of its JSON). */
+export const SNAPSHOT_MAX_BYTES = 12 * 1024;
+
+const ID_RE = /^[A-Za-z0-9_-]{22}$/; // 16 bytes, base64url without padding
+
+/**
+ * One month of the snapshot, computed exactly as the student page does.
+ * @param {import('../types.js').Student} student
+ * @param {import('../types.js').MonthRef} month
+ * @param {number} off Hijri offset (0 for Gregorian)
+ */
+function monthBlock(student, month, off, today, pre) {
+  const range = monthRange(month, off);
+  const st = studentStats(student, [], range, today, pre);
+  const mine = pre.idx.get(student.id) || new Set();
+  const days = datesInRange(range.start, range.end).map((d) => {
+    const s = dayStatus(student, d, mine, pre.sess, today);
+    return { d, s: s === 'present' ? 'p' : s === 'absent' ? 'a' : 'n' };
+  });
+  return {
+    key: `${month.cal}-${month.y}-${String(month.m).padStart(2, '0')}`,
+    title: monthLabel(month),
+    days,
+    present: st.presentCount,
+    sessions: st.presentCount + st.absentCount,
+    rate: st.rate,
+    streak: st.longestStreak,
+  };
+}
+
+/**
+ * The parent-page snapshot of `student`: current and previous month plus the month's honor board.
+ * `settings.mosqueLogo` is used only when it is a data-URL string (the caller converts a Blob).
+ * @param {{student: import('../types.js').Student, students: import('../types.js').Student[],
+ *   records: import('../types.js').Attendance[], settings: any, today: string, now?: number}} p
+ */
+export function buildSnapshot({ student, students, records, settings, today, now = Date.now() }) {
+  const cal = settings.primaryCalendar === 'greg' ? 'greg' : 'hijri';
+  const offset = Number(settings.hijriOffset) || 0;
+  const off = cal === 'hijri' ? offset : 0;
+  const cur = monthOf(today, cal, off);
+  const pre = { sess: sessionDays(records), idx: presenceIndex(records) };
+  const months = [cur, shiftMonth(cur, -1)].map((m) => monthBlock(student, m, off, today, pre));
+  // studentStats ignores `records` when `pre` is given.
+
+  const range = monthRange(cur, off);
+  const everyone = topAttendees(students, records, range, Infinity);
+  const board = topAttendees(students, records, range);
+  const mine = everyone.find((x) => x.student.id === student.id);
+  const rank = mine ? mine.rank : everyone.length + 1;
+  const snap = {
+    v: 1,
+    name: student.name,
+    halaqa: student.halaqa || '',
+    mosque: settings.mosqueName || '',
+    cal,
+    offset,
+    months,
+    honor: { title: `لوحة الشرف — ${monthLabel(cur)}`, rows: board.map((x) => ({ name: x.student.name, n: x.count })), rank },
+    at: now,
+  };
+  const logo = typeof settings.mosqueLogo === 'string' ? settings.mosqueLogo : '';
+  if (logo) {
+    const withLogo = { ...snap, logo };
+    if (enc.encode(JSON.stringify(withLogo)).length <= SNAPSHOT_MAX_BYTES) return withLogo;
+  }
+  return snap;
+}
+
+const keyCache = new WeakMap();
+function groupKeys(dataKey) {
+  let p = keyCache.get(dataKey);
+  if (!p) { p = importKeys(dataKey); keyCache.set(dataKey, p); }
+  return p;
+}
+
+/**
+ * Server id and AES-128 key of one student's parent page, from the group's raw 32-byte data key.
+ * @param {Uint8Array} dataKey
+ * @param {string} studentId
+ * @returns {Promise<{pid: string, pkey: string, pkeyBytes: Uint8Array}>} pid / pkey are base64url
+ */
+export async function parentIds(dataKey, studentId) {
+  const subtle = globalThis.crypto.subtle;
+  const { hmac } = await groupKeys(dataKey);
+  const sig = new Uint8Array(await subtle.sign('HMAC', hmac, enc.encode(`parent:${studentId}`)));
+  const base = await subtle.importKey('raw', dataKey, 'HKDF', false, ['deriveBits']);
+  const bits = await subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: enc.encode(`fajr-parent ${studentId}`) }, base, 128);
+  const pkeyBytes = new Uint8Array(bits);
+  return { pid: b64urlEncode(sig.subarray(0, 16)), pkey: b64urlEncode(pkeyBytes), pkeyBytes };
+}
+
+/**
+ * QR text of a parent page. Pass `serverUrl` only when the group's server is not the default one.
+ * @param {string} site app base URL (origin + path base, no trailing slash needed)
+ * @param {string} pid @param {string} pkeyB64 @param {string} [serverUrl]
+ */
+export function parentUrl(site, pid, pkeyB64, serverUrl) {
+  let u = `${String(site).replace(/\/+$/, '')}/parent.html#${pid}.${pkeyB64}`;
+  if (serverUrl) u += `&s=${encodeURIComponent(serverUrl)}`;
+  return u;
+}
+
+/**
+ * @param {string} text
+ * @returns {{pid: string, pkey: string, server?: string}|null}
+ */
+export function parseParentUrl(text) {
+  if (typeof text !== 'string') return null;
+  const hash = text.indexOf('#');
+  if (hash < 0) return null;
+  const path = text.slice(0, hash).split('?')[0];
+  if (!/(^|\/)parent\.html$/.test(path)) return null;
+  const [ids, ...rest] = text.slice(hash + 1).split('&');
+  const [pid, pkey, extra] = ids.split('.');
+  if (extra !== undefined || !ID_RE.test(pid || '') || !ID_RE.test(pkey || '')) return null;
+  const out = { pid, pkey };
+  for (const part of rest) {
+    if (part.startsWith('s=')) {
+      try { out.server = decodeURIComponent(part.slice(2)); } catch { return null; }
+    }
+  }
+  return out;
+}
+
+/** @param {string} text @returns {boolean} */
+export const isParentUrl = (text) => parseParentUrl(text) !== null;
+
+const aesKey = (pkey) => globalThis.crypto.subtle.importKey(
+  'raw', typeof pkey === 'string' ? b64urlDecode(pkey) : pkey, 'AES-GCM', false, ['encrypt', 'decrypt']);
+
+/**
+ * AES-128-GCM, random 12-byte IV: base64url(iv || ciphertext).
+ * @param {string|Uint8Array} pkey @param {object} obj @returns {Promise<string>}
+ */
+export async function encryptSnapshot(pkey, obj) {
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(pkey), enc.encode(JSON.stringify(obj))));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv, 0);
+  out.set(ct, 12);
+  return b64urlEncode(out);
+}
+
+/**
+ * @param {string|Uint8Array} pkey @param {string} data @returns {Promise<any>}
+ * @throws on a wrong key or tampered / malformed data
+ */
+export async function decryptSnapshot(pkey, data) {
+  try {
+    const bytes = b64urlDecode(data);
+    if (bytes.length < 12 + 16) throw new Error('short');
+    const pt = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12) }, await aesKey(pkey), bytes.subarray(12));
+    return JSON.parse(dec.decode(pt));
+  } catch {
+    throw new Error('decrypt');
+  }
+}
+
+/**
+ * Content hash of a snapshot, ignoring its `at` stamp, so an unchanged child is never re-uploaded.
+ * @param {object} obj @returns {Promise<string>}
+ */
+export function snapshotHash(obj) {
+  const { at, ...rest } = /** @type {any} */ (obj);
+  return sha256Hex(JSON.stringify(rest));
+}

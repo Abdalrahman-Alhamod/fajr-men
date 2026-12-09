@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildSnapshot, parentIds, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash,
+} from '../js/core/parent.js';
+
+const mk = (id, name, registeredOn = '2026-11-01') => ({ id, name, halaqa: 'النور', registeredOn, deleted: false });
+const rec = (s, d) => ({ id: `${s}_${d}`, studentId: s, date: d, time: '05:00', deleted: false });
+const settings = { mosqueName: 'مسجد التقوى', primaryCalendar: 'greg', hijriOffset: 0 };
+const KEY = Uint8Array.from({ length: 32 }, (_, i) => i);
+
+function fixture() {
+  const students = [mk('A', 'أحمد'), mk('B', 'بلال'), mk('C', 'جابر')];
+  const records = [
+    rec('A', '2026-11-03'), rec('B', '2026-11-03'), rec('C', '2026-11-03'),
+    rec('A', '2026-11-04'), rec('B', '2026-11-04'),
+    rec('B', '2026-12-01'), rec('A', '2026-12-02'), rec('B', '2026-12-02'), rec('B', '2026-12-03'), rec('C', '2026-12-03'),
+  ];
+  return { students, records };
+}
+
+test('snapshot: months, counts, streak and statuses agree with the app', () => {
+  const { students, records } = fixture();
+  const s = buildSnapshot({ student: students[0], students, records, settings, today: '2026-12-09', now: 5 });
+  assert.equal(s.v, 1);
+  assert.equal(s.name, 'أحمد');
+  assert.equal(s.cal, 'greg');
+  assert.equal(s.at, 5);
+  assert.equal(s.months.length, 2);
+  const [cur, prev] = s.months;
+  assert.equal(cur.key, 'greg-2026-12');
+  assert.equal(cur.days.length, 31);
+  assert.equal(cur.sessions, 3); // Dec 1, 2, 3
+  assert.equal(cur.present, 1);
+  assert.equal(cur.streak, 1);
+  assert.deepEqual(cur.days.slice(0, 4).map((d) => d.s), ['a', 'p', 'a', 'n']);
+  assert.equal(cur.days[20].s, 'n'); // future
+  assert.equal(prev.key, 'greg-2026-11');
+  assert.equal(prev.sessions, 2);
+  assert.equal(prev.present, 2);
+  assert.equal(prev.streak, 2);
+});
+
+test('snapshot: honor rows equal topAttendees and rank is a number either way', () => {
+  const { students, records } = fixture();
+  const a = buildSnapshot({ student: students[0], students, records, settings, today: '2026-12-09' });
+  assert.deepEqual(a.honor.rows, [{ name: 'بلال', n: 3 }, { name: 'جابر', n: 1 }, { name: 'أحمد', n: 1 }].sort((x, y) => y.n - x.n || x.name.localeCompare(y.name, 'ar')));
+  assert.equal(a.honor.rank, 2); // A is tied 2nd with C (1 day each), ahead alphabetically
+  assert.equal(typeof a.honor.rank, 'number');
+  const many = Array.from({ length: 14 }, (_, i) => mk(`S${i}`, `طالب ${String.fromCharCode(0x0621 + i)}`));
+  const recs = many.flatMap((s, i) => Array.from({ length: 14 - i }, (_, k) => rec(s.id, `2026-12-${String(k + 1).padStart(2, '0')}`)));
+  const last = buildSnapshot({ student: many[13], students: many, records: recs, settings, today: '2026-12-09' });
+  assert.equal(last.honor.rows.length, 10);
+  assert.ok(!last.honor.rows.some((r) => r.name === many[13].name));
+  assert.equal(last.honor.rank, 14);
+  const none = buildSnapshot({ student: mk('Z', 'زيد'), students: [...many, mk('Z', 'زيد')], records: recs, settings, today: '2026-12-09' });
+  assert.equal(none.honor.rank, 15);
+});
+
+test('snapshot: Hijri calendar with offset uses the app month range', () => {
+  const { students, records } = fixture();
+  const s = buildSnapshot({ student: students[0], students, records, settings: { ...settings, primaryCalendar: 'hijri', hijriOffset: 1 }, today: '2026-12-09' });
+  assert.equal(s.cal, 'hijri');
+  assert.equal(s.offset, 1);
+  assert.ok(s.months[0].days.some((d) => d.d === '2026-12-09'));
+  assert.ok(s.months[0].days.length === 29 || s.months[0].days.length === 30);
+});
+
+test('snapshot: the 12 KB cap drops the logo, a small logo stays', () => {
+  const { students, records } = fixture();
+  const small = 'data:image/png;base64,AAAA';
+  const big = 'data:image/png;base64,' + 'A'.repeat(20000);
+  assert.equal(buildSnapshot({ student: students[0], students, records, settings: { ...settings, mosqueLogo: small }, today: '2026-12-09' }).logo, small);
+  const s = buildSnapshot({ student: students[0], students, records, settings: { ...settings, mosqueLogo: big }, today: '2026-12-09' });
+  assert.equal('logo' in s, false);
+  assert.ok(new TextEncoder().encode(JSON.stringify(s)).length <= 12 * 1024);
+});
+
+test('golden vectors for pid and pkey (format is permanent)', async () => {
+  const r = await parentIds(KEY, 'student-1');
+  assert.deepEqual({ pid: r.pid, pkey: r.pkey }, GOLDEN);
+  assert.equal(r.pkeyBytes.length, 16);
+  const other = await parentIds(KEY, 'student-2');
+  assert.notEqual(other.pid, r.pid);
+  assert.notEqual(other.pkey, r.pkey);
+});
+
+test('URL round trip with and without the server', () => {
+  const pid = 'A'.repeat(22), pkey = 'B_-'.repeat(7) + 'B';
+  const plain = parentUrl('https://x.github.io/fajr/', pid, pkey);
+  assert.equal(plain, `https://x.github.io/fajr/parent.html#${pid}.${pkey}`);
+  assert.deepEqual(parseParentUrl(plain), { pid, pkey });
+  const withS = parentUrl('https://x.io', pid, pkey, 'https://my.server/a?b=1');
+  assert.deepEqual(parseParentUrl(withS), { pid, pkey, server: 'https://my.server/a?b=1' });
+  assert.ok(isParentUrl(withS));
+});
+
+test('isParentUrl refuses everything else', () => {
+  const pid = 'A'.repeat(22);
+  for (const t of ['', 'hello', `https://x.io/index.html#${pid}.${pid}`, 'https://x.io/parent.html', 'https://x.io/parent.html#abc.def',
+    `https://x.io/parent.html#${pid}`, `https://x.io/parent.html#${pid}.${pid}.${pid}`, 'fajr:123', null]) {
+    assert.equal(isParentUrl(t), false, String(t));
+  }
+});
+
+test('encrypt/decrypt round trip; a wrong key or tampering throws', async () => {
+  const a = await parentIds(KEY, 'x'), b = await parentIds(KEY, 'y');
+  const obj = { name: 'محمد', n: [1, 2] };
+  const c = await encryptSnapshot(a.pkey, obj);
+  assert.match(c, /^[A-Za-z0-9_-]+$/);
+  assert.deepEqual(await decryptSnapshot(a.pkey, c), obj);
+  assert.deepEqual(await decryptSnapshot(a.pkeyBytes, c), obj);
+  assert.notEqual(c, await encryptSnapshot(a.pkey, obj)); // random IV
+  await assert.rejects(decryptSnapshot(b.pkey, c));
+  await assert.rejects(decryptSnapshot(a.pkey, c.slice(0, -4) + 'AAAA'));
+  await assert.rejects(decryptSnapshot(a.pkey, 'zz'));
+});
+
+test('snapshotHash is stable for equal snapshots and ignores the stamp', async () => {
+  const { students, records } = fixture();
+  const mkSnap = (now) => buildSnapshot({ student: students[0], students, records, settings, today: '2026-12-09', now });
+  assert.equal(await snapshotHash(mkSnap(1)), await snapshotHash(mkSnap(2)));
+  const more = [...records, rec('A', '2026-12-04')];
+  const changed = buildSnapshot({ student: students[0], students, records: more, settings, today: '2026-12-09', now: 1 });
+  assert.notEqual(await snapshotHash(changed), await snapshotHash(mkSnap(1)));
+});
+
+const GOLDEN = { pid: '9LTdECb6FHwj_DXlMhZ2jA', pkey: 'qkA6OpJq_2E3gFPdzOjbmw' };
