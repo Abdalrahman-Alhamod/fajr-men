@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>mockup</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  /* Feed 1080×1350 / story 1080×1920: a headline, the phone (slightly tilted) and the brand line, on the night sky. */
+  body { width: var(--W); height: var(--H); }
+  .wrap { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; justify-items: center; }
+  .head { text-align: center; padding-top: var(--padTop); padding-inline: 70px; }
+  .head h1 { font-size: var(--h1); font-weight: 700; line-height: 1.25; color: #fff; letter-spacing: 0; }
+  .head p { margin-top: .5em; font-size: var(--sub); font-weight: 500; color: var(--gold); }
+  .stage { display: grid; place-items: center; width: 100%; min-height: 0; }
+  .tilt { transform: rotate(var(--tilt)); }
+  .foot { padding-bottom: var(--padBot); }
+  .foot .brand img { width: var(--logo); height: var(--logo); }
+  .foot .brand .name { font-size: calc(var(--logo) * .42); }
+  .foot .brand .sub { font-size: calc(var(--logo) * .27); }
+  .glow { position: absolute; left: 50%; top: 55%; width: 90%; aspect-ratio: 1; transform: translate(-50%, -50%); background: radial-gradient(closest-side, rgba(242, 181, 68, .22), transparent); }
+</style>
+</head>
+<body>
+<div class="sky"><div class="glow"></div><div class="horizon"></div></div>
+<div class="wrap">
+  <header class="head"><h1 id="title"></h1><p id="sub" hidden></p></header>
+  <main class="stage"><div class="tilt" id="device"></div></main>
+  <footer class="foot">
+    <div class="brand"><img src="../../brand/logo-color.svg" alt=""><div><div class="name">رجال الفجر</div><div class="sub">مجاني · يعمل دون إنترنت</div></div></div>
+  </footer>
+</div>
+<script>
+  // Parameters in the hash: JSON {shot, title, sub, w, h, bar, device: 'phone'|'laptop'}.
+  const p = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+  const story = p.h / p.w > 1.5;
+  const r = document.documentElement.style;
+  r.setProperty('--W', p.w + 'px'); r.setProperty('--H', p.h + 'px');
+  r.setProperty('--padTop', (story ? 190 : 84) + 'px');
+  r.setProperty('--padBot', (story ? 150 : 56) + 'px');
+  r.setProperty('--h1', (story ? 92 : 76) + 'px');
+  r.setProperty('--sub', (story ? 40 : 34) + 'px');
+  r.setProperty('--logo', (story ? 92 : 76) + 'px');
+  r.setProperty('--tilt', p.device === 'laptop' ? '0deg' : '-3deg');
+  if (p.bar) r.setProperty('--bar', p.bar);
+  document.getElementById('title').textContent = p.title;
+  if (p.sub) { const s = document.getElementById('sub'); s.textContent = p.sub; s.hidden = false; }
+  const dev = document.getElementById('device');
+  const img = new Image();
+  img.alt = ''; img.src = p.shot;
+  if (p.device === 'laptop') {
+    dev.innerHTML = '<div class="laptop"><div class="lid"></div><div class="base"></div></div>';
+    dev.querySelector('.laptop').style.setProperty('--lw', (p.w * 0.84) + 'px');
+    dev.querySelector('.lid').append(img);
+  } else {
+    dev.innerHTML = '<div class="phone"><div class="screen"><div class="bar"><div class="island"></div></div></div></div>';
+    dev.querySelector('.screen').append(img);
+  }
+  // the device fills the space between the headline and the brand line
+  const fit = () => {
+    const room = document.querySelector('.stage').clientHeight - (story ? 90 : 50);
+    if (p.device === 'laptop') return;
+    const pw = Math.min(p.w * 0.62, room / (844 / 390 + 0.115 + 0.052));
+    dev.querySelector('.phone').style.setProperty('--pw', pw + 'px');
+  };
+  document.fonts.ready.then(fit);
+  Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]).then(() => { window.__ready = true; });
+</script>
+</body>
+</html>

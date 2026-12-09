@@ -1,0 +1,68 @@
+/* Shared look of the marketing templates: the app's own font (fonts/ at the repo root) and brand colours
+   (marketing/brand/colors.md). Rendered by headless Chromium from file:// (marketing/tools/lib/render.mjs). */
+@font-face { font-family: 'Fajr Sans'; font-weight: 400; src: url('../../../fonts/plex-arabic-400.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F; }
+@font-face { font-family: 'Fajr Sans'; font-weight: 500; src: url('../../../fonts/plex-arabic-500.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F; }
+@font-face { font-family: 'Fajr Sans'; font-weight: 700; src: url('../../../fonts/plex-arabic-700.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F; }
+@font-face { font-family: 'Fajr Sans'; font-weight: 400; src: url('../../../fonts/plex-latin-400.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: 'Fajr Sans'; font-weight: 500; src: url('../../../fonts/plex-latin-500.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: 'Fajr Sans'; font-weight: 700; src: url('../../../fonts/plex-latin-700.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2000-206F; }
+
+:root {
+  --night: #0B1B33; --deep: #12284A; --dusk: #3A3460; --gold: #F2B544; --gold-1: #F6C35A; --rose: #F08A6B;
+  --cream: #FFF6DE; --text: #EEF2F8; --muted: #A3B4CC;
+  --g-dawn: linear-gradient(135deg, #F6C35A 0%, #F2B544 35%, #F08A6B 100%);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; }
+body {
+  font-family: 'Fajr Sans', sans-serif; color: var(--text); direction: rtl;
+  -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision;
+}
+
+/* The night-to-dawn sky of the icon: navy at the top, a warm glow rising from the bottom, a few stars. */
+.sky {
+  position: absolute; inset: 0; overflow: hidden;
+  background:
+    radial-gradient(70% 45% at 50% 100%, rgba(242, 181, 68, .42) 0%, rgba(240, 138, 107, .18) 45%, transparent 75%),
+    linear-gradient(180deg, #0B1B33 0%, #12284A 55%, #3A3460 85%, #4a3a5e 100%);
+}
+.sky::before { /* stars */
+  content: ''; position: absolute; inset: 0; opacity: .7;
+  background-image:
+    radial-gradient(circle at 12% 14%, #FFF6DE 0 2px, transparent 3px),
+    radial-gradient(circle at 82% 9%, #FFF6DE 0 1.6px, transparent 2.6px),
+    radial-gradient(circle at 64% 22%, #FFF6DE 0 1.2px, transparent 2.2px),
+    radial-gradient(circle at 28% 31%, #FFF6DE 0 1.2px, transparent 2.2px),
+    radial-gradient(circle at 91% 34%, #FFF6DE 0 1.8px, transparent 2.8px),
+    radial-gradient(circle at 6% 47%, #FFF6DE 0 1.2px, transparent 2.2px),
+    radial-gradient(circle at 46% 6%, #FFF6DE 0 1.4px, transparent 2.4px);
+}
+.sky .horizon { position: absolute; inset-inline: 0; bottom: 0; height: 22%; background: linear-gradient(180deg, transparent, rgba(8, 20, 38, .55)); }
+.sky .watermark { position: absolute; opacity: .06; }
+
+.brand { display: flex; align-items: center; gap: .5em; }
+.brand img { display: block; border-radius: 22%; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+.brand .name { font-weight: 700; color: #fff; line-height: 1.1; }
+.brand .sub { font-weight: 500; color: var(--muted); line-height: 1.3; }
+.gold { color: var(--gold); }
+.pill { display: inline-block; padding: .25em .9em; border-radius: 999px; border: 1.5px solid rgba(242, 181, 68, .55); color: var(--gold); font-weight: 500; }
+
+/* A plain modern phone, drawn in CSS: bezel, a status strip with the camera island (tinted like the top of the
+   screenshot, --bar), then the screenshot (390×844 CSS px of the app). */
+.phone {
+  position: relative; border-radius: calc(var(--pw) * .14); padding: calc(var(--pw) * .026);
+  width: var(--pw); box-sizing: content-box;
+  background: linear-gradient(145deg, #2a3343, #0c1018 40%, #1b2230);
+  box-shadow: 0 0 0 calc(var(--pw) * .004) rgba(255, 255, 255, .16) inset, 0 calc(var(--pw) * .09) calc(var(--pw) * .2) rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .6);
+}
+.phone .screen { position: relative; width: 100%; border-radius: calc(var(--pw) * .115); overflow: hidden; background: var(--bar, #0B1B33); }
+.phone .bar { height: calc(var(--pw) * .115); background: var(--bar, #0B1B33); position: relative; }
+.phone .island { position: absolute; top: calc(var(--pw) * .03); left: 50%; transform: translateX(-50%); width: 28%; height: calc(var(--pw) * .062); border-radius: 999px; background: #05070b; }
+.phone .screen img { display: block; width: 100%; aspect-ratio: 390 / 844; object-fit: cover; object-position: top; }
+
+/* A plain laptop: lid with the screenshot, a thin base. */
+.laptop { position: relative; width: var(--lw); }
+.laptop .lid { border-radius: calc(var(--lw) * .02) calc(var(--lw) * .02) 0 0; padding: calc(var(--lw) * .018); background: #0c1018; box-shadow: 0 0 0 1px rgba(255, 255, 255, .12) inset, 0 calc(var(--lw) * .05) calc(var(--lw) * .1) rgba(0, 0, 0, .55); }
+.laptop .lid img { display: block; width: 100%; aspect-ratio: 1440 / 900; object-fit: cover; object-position: top; border-radius: 2px; }
+.laptop .base { height: calc(var(--lw) * .03); margin-inline: calc(var(--lw) * -.06); border-radius: 0 0 calc(var(--lw) * .03) calc(var(--lw) * .03); background: linear-gradient(180deg, #c9cfd8, #8d96a3); box-shadow: 0 calc(var(--lw) * .02) calc(var(--lw) * .04) rgba(0, 0, 0, .45); }
+.laptop .base::before { content: ''; display: block; width: 16%; height: 40%; margin: 0 auto; border-radius: 0 0 8px 8px; background: rgba(0, 0, 0, .18); }

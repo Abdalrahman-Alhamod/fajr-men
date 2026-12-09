@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>social</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  body { width: var(--W); height: var(--H); }
+  .layer { position: absolute; inset: 0; }
+  .phone-abs { position: absolute; }
+  h1, h2, p { margin: 0; }
+  .name { font-weight: 700; color: #fff; line-height: 1.15; }
+  .tag { font-weight: 700; color: var(--gold); line-height: 1.35; }
+  .line { font-weight: 400; color: var(--text); line-height: 1.6; opacity: .92; }
+  .pills { display: flex; flex-wrap: wrap; gap: .5em; }
+  .logo { display: block; border-radius: 22%; box-shadow: 0 10px 40px rgba(0, 0, 0, .4); }
+  .safe-guide { display: none; } /* set ?guides to outline the safe area while editing */
+  .guides .safe-guide { display: block; position: absolute; outline: 2px dashed rgba(255, 255, 255, .5); }
+  .thumb-title { font-weight: 700; color: #fff; line-height: 1.25; text-shadow: 0 4px 24px rgba(0, 0, 0, .45); }
+  .thumb-title::after { content: ''; display: block; width: 28%; height: .12em; margin-top: .25em; border-radius: 99px; background: var(--g-dawn); }
+</style>
+</head>
+<body>
+<div class="sky"><img class="watermark" id="wm" src="../../brand/logo-white.svg" alt=""><div class="horizon"></div></div>
+<div class="layer" id="root"></div>
+<script>
+  // Hash JSON: {kind: 'wide'|'cover'|'banner'|'profile'|'thumb', w, h, shots: [file URLs], title?, safe?: [w, h], guides?}
+  const p = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+  const { w: W, h: H } = p;
+  const s = document.documentElement.style;
+  s.setProperty('--W', W + 'px'); s.setProperty('--H', H + 'px');
+  if (p.guides) document.body.classList.add('guides');
+  const root = document.getElementById('root');
+  const wm = document.getElementById('wm');
+  const T = {
+    name: 'رجال الفجر',
+    tag: 'حضورٌ يُحفَظ، وهمّةٌ تُكافأ',
+    line: 'تطبيق مجاني يسجّل حضور الشباب لصلاة الفجر بمسح بطاقة، ويصنع لوحات الشرف والتقارير لواتساب، ويعمل دون إنترنت.',
+    pills: ['مجاني', 'بلا حسابات', 'يعمل دون إنترنت', 'مفتوح المصدر'],
+  };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const logo = (size) => { const i = el('img', 'logo'); i.src = '../../brand/logo-color.svg'; i.alt = ''; i.style.width = i.style.height = size + 'px'; return i; };
+  const phone = (src, pw, { x, y, rot = 0, z = 1, bar = '#0B1B33' }) => {
+    const d = el('div', 'phone phone-abs');
+    d.style.cssText = `--pw:${pw}px; --bar:${bar}; left:${x}px; top:${y}px; transform:rotate(${rot}deg); z-index:${z}`;
+    d.innerHTML = '<div class="screen"><div class="bar"><div class="island"></div></div></div>';
+    const img = el('img'); img.src = src; img.alt = ''; d.querySelector('.screen').append(img);
+    root.append(d); return d;
+  };
+  const shots = p.shots || [];
+  const bars = p.bars || [];
+  const safe = (sw, sh) => { const g = el('div', 'safe-guide'); g.style.cssText = `width:${sw}px;height:${sh}px;left:${(W - sw) / 2}px;top:${(H - sh) / 2}px`; root.append(g); };
+  const pills = (fs) => { const d = el('div', 'pills'); d.style.fontSize = fs + 'px'; for (const t of T.pills) d.append(el('span', 'pill', t)); return d; };
+
+  if (p.kind === 'profile') {
+    document.querySelector('.sky').remove();
+    const i = logo(W); i.style.borderRadius = '0'; i.style.boxShadow = 'none'; root.append(i);
+  } else if (p.kind === 'wide') {
+    // text at the start (right), two phones at the end (left)
+    const u = H / 630;
+    wm.style.cssText = `width:${H * 1.1}px; right:${-H * 0.25}px; bottom:${-H * 0.32}px`;
+    const box = el('div');
+    box.style.cssText = `position:absolute; right:${70 * u}px; top:50%; transform:translateY(-50%); width:${W * 0.52}px; display:grid; gap:${18 * u}px; justify-items:start`;
+    const head = el('div', 'brand'); head.style.gap = 22 * u + 'px';
+    head.append(logo(112 * u), Object.assign(el('h1', 'name', T.name), { style: `font-size:${76 * u}px` }));
+    const tag = el('p', 'tag', T.tag); tag.style.fontSize = 38 * u + 'px';
+    const line = el('p', 'line', T.line); line.style.fontSize = 25 * u + 'px';
+    box.append(head, tag, line, pills(21 * u));
+    root.append(box);
+    const pw = 214 * u;
+    phone(shots[1] || shots[0], pw * 0.92, { x: 70 * u, y: 120 * u, rot: -6, z: 1, bar: bars[1] || bars[0] });
+    phone(shots[0], pw, { x: 250 * u, y: 70 * u, rot: 4, z: 2, bar: bars[0] });
+  } else if (p.kind === 'cover') {
+    // centred text in the safe area; phones at both edges (cropped on phones, decorative)
+    const u = H / 624;
+    safe(p.safe?.[0] || 1200, p.safe?.[1] || 470);
+    wm.style.cssText = `width:${H * 1.3}px; left:50%; transform:translateX(-50%); bottom:${-H * 0.55}px; opacity:.05`;
+    const box = el('div');
+    box.style.cssText = `position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:grid; gap:${16 * u}px; justify-items:center; text-align:center; width:${(p.safe?.[0] || 1200) * 0.7}px`;
+    const head = el('div', 'brand'); head.style.gap = 22 * u + 'px';
+    head.append(logo(104 * u), Object.assign(el('h1', 'name', T.name), { style: `font-size:${84 * u}px` }));
+    const tag = el('p', 'tag', T.tag); tag.style.fontSize = 40 * u + 'px';
+    box.append(head, tag, pills(24 * u));
+    root.append(box);
+    const pw = 190 * u;
+    phone(shots[0], pw, { x: W - pw - 70 * u, y: 120 * u, rot: 6, bar: bars[0] });
+    phone(shots[1] || shots[0], pw, { x: 70 * u, y: 120 * u, rot: -6, bar: bars[1] || bars[0] });
+  } else if (p.kind === 'banner') {
+    // YouTube: everything in the centred safe area (1546×423 of 2560×1440)
+    const [sw, sh] = p.safe || [1546, 423];
+    safe(sw, sh);
+    wm.style.cssText = `width:${H * 0.9}px; left:50%; transform:translateX(-50%); bottom:${-H * 0.2}px; opacity:.05`;
+    const box = el('div');
+    box.style.cssText = `position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:${sw}px; height:${sh}px; display:flex; align-items:center; justify-content:center; gap:56px`;
+    const txt = el('div'); txt.style.cssText = 'display:grid; gap:14px';
+    const n = el('h1', 'name', T.name); n.style.fontSize = '160px';
+    const tag = el('p', 'tag', T.tag); tag.style.fontSize = '68px';
+    txt.append(n, tag);
+    box.append(logo(330), txt);
+    root.append(box);
+  } else if (p.kind === 'thumb') {
+    // video thumbnail template: the title (param) at the start, one phone at the end, the logo in the corner
+    wm.style.cssText = `width:${H}px; right:${-H * 0.2}px; bottom:${-H * 0.35}px`;
+    const box = el('div');
+    box.style.cssText = `position:absolute; right:70px; top:50%; transform:translateY(-50%); width:${W * 0.56}px; display:grid; gap:26px`;
+    const t = el('h2', 'thumb-title', p.title || 'عنوان الفيديو هنا'); t.style.fontSize = (p.title && p.title.length > 22 ? 70 : 88) + 'px';
+    const b = el('div', 'brand'); b.style.gap = '16px';
+    b.append(logo(70), Object.assign(el('span', 'name', T.name), { style: 'font-size:38px' }));
+    box.append(t, b);
+    root.append(box);
+    phone(shots[0], 256, { x: 100, y: 46, rot: -4, bar: bars[0] });
+  }
+  Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]).then(() => { window.__ready = true; });
+</script>
+</body>
+</html>
