@@ -38,6 +38,9 @@ const ENDED = 'sync-ended'; // meta row: {reason, at} after the server ended thi
 // it replaces the local resetAt (even when lower) and is the only reset that filters pulled attendance (none
 // pulled yet: nothing is filtered).
 const GROUP_RESET = 'group-reset';
+// meta row: {group, at, hashes: {pid: hash}} of the parent-page publisher (data/parent-publish.js). Device-local, never
+// synced; it belongs to the group, so leaving the group clears it.
+const PARENT_PUBLISH = 'parent-publish';
 
 // Shape check and cleaning of a pulled setting value (null: refused).
 const SETTINGS = {
@@ -65,6 +68,32 @@ const photoStamp = (st) => (st.photoAt != null ? num(st.photoAt) : st.photo inst
 const same = (a, b) => canonical(a) === canonical(b);
 
 // ---------- state and outbox ----------
+
+/**
+ * The parent-page publisher's bookkeeping (data/parent-publish.js), or null.
+ * @returns {Promise<{group: string, at: number, hashes: Record<string, string>}|null>}
+ */
+export async function getParentPublish() {
+  const row = await I.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').get(PARENT_PUBLISH)));
+  if (!row) return null;
+  const { key: _k, ...v } = row;
+  return v;
+}
+
+/**
+ * Store the parent-page publisher's bookkeeping, only while sync is on with the same `group` (a leave or another
+ * group meanwhile wins: nothing is written). True when written.
+ * @param {{group: string, at: number, hashes: Record<string, string>}} v
+ * @returns {Promise<boolean>}
+ */
+export function setParentPublish(v) {
+  return I.tx(['meta'], 'readwrite', async (t) => {
+    const meta = t.objectStore('meta');
+    if ((await req(meta.get('sync')))?.group !== v.group) return false;
+    await req(meta.put({ ...v, key: PARENT_PUBLISH }));
+    return true;
+  });
+}
 
 /**
  * This device's sync state, or null when sync is off.
@@ -98,12 +127,14 @@ export async function setSyncState(patch, { ended } = {}) {
       await req(meta.delete('stamps'));
       await req(meta.delete(IDBKeyRange.bound(PENDING_PHOTO, PENDING_PHOTO + '\uffff')));
       await req(meta.delete(GROUP_RESET));
+      await req(meta.delete(PARENT_PUBLISH));
       return false;
     }
     const cur = await req(meta.get('sync'));
     if (!cur) { // creating or joining a group again
       await req(meta.delete(ENDED));
       await req(meta.delete(GROUP_RESET));
+      await req(meta.delete(PARENT_PUBLISH));
     } else if (cur.role === 'main' && patch.role && patch.role !== 'main') {
       const box = t.objectStore('outbox');
       if (await req(box.get('reset:'))) {

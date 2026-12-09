@@ -257,8 +257,9 @@ async function boot() {
     if (document.visibilityState === 'visible') banner.check();
   });
   await route();
-  // Sync (opt-in): installs its triggers and runs once; with no group stored it does nothing.
-  startSync();
+  // Sync (opt-in): installs its triggers and runs once; with no group stored it does nothing. A successful run also
+  // publishes the parent pages (at most every 10 minutes).
+  startSync({ publish: true });
 }
 
 // index.html shows «حدّث نظام الجهاز أو المتصفح» on browsers older than the minimum (iOS 15.4); nothing boots.

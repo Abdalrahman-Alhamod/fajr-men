@@ -14,8 +14,10 @@ const CACHE = PREFIX + VERSION;
 const ASSETS = [
   './',
   './index.html',
+  './parent.html',
   './manifest.webmanifest',
   './css/app.css',
+  './css/parent.css',
   './fonts/plex-arabic-400.woff2',
   './fonts/plex-arabic-500.woff2',
   './fonts/plex-arabic-700.woff2',
@@ -52,10 +54,12 @@ const ASSETS = [
   './js/core/whatsapp.js',
   './js/core/zip.js',
   './js/data/db.js',
+  './js/data/parent-publish.js',
   './js/data/repo.js',
   './js/data/repo-sync.js',
   './js/data/sync-api.js',
   './js/data/sync.js',
+  './js/parent/main.js',
   './js/router.js',
   './js/routes.js',
   './js/ui/avatar.js',
@@ -141,7 +145,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return; // never handle cross-origin requests
   if (url.pathname.includes('/tests/')) return; // test pages and fixtures always go to the network
 
-  // The app is a single page with hash routes: any navigation to the app root serves the cached shell.
+  // The app is a single page with hash routes: any navigation to the app root serves the cached shell. Other pages
+  // (parent.html, the parent page) are served as themselves, from the cache below.
   if (req.mode === 'navigate') {
     const root = new URL(self.registration.scope).pathname;
     if (url.pathname === root || url.pathname === root + 'index.html') {

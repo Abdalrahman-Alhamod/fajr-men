@@ -19,6 +19,8 @@
 // until dismissed); a member never pushes `reset:` (main only). Anything else backs off 30 s, 2 min, then 10 min
 // (a 429's Retry-After replaces the step's delay). The backoff resets on success and on a manual run. A run where every pulled row was skipped still advances, and
 // reports `unknown` without backoff.
+// After a successful run, with `publish` on (the app), the parent pages are published without waiting
+// (data/parent-publish.js).
 // Triggers (startSync): app start, `online`, back to visible, 20 s after the last local write (the `fajr:outbox`
 // event repo.js dispatches whenever a transaction queues keys; the ones applyRemote causes are ignored) and every
 // 5 min while visible. While a retry is pending, only `online` and manual runs bypass it.
@@ -39,9 +41,10 @@
 import * as repo from './repo.js';
 import * as api from './sync-api.js';
 import { importKeys, recordKey, seal, open, newDataKey } from '../core/sync-crypto.js';
-import { encodeInvite, encodeRecovery, parseSyncCode, isSyncServer } from '../core/sync-code.js';
+import { encodeInvite, encodeRecovery, parseSyncCode, isSyncServer, DEFAULT_SYNC_SERVER } from '../core/sync-code.js';
 import { solvePow } from '../core/pow.js';
 import { duplicateGroups } from '../core/names.js';
+import { publishParents } from './parent-publish.js';
 
 const DEBOUNCE = 20_000;
 const PERIOD = 5 * 60_000;
@@ -77,6 +80,7 @@ const defaults = () => ({
   online: () => typeof navigator === 'undefined' || navigator.onLine !== false,
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout: (id) => globalThis.clearTimeout(id),
+  publish: false,
 });
 
 let deps = defaults();
@@ -173,8 +177,11 @@ export function onSyncStatus(fn) {
  * Configure the engine and install its triggers (called once from app.js). Calling it again replaces the previous
  * configuration. Tests inject `fetch`, `now`, `visibility`, `online`, `setTimeout`/`clearTimeout`, and may pass
  * `triggers: false` to only configure (no listeners, no start run, no periodic timer; retries are still scheduled).
+ * `publish: true` (the app) publishes the parent pages after each successful run (data/parent-publish.js, at most
+ * once every 10 minutes); off by default, so engine tests switching devices never race a publisher.
  * @param {{fetch?: typeof fetch, now?: () => number, visibility?: () => string, online?: () => boolean,
- *   setTimeout?: (fn: () => void, ms: number) => any, clearTimeout?: (id: any) => void, triggers?: boolean}} [opts]
+ *   setTimeout?: (fn: () => void, ms: number) => any, clearTimeout?: (id: any) => void, triggers?: boolean,
+ *   publish?: boolean}} [opts]
  * @returns {void}
  */
 export function startSync(opts = {}) {
@@ -337,6 +344,10 @@ async function run(reason) {
     if (allSkipped) res.error = 'unknown';
     setPhase(allSkipped ? 'error' : 'idle', allSkipped ? 'unknown' : null);
     await refresh();
+    // Parent pages (data/parent-publish.js): fired and forgotten, so the run and its lock never wait for it.
+    if (res.ok && deps.publish) {
+      publishParents({ fetch: deps.fetch, now: deps.now, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout }).catch(() => {});
+    }
     return res;
   } catch (e) {
     return fail(e, state, counts);
@@ -558,8 +569,8 @@ export async function needsSyncBeforeSend() {
 // Every failure is thrown as an Error whose message is the Arabic text to show and whose `code` says why
 // (LIFECYCLE_TEXT's keys, or the server's code when it has no text of its own).
 
-/** The sync server the app uses when none is entered in «خيارات متقدمة» (docs/SYNC-SERVER.md). */
-export const DEFAULT_SYNC_SERVER = 'https://fajr-sync.fajr-men.workers.dev';
+/** The sync server the app uses when none is entered in «خيارات متقدمة» (core/sync-code.js; parent.html reads it there). */
+export { DEFAULT_SYNC_SERVER };
 
 /** Messages of the lifecycle failures, by code. */
 export const LIFECYCLE_TEXT = Object.freeze({

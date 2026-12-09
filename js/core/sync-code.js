@@ -1,6 +1,9 @@
 // Join (invite) and recovery codes: "FAJRSYNC1|I|<b64url json>" / "FAJRSYNC1|R|<b64url json>".
 import { b64urlEncode, b64urlDecode } from './sync-crypto.js';
 
+/** The sync server the app uses when none is entered in «خيارات متقدمة» (docs/SYNC-SERVER.md). Re-exported by data/sync.js. */
+export const DEFAULT_SYNC_SERVER = 'https://fajr-sync.fajr-men.workers.dev';
+
 const PREFIX = 'FAJRSYNC1|';
 const enc = new TextEncoder();
 const dec = new TextDecoder('utf-8', { fatal: true });

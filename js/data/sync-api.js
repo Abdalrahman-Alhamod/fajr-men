@@ -154,3 +154,15 @@ export const push = (o, body) => call(o, 'POST', '/v1/push', body);
  *   role?: 'main'|'member'|'scanner'}>}  `role`: the caller's (servers before device roles leave it out)
  */
 export const pull = (o, since) => call(o, 'GET', `/v1/pull?since=${Math.max(0, Math.floor(Number(since) || 0))}`);
+
+/** Most parent snapshots per PUT /v1/parent (server PARENT_MAX_ITEMS). */
+export const MAX_PARENT_ITEMS = 100;
+
+/**
+ * Upload encrypted parent-page snapshots (any role). A pid listed in `refused` belongs to another group: never retry it.
+ * @param {ApiOpts} o
+ * @param {{pid: string, data: string, updatedAt: number}[]} items  at most MAX_PARENT_ITEMS
+ * @returns {Promise<{accepted: number, refused: string[]}>}
+ */
+export const putParent = (o, items) => call(o, 'PUT', '/v1/parent', { items });
+

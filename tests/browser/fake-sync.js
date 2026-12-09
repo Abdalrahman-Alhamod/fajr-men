@@ -34,6 +34,9 @@
 //     echoes its `role`.
 //   - `legacy: true` plays a Worker from before roles (v1.4): no caps, an invite's `role` is ignored (a member invite,
 //     no echo), and PATCH {role: 'scanner'} is 422 bad_request.
+//   - parent snapshots: PUT /v1/parent {items: [{pid, data, updatedAt}]} (any role, ≤ 100 items, else 422) upserts
+//     newer-wins per pid; a pid stored by another group is refused and listed: {accepted, refused}. GET
+//     /v1/parent/<pid> needs no auth: {data, updatedAt} or 404 not_found (a malformed pid too).
 // Simplified: no group byte/record caps, no request-rate window (tests inject 429s), no last_seen updates, secrets
 // are kept in clear, the device name is only trimmed. `pageSize` lowers MAX_PULL_ROWS so tests exercise the paging
 // loop.
@@ -76,6 +79,8 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
   const invites = new Map();
   /** @type {Map<string, boolean>} challenge -> used */
   const challenges = new Map();
+  /** @type {Map<string, {group: string, data: string, updatedAt: number}>} */
+  const parents = new Map();
   const calls = []; // {method, path, n, body?}
   const perPath = new Map();
   let injector = null;
@@ -137,6 +142,26 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     while (n < all.length && (n === 0 || total + all[n].data.length <= pullBytes)) total += all[n++].data.length;
     const rows = all.slice(0, n).map(({ key, kind, updatedAt, data, seq }) => ({ key, kind, updatedAt, data, seq }));
     return json({ rows, next: rows[n - 1].seq, done: n === all.length && all.length < limit, role: dev.role });
+  }
+
+  function putParent(dev, b) {
+    const items = b.items;
+    if (!Array.isArray(items) || items.length > 100) throw bad();
+    let accepted = 0;
+    const refused = [];
+    for (const it of items) {
+      const { pid, data, updatedAt } = it ?? {};
+      if (typeof pid !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(pid) || typeof data !== 'string' || !data || data.length > 20000) throw bad();
+      if (!Number.isSafeInteger(updatedAt) || updatedAt <= 0) throw bad();
+    }
+    for (const { pid, data, updatedAt } of items) {
+      const old = parents.get(pid);
+      if (old && old.group !== dev.group) { if (!refused.includes(pid)) refused.push(pid); continue; }
+      if (old && updatedAt <= old.updatedAt) continue;
+      parents.set(pid, { group: dev.group, data, updatedAt });
+      accepted++;
+    }
+    return json({ accepted, refused });
   }
 
   function body(init) {
@@ -210,13 +235,18 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
       }
       if (method === 'POST' && path === '/v1/groups') return await createGroup(body(init));
       if (method === 'POST' && path === '/v1/join') return join(body(init));
+      if (method === 'GET' && path.startsWith('/v1/parent/')) {
+        const p = parents.get(path.slice('/v1/parent/'.length));
+        return p ? json({ data: p.data, updatedAt: p.updatedAt }) : json({ error: 'not_found' }, 404);
+      }
       const devPath = /^\/v1\/devices\/([A-Za-z0-9_-]{1,64})$/.exec(path);
-      if (!devPath && !['/v1/invites', '/v1/recovery', '/v1/devices', '/v1/groups/me', '/v1/push', '/v1/pull'].includes(path)) {
+      if (!devPath && !['/v1/invites', '/v1/recovery', '/v1/devices', '/v1/groups/me', '/v1/push', '/v1/pull', '/v1/parent'].includes(path)) {
         return json({ error: 'not_found' }, 404);
       }
       const dev = auth(headers, url);
       if (method === 'POST' && path === '/v1/push') return push(dev, String(init.body ?? ''));
       if (method === 'GET' && path === '/v1/pull') return pull(dev, url);
+      if (method === 'PUT' && path === '/v1/parent') return putParent(dev, body(init));
       if (method === 'POST' && path === '/v1/invites') {
         mainOnly(dev);
         const role = legacy ? 'member' : body(init).role ?? 'member';
@@ -272,7 +302,8 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     perPath.set(path, n);
     const call = { method, path, n, bodyLength: typeof init.body === 'string' ? init.body.length : 0,
       caps: url.searchParams.get('caps'), capsHeader: new Headers(init.headers || {}).get('X-Fajr-Caps'), since: url.searchParams.get('since'),
-      body: path === '/v1/join' && typeof init.body === 'string' ? JSON.parse(init.body) : undefined };
+      body: path === '/v1/join' && typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+      pids: method === 'PUT' && path === '/v1/parent' && typeof init.body === 'string' ? JSON.parse(init.body).items?.map((i) => i.pid) : undefined };
     calls.push(call);
     const what = injector ? await injector(call) : undefined;
     if (what === 'network') throw new TypeError('Failed to fetch');
@@ -288,6 +319,7 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     groups.delete(group);
     for (const [k, inv] of invites) if (inv.group === group) invites.delete(k);
     for (const d of devices.values()) if (d.group === group) d.removed = 2;
+    for (const [pid, p] of parents) if (p.group === group) parents.delete(pid);
   }
 
   return {
@@ -310,5 +342,9 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     putRaw(group, row) { const g = groups.get(group); g.records.set(row.key, { ...row, seq: ++g.seq }); },
     rows(group) { return [...groups.get(group).records.values()].sort((a, b) => a.seq - b.seq); },
     seq(group) { return groups.get(group).seq; },
+    /** The stored parent snapshot of a pid ({group, data, updatedAt}) or undefined. */
+    parent(pid) { return parents.get(pid); },
+    /** Store a parent snapshot directly (another group's pid, a page test's data). */
+    putParentRaw(pid, row) { parents.set(pid, { ...row }); },
   };
 }

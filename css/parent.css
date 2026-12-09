@@ -1,0 +1,87 @@
+/* parent.html (js/parent/main.js): the read-only page of one child. Builds on css/app.css tokens and components
+   (.card, .segmented, .cal, .badge); only the page layout and the read-only calendar are here. */
+
+.pp-page {
+  max-inline-size: 560px; margin-inline: auto;
+  padding: calc(12px + var(--safe-top)) calc(var(--gutter) + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(var(--gutter) + var(--safe-left));
+  display: grid; gap: 14px;
+}
+.pp-main { display: grid; gap: 14px; }
+
+/* brand line: logo (or the app icon) + «<mosque> — رجال الفجر» */
+.pp-brand { display: flex; align-items: center; gap: 10px; min-block-size: 44px; }
+.pp-mosque { margin: 0; font-weight: 600; color: var(--c-muted); line-height: 1.35; min-inline-size: 0; }
+.pp-mosque .brand-name { color: var(--c-text); }
+.pp-logo-plate {
+  flex: none; display: grid; place-items: center; inline-size: 44px; block-size: 44px; border-radius: 12px;
+  background: #FFFFFF; box-shadow: var(--shadow-1), 0 0 0 1px var(--c-border); overflow: hidden;
+}
+.pp-logo { inline-size: 100%; block-size: 100%; object-fit: contain; padding: 3px; }
+
+/* the child */
+.pp-child { display: grid; gap: 2px; }
+.pp-name { font-size: 1.5rem; line-height: 1.3; overflow-wrap: anywhere; }
+.pp-halaqa { color: var(--c-muted); }
+
+/* month tabs and summary */
+.pp-tabs { margin-block-end: 12px; }
+.pp-tabs > button { min-block-size: var(--tap); }
+.pp-panel { display: grid; gap: 10px; border-radius: 8px; }
+.pp-summary, .pp-streak { color: var(--c-muted); }
+.pp-summary strong, .pp-streak strong { color: var(--c-text); font-weight: 700; }
+.pp-streak { margin-block-start: -6px; }
+
+/* read-only calendar: no hover or press feedback */
+.pp-cal .cal-day { cursor: default; aspect-ratio: 1 / 1.1; }
+.pp-cal .cal-day:hover, .pp-cal .cal-day:active { transform: none; }
+.pp-cal .cal-day:not(.is-present):hover { box-shadow: none; }
+.pp-cal .cal-day::after { content: none; }
+.pp-mark { display: block; inline-size: 14px; block-size: 14px; line-height: 0; opacity: 1; }
+.pp-mark svg, .pp-legend-mark svg { inline-size: 100%; block-size: 100%; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.pp-legend-mark svg { inline-size: 14px; block-size: 14px; }
+.pp-cal .cal-day.is-present .pp-mark { color: #FFFFFF; }
+.pp-cal .cal-day.is-absent .pp-mark { color: var(--c-absent-text); opacity: 1; }
+.pp-cal .cal-day.is-off .pp-mark { color: var(--c-muted); }
+.pp-cal .cal-day.is-future { background: transparent; box-shadow: inset 0 0 0 1px var(--c-border); }
+.pp-legend-mark {
+  display: inline-grid; place-items: center; inline-size: 20px; block-size: 20px; border-radius: 6px;
+  font-size: .75rem; font-weight: 700; line-height: 1;
+}
+.pp-legend-mark.is-present { background: var(--c-present-strong); color: #FFFFFF; }
+.pp-legend-mark.is-absent { background: var(--c-absent-soft); color: var(--c-absent-text); }
+[data-theme="dark"] .pp-legend-mark.is-absent { background: rgba(217, 84, 77, .3); }
+.pp-legend-mark.is-off { background: var(--c-surface-2); color: var(--c-muted); box-shadow: inset 0 0 0 1px var(--c-border); }
+
+/* honor board */
+.pp-honor { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.pp-honor-row {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: var(--r-control);
+}
+.pp-honor-row + .pp-honor-row { box-shadow: 0 -1px 0 var(--c-border); }
+.pp-honor-row.is-child { background: var(--c-gold-soft); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c-gold) 70%, transparent); }
+.pp-honor-row.is-child + .pp-honor-row { box-shadow: none; }
+.pp-honor-rank {
+  display: grid; place-items: center; inline-size: 30px; block-size: 30px; border-radius: 50%;
+  background: var(--c-surface-2); color: var(--c-text); font-weight: 700; font-size: .9375rem; font-variant-numeric: tabular-nums;
+}
+.pp-honor-rank.is-top-1 { background: linear-gradient(135deg, #FBD877, #E9A92F); color: #3B2600; }
+.pp-honor-rank.is-top-2 { background: linear-gradient(135deg, #E9EDF2, #B7C0CC); color: #1E2A3A; }
+.pp-honor-rank.is-top-3 { background: linear-gradient(135deg, #F2BE9A, #C98157); color: #2E1607; }
+.pp-honor-name { font-weight: 600; min-inline-size: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pp-honor-n { color: var(--c-muted); font-size: .875rem; white-space: nowrap; }
+.pp-you { font-size: .75rem; }
+.pp-rank { margin-block-start: 12px; padding-block-start: 10px; border-block-start: 1px solid var(--c-border); color: var(--c-muted); }
+.pp-rank strong { color: var(--c-accent); font-size: 1.125rem; }
+.pp-empty { color: var(--c-muted); }
+
+.pp-updated { text-align: center; color: var(--c-faint); font-size: .875rem; }
+
+/* loading, no data, invalid link, offline */
+.pp-state { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 32px 20px; }
+.pp-state-icon {
+  display: grid; place-items: center; inline-size: 56px; block-size: 56px; border-radius: 50%;
+  background: var(--c-gold-soft); color: var(--c-accent); font-size: 1.5rem; font-weight: 700;
+}
+.pp-state-text { font-size: 1.0625rem; font-weight: 600; line-height: 1.6; max-inline-size: 32ch; }
+.pp-noscript { text-align: center; padding: 16px; }

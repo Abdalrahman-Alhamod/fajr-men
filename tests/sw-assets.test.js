@@ -86,6 +86,14 @@ test('manifest has the required fields', () => {
   for (const ic of m.icons) assert.ok(!/\s/.test(ic.purpose || 'any'), `one purpose per entry: ${ic.src} "${ic.purpose}"`);
 });
 
+test('the parent page is precached and never answered with the app shell', () => {
+  const list = assets();
+  for (const a of ['./parent.html', './css/parent.css', './js/parent/main.js']) assert.ok(list.includes(a), `missing ${a}`);
+  const nav = sw.slice(sw.indexOf("if (req.mode === 'navigate')"), sw.indexOf('event.respondWith(caches.open(CACHE).then((cache) => cache.match(req)'));
+  assert.match(nav, /url\.pathname === root \|\| url\.pathname === root \+ 'index\.html'/);
+  assert.ok(!/parent/.test(nav.replace(/\/\/.*$/gm, '')), 'the shell branch must not take parent.html');
+});
+
 test('cache name is scoped to the app path (several apps can share a github.io origin)', () => {
   assert.match(sw, /new URL\(self\.registration\.scope\)\.pathname/);
   assert.match(sw, /const CACHE = PREFIX \+ VERSION/);

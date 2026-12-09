@@ -1194,7 +1194,8 @@ export async function requestPersistence() {
 
 // ---------- sync (js/data/repo-sync.js) ----------
 
-export { getSyncState, setSyncState, getSyncEnded, clearSyncEnded, listOutbox, ackOutbox, queueAll, readForPush, applyRemote, dropRefusedEdits } from './repo-sync.js';
+export { getSyncState, setSyncState, getSyncEnded, clearSyncEnded, listOutbox, ackOutbox, queueAll, readForPush, applyRemote, dropRefusedEdits,
+  getParentPublish, setParentPublish } from './repo-sync.js';
 
 /**
  * Internals shared with repo-sync.js only (not part of the repository's API).

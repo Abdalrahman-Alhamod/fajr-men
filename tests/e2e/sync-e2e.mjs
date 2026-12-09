@@ -20,6 +20,8 @@
 //     «ماسح»; C's scan reaches A and B; C has no «تعديل» on the student page, and the edit form shows «هذا الجهاز
 //     للمسح فقط — اطلب من المشرف إجراء التعديل»; A presses «جعله مشرفاً» in the device list, and after a sync C
 //     opens the edit form and its rename reaches A.
+//  7. A's runs published the parent snapshots: phone B opens one child's parent.html link (computed on A, as on the
+//     card back) and sees the name and the month's attendance.
 // Prints PASS/FAIL per check and SYNC-E2E:PASS / SYNC-E2E:FAIL at the end.
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs';
@@ -490,6 +492,22 @@ async function main() {
     check('5. A\'s share with a change waiting shows «لم تكتمل المزامنة»', sZ === 'added' && waitingA > 0 && asked, `pending ${waitingA}`);
     await A.key('Escape');
     await A.offline(false);
+
+    // ---- 7. the parent page: A's sync published the snapshots; B (a plain browser tab now) opens one child's link ----
+    await A.evaluate(`import('/js/data/parent-publish.js').then((m) => m.publishIdle())`);
+    const link = await A.evaluate(`Promise.all([${REPO}, import('/js/core/parent.js')]).then(async ([r, p]) => {
+      const st = await r.getSyncState();
+      const recs = await r.listAttendance();
+      const kid = (await r.listStudents()).find((s) => recs.some((x) => x.studentId === s.id));
+      const ids = await p.parentIds(st.dataKey, kid.id);
+      return { name: kid.name, url: p.parentUrl(location.origin, ids.pid, ids.pkey, st.server) };
+    })`);
+    await B.goto(link.url);
+    const shown = await B.waitFor(`document.querySelector('.pp-name')?.textContent === ${JSON.stringify(link.name)}`, 20000);
+    const cells = await B.evaluate(`document.querySelectorAll('.pp-cal .cal-day.is-present, .pp-cal .cal-day.is-absent').length`);
+    await B.screenshot('10-b-parent-page.png');
+    check('7. A publishes after its sync; parent.html opens one child\'s link and shows the attendance', shown && cells > 0,
+      `${link.name}: ${cells} days with a session`);
 
     for (const b of [A, B, C]) {
       const errs = b.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError/.test(e || ''));
