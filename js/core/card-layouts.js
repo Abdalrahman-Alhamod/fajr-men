@@ -25,11 +25,6 @@ export const PRESETS = Object.freeze([
 export const PRESET_VALUES = Object.freeze([...PRESETS.flatMap((p) => [`${p.key}-p`, `${p.key}-l`]), 'stickers']);
 /** Layout of a new install. */
 export const DEFAULT_LAYOUT = 'std-p';
-/**
- * Interim: the five buttons of the current cards view (old keys, still understood as legacy values). Goes with
- * the size picker.
- */
-export const LAYOUT_KEYS = Object.freeze(['badge', 'badge-lg', '8', 'cr80', 'stickers']);
 
 const LEGACY = Object.freeze({ badge: 'std-p', 'badge-lg': 'md-p', cr80: 'std-l', 8: 'wide-l' });
 const CUSTOM_RE = /^custom:(\d{1,3}(?:\.\d)?)x(\d{1,3}(?:\.\d)?)$/;

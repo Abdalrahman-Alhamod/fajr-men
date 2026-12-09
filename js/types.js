@@ -68,7 +68,7 @@
  * @property {string|null} deviceId              random UUID created on first launch (local)
  * @property {number|null} lastBackupAt          epoch ms of the last confirmed backup (local)
  * @property {number|null} resetAt               epoch ms of the last "reset attendance" (travels in backups)
- * @property {CardLayoutKey} cardLayout          QR cards print layout (local)
+ * @property {CardLayoutKey} cardLayout          QR cards print layout (local; legacy values move on read)
  * @property {boolean} cardCutMarks              crop marks on printed cards (local)
  * @property {string} countryCode                '' or 1–4 digits, for parent numbers written with a leading 0
  * @property {MessageTemplates|null} messageTemplates

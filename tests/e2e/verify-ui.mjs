@@ -12,7 +12,9 @@
 //          RTL text and a missing page title. Screenshots are saved for manual review.
 //  flows — add a student with a photo, manual attendance updating scan/today/honor/reports, delete, theme
 //          switch, backup export → reset → merge restore → replace restore.
-//  qr    — QR card export, for every layout (8 cards, CR80 bank cards, stickers) × {all, one halaqa, no halaqa,
+//  qr    — the size picker (recommended size first, «مقاسات أخرى», a custom size refused and accepted; 390/1280,
+//          light/dark screenshots), then QR card export for the layouts std-p, md-p, wide-l, std-l and stickers
+//          × {all, one halaqa, no halaqa,
 //          3 hand-picked through the selection sheet, single ?id}: DOM sheets/counts/no name-QR overlap, every
 //          card SVG and the print-emulated screenshot decode; the real printed PDF has ceil(n/perPage) A4 pages,
 //          is rasterized at 200 dpi and every slot (geometry from js/core/card-layouts.js) is decoded in node
@@ -585,11 +587,33 @@ async function cardsReady(b) {
   await sleep(250);
 }
 
+// The layouts the QR phases print: the four old ones (as their new values) and the stickers.
+const QR_LAYOUTS = ['std-p', 'md-p', 'wide-l', 'std-l', 'stickers'];
+
+/**
+ * Pick a layout value through the size picker like a user: «مقاسات أخرى» opened when needed, the size, then the
+ * orientation; a custom size is typed (inside opening = printed + 2 mm) and committed with a change event.
+ */
 async function chooseLayout(b, layout) {
-  if (!await b.evaluate(`document.querySelector('#view [data-layout="${layout}"]')?.getAttribute('aria-pressed') === 'true'`)) {
-    await b.click(`#view [data-layout="${layout}"]`);
+  const L = (await import('../../js/core/card-layouts.js')).layoutOf(layout);
+  const now = () => b.evaluate(`document.querySelector('#view .cards-page')?.dataset.layout`);
+  if (await now() !== L.key) {
+    const more = '#view [data-sizes-more]';
+    if (L.preset !== 'std' && await b.evaluate(`document.querySelector('${more}').getAttribute('aria-expanded') !== 'true'`)) await b.click(more);
+    await b.click(`#view [data-size="${L.preset}"]`);
+    if (L.preset === 'custom') {
+      for (const [attr, mm] of [['data-custom-w', L.cardW + 2], ['data-custom-h', L.cardH + 2]]) {
+        await b.type(`#view [${attr}]`, String(Math.round(mm * 10) / 10));
+        await b.evaluate(`document.querySelector('#view [${attr}]').dispatchEvent(new Event('change', { bubbles: true })), true`);
+      }
+    } else if (L.preset !== 'stickers' && await b.evaluate(`document.querySelector('#view [data-orient="${L.orient}"]').getAttribute('aria-pressed') !== 'true'`)) {
+      await cardsReady(b);
+      await b.click(`#view [data-orient="${L.orient}"]`);
+    }
   }
   await cardsReady(b);
+  const got = await now();
+  if (got !== L.key) throw new Error(`chooseLayout: wanted ${L.key}, the page shows ${got}`);
 }
 
 /** Hand-pick `ids` through the real selection sheet (search box + checkboxes). */
@@ -673,9 +697,71 @@ const BADGE_PHOTOS_JS = `(async () => {
   return true;
 })()`;
 
+/**
+ * The size picker at 390 and 1280 px, light and dark: the recommended size first with its count, «مقاسات أخرى»
+ * collapsed then open, a custom size refused (the layout stays) then accepted (saved, sheets redrawn). Screenshots
+ * of each state in qr/picker-<width>-<theme>-<state>.png.
+ */
+async function qrPicker(dir) {
+  const b = await launch();
+  try {
+    await b.viewport(390, 844);
+    await b.goto(SEED_ROUTE('#/cards'));
+    await b.settled();
+    for (const [w, h] of [[390, 844], [1280, 800]]) {
+      for (const dark of [false, true]) {
+        const tag = `qr picker[${w} ${dark ? 'dark' : 'light'}]`;
+        await b.evaluate(saveSettingsJs({ cardLayout: 'std-p' }));
+        await b.viewport(w, h, { dark });
+        await b.hash('#/students');
+        await b.hash('#/cards');
+        await cardsReady(b);
+        const shot = async (state) => {
+          await b.evaluate(`document.querySelector('#view .cards-layout').scrollIntoView({ block: 'start' }), scrollBy(0, -80), true`);
+          await sleep(250);
+          await b.screenshot(join(dir, `picker-${w}-${dark ? 'dark' : 'light'}-${state}.png`));
+        };
+        const first = await b.evaluate(`(() => { const c = document.querySelector('#view [data-size]'); const m = document.querySelector('#view [data-sizes-more]');
+          return { size: c?.dataset.size, text: c?.textContent, pressed: c?.getAttribute('aria-pressed'), more: m?.getAttribute('aria-expanded'),
+            orient: document.querySelector('#view [data-orient="p"]')?.getAttribute('aria-pressed'), overflow: document.documentElement.scrollWidth > innerWidth }; })()`);
+        check(`${tag}: «قياسية (بطاقة بنكية)» first, «مُوصى به», «١٠ في الصفحة», portrait, «مقاسات أخرى» collapsed`, first.size === 'std' && first.pressed === 'true'
+          && first.text.includes('قياسية (بطاقة بنكية)') && first.text.includes('مُوصى به') && first.text.includes('١٠ في الصفحة') && first.orient === 'true' && first.more === 'false' && !first.overflow, JSON.stringify(first));
+        await shot('default');
+        await b.click('#view [data-sizes-more]');
+        const list = await b.evaluate(`[...document.querySelectorAll('#view [data-size]')].filter((x) => x.offsetParent).map((x) => x.dataset.size).join(',')`);
+        check(`${tag}: «مقاسات أخرى» lists the other sizes, the stickers and the custom size`, list === 'std,md,lg,in4x3,wide,stickers,custom', list);
+        await shot('more');
+        await b.click('#view [data-size="custom"]');
+        const custom = async (wmm, hmm) => {
+          for (const [attr, v] of [['data-custom-w', wmm], ['data-custom-h', hmm]]) {
+            await b.type(`#view [${attr}]`, v);
+            await b.evaluate(`document.querySelector('#view [${attr}]').dispatchEvent(new Event('change', { bubbles: true })), true`);
+          }
+          await cardsReady(b);
+          return b.evaluate(`({ result: document.querySelector('#view [data-custom-result]').textContent, page: document.querySelector('#view .cards-page').dataset.layout,
+            orient: !!document.querySelector('#view [data-orient="p"]')?.offsetParent, overflow: document.documentElement.scrollWidth > innerWidth })`);
+        };
+        const refused = await custom('٥٠', '٦٠');
+        check(`${tag}: custom 50×60 refused («صغير جداً»), the layout stays std-p, no orientation control`, refused.result === 'المقاس صغير جداً على محتوى البطاقة' && refused.page === 'std-p' && !refused.orient && !refused.overflow, JSON.stringify(refused));
+        await shot('custom-refused');
+        const accepted = await custom('92', '112');
+        const saved = await b.evaluate(SETTINGS_JS + '.then((s) => s.cardLayout)');
+        const sheet = await b.evaluate(`!!document.querySelector('#view .card-sheet[class~="layout-custom:90x110"]')`);
+        check(`${tag}: custom 92×112 accepted «تُطبع ٩٠×١١٠ مم، ٤ في الصفحة», saved and drawn`, accepted.result === 'تُطبع ٩٠×١١٠ مم، ٤ في الصفحة' && accepted.page === 'custom:90x110'
+          && saved === 'custom:90x110' && sheet && !accepted.overflow, JSON.stringify({ ...accepted, saved, sheet }));
+        await shot('custom-accepted');
+      }
+    }
+    check('qr picker: no page JS errors', !b.errors.length, b.errors.join(' | '));
+  } catch (err) {
+    check('qr picker: completed without exception', false, String(err?.stack || err));
+  } finally { await b.close(); }
+}
+
 async function phaseQr() {
   const dir = join(outDir, 'qr');
   mkdirSync(dir, { recursive: true });
+  await qrPicker(dir);
   const pdfOk = havePdftoppm();
   const tools = await import('./qr-tools.mjs');
   const layouts = await import('../../js/core/card-layouts.js');
@@ -702,9 +788,9 @@ async function phaseQr() {
       { label: 'picked-3', hash: '#/cards', pick: (s) => picks.some((p) => p.id === s.id), handPick: picks },
       { label: 'single-FAJR22', hash: '#/cards?id=FAJR22', pick: (s) => s.id === 'FAJR22', single: true },
     ];
-    for (const layout of layouts.LAYOUT_KEYS) {
+    for (const layout of QR_LAYOUTS) {
       const L = layouts.layoutOf(layout);
-      const perPage = L.cols * L.rows;
+      const perPage = layouts.perPage(layout);
       for (const c of cases) {
         const tag = `qr[${layout} × ${c.label}]`;
         const expected = expectedOf(students.filter(c.pick));
@@ -767,7 +853,7 @@ async function phaseQr() {
     await b.hash('#/students');
     await b.hash('#/cards');
     await cardsReady(b);
-    await chooseLayout(b, '8');
+    await chooseLayout(b, 'wide-l');
     const printPage1 = async (name, dark) => {
       await b.viewport(820, 1100, { dark });
       await sleep(400);
@@ -805,7 +891,7 @@ async function phaseQr() {
     for (const photos of [true, false]) {
       await b.evaluate(`import('/js/data/repo.js').then(async (m) => { const s = await m.saveSettings({ photoDisplay: { cards: ${photos} } });
         window.dispatchEvent(new CustomEvent('fajr:settings', { detail: s })); return true; })`);
-      for (const layout of ['badge', 'badge-lg']) {
+      for (const layout of ['std-p', 'md-p']) {
         const L = (await import('../../js/core/card-layouts.js')).layoutOf(layout);
         const tag = `badges[${layout} photos=${photos ? 'on' : 'off'}]`;
         await b.hash('#/students');
@@ -817,7 +903,7 @@ async function phaseQr() {
         check(`${tag}: photo boxes ${photos ? '= 25 (7 photos)' : 'absent'}`, photos ? dom.photos === 25 && dom.imgs >= 7 : dom.photos === 0, JSON.stringify(dom));
         check(`${tag}: no «بدون حلقة» on any card`, !dom.halaqaNone);
         const file = join(dir, `${layout}-photos-${photos ? 'on' : 'off'}.pdf`);
-        const res = await verifyPdf(b, { tag, file, layout, single: false, expected: expectedOf(all), perPage: L.cols * L.rows, pdfOk, tools, layouts, minMm: L.minSymbolMm });
+        const res = await verifyPdf(b, { tag, file, layout, single: false, expected: expectedOf(all), perPage: layouts.perPage(layout), pdfOk, tools, layouts, minMm: L.minSymbolMm });
         summary.push({ case: tag, n: all.length, pdfPages: res.pages, pdfDecoded: res.decoded, minMm: res.minMm && +res.minMm.toFixed(2) });
         if (pdfOk) spawnSync(PDFTOPPM, ['-png', '-r', '110', '-f', '1', '-l', '1', '-singlefile', file, file.replace(/\.pdf$/, '-page1')]);
       }
@@ -910,10 +996,10 @@ async function phaseQr() {
     const t0 = Date.now();
     await b.hash('#/cards');
     await cardsReady(b);
-    await chooseLayout(b, '8'); // the default is the standard badge since v1.1.0
+    await chooseLayout(b, 'wide-l'); // the default is the standard badge since v1.1.0
     const renderMs = Date.now() - t0;
     const sheets = await b.evaluate(`document.querySelectorAll('#view .card-sheet').length`);
-    check('qr300: 300 cards on 38 sheets (layout 8)', sheets === 38 && await b.evaluate(`document.querySelectorAll('#view .qr-card').length`) === 300, `sheets=${sheets}, ${renderMs} ms`);
+    check('qr300: 300 cards on 38 sheets (wide-l)', sheets === 38 && await b.evaluate(`document.querySelectorAll('#view .qr-card').length`) === 300, `sheets=${sheets}, ${renderMs} ms`);
     const tp = Date.now();
     const pdf = Buffer.from((await b.send('Page.printToPDF', { preferCSSPageSize: true, printBackground: false })).data, 'base64');
     const pdfMs = Date.now() - tp;
@@ -1061,13 +1147,13 @@ async function phaseLogo() {
     await b.hash('#/cards');
     await cardsReady(b);
     // badges (the default layout): the logo on its plate and the mosque name in the brand panel
-    await chooseLayout(b, 'badge');
+    await chooseLayout(b, 'std-p');
     const badgeHeads = await b.evaluate(`(() => { const c = [...document.querySelectorAll('#view .qr-badge')]; return { n: c.length,
       logos: c.filter((x) => { const i = x.querySelector('img.badge-logo:not(.is-mark)'); return i && i.complete && i.naturalWidth > 0; }).length,
       named: c.filter((x) => x.querySelector('.badge-brand')?.textContent === ${JSON.stringify(mosque)}).length }; })()`);
     check('logo: every badge shows the logo and the mosque name', badgeHeads.n > 0 && badgeHeads.logos === badgeHeads.n && badgeHeads.named === badgeHeads.n, JSON.stringify(badgeHeads));
     await b.screenshot(join(dir, '05b-badges-820.png'));
-    await chooseLayout(b, '8'); // the landscape badge (wide-l) checks below
+    await chooseLayout(b, 'wide-l'); // the landscape badge checks below
     await b.evaluate(QR_HELPERS);
     const students = await b.evaluate(`import('/js/data/repo.js').then((m) => m.listStudents()).then((a) => a.map((s) => \`FAJR1|\${s.id}|\${s.name}\`))`);
     const heads = await b.evaluate(`(() => { const c = [...document.querySelectorAll('#view .qr-card')]; return { n: c.length,
@@ -2098,7 +2184,7 @@ async function matrixShapes() {
     await matrixPeriods(b, 'matrix one');
     await b.hash('#/cards');
     await cardsReady(b);
-    await chooseLayout(b, '8'); // the default is the standard badge since v1.1.0
+    await chooseLayout(b, 'wide-l'); // the default is the standard badge since v1.1.0
     const cd = await b.evaluate(`(() => ({ n: document.querySelectorAll('#view .qr-card').length, counts: document.querySelector('#view [data-counts]')?.textContent, avatarImg: !!document.querySelector('#view .qr-card-avatar img') }))()`);
     check('matrix one: one card, counts line, initials avatar', cd.n === 1 && /بطاقة واحدة|١/.test(cd.counts) && !cd.avatarImg, JSON.stringify(cd));
     // a second student registered today, absent: counted absent today, nothing before today
@@ -2281,7 +2367,7 @@ async function matrixShapes() {
     await matrixPeriods(b, 'matrix 300');
     await b.hash('#/cards');
     await cardsReady(b);
-    await chooseLayout(b, '8'); // the default is the standard badge since v1.1.0
+    await chooseLayout(b, 'wide-l'); // the default is the standard badge since v1.1.0
     const cd = await b.evaluate(`(() => ({ n: document.querySelectorAll('#view .qr-card').length, sheets: document.querySelectorAll('#view .card-sheet').length, counts: document.querySelector('#view [data-counts]')?.textContent }))()`);
     check('matrix 300: 300 cards on 38 sheets, counts line', cd.n === 300 && cd.sheets === 38 && cd.counts.includes('٣٠٠') && cd.counts.includes('٣٨'), JSON.stringify(cd));
     check('matrix 300: no page JS errors', !b.errors.length, b.errors.join(' | '));
@@ -2309,7 +2395,7 @@ async function matrixLogoCards() {
         await b.evaluate(saveSettingsJs({ mosqueLogo: null, mosqueName: 'جامع الهدى بحي الملقا الشمالي' }));
       }
       await reload(b);
-      for (const layout of layouts.LAYOUT_KEYS) {
+      for (const layout of QR_LAYOUTS) {
         const tag = `matrix cards[logo ${logo ? 'set' : 'unset'} × ${layout}]`;
         await b.hash('#/students');
         await b.hash('#/cards');

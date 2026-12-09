@@ -19,7 +19,7 @@ async function withDb(fn) {
   const css = document.createElement('link'); // the runner page has no styles; positions come from the app's CSS
   css.rel = 'stylesheet'; css.href = '../../css/app.css';
   await new Promise((res) => { css.onload = css.onerror = res; document.head.append(css); });
-  try { await fn(root); } finally {
+  try { await fn(root, name); } finally {
     closeAllModals();
     for (const f of takeCleanups().reverse()) await f();
     root.remove();
@@ -288,4 +288,195 @@ test('card PNG: the halaqa off (or none) draws no halaqa tag; the boxes without 
   const none = await readPng(await renderStudentCard({ ...s, halaqa: '' }, { layout: 'lg-p', photo: true }), 84);
   const nb = badgeBoxes('lg-p', { photo: true, halaqa: false, punch: true });
   assertEqual(none.count(TAG, [nb.panel, nb.photo]), 0, 'no halaqa: no tag');
+});
+
+// ---------- the size picker ----------
+
+const pressed = (el) => el?.getAttribute('aria-pressed') === 'true';
+const shown = (el) => !!el && !el.closest('[hidden]');
+async function settle(root) {
+  for (let i = 0; i < 100 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
+  await tick(60); // the settings write
+}
+function typeIn(input, value, commit = true) {
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  if (commit) input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+/** The stored settings row as it is in IndexedDB (not through getSettings). */
+function rawSettings(dbName) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(dbName);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const q = db.transaction('settings').objectStore('settings').get('app');
+      q.onsuccess = () => { db.close(); resolve(q.result); };
+      q.onerror = () => reject(q.error);
+    };
+  });
+}
+
+test('size picker: a fresh install shows the recommended standard size first, portrait, «مقاسات أخرى» collapsed', async () => {
+  await withDb(async (root) => {
+    await seed(3);
+    await view(root);
+    const page = root.querySelector('.cards-page');
+    assertEqual(page.dataset.layout, 'std-p', 'mirrored value');
+    const first = root.querySelector('[data-size]');
+    assertEqual(first.dataset.size, 'std', 'the recommended size comes first');
+    assert(first.textContent.includes('قياسية (بطاقة بنكية)'), first.textContent);
+    assert(first.textContent.includes('مُوصى به'), 'recommended tag');
+    assert(first.textContent.includes('١٠ في الصفحة'), `count: ${first.textContent}`);
+    assert(first.textContent.includes('٥٤×٨٥٫٦ مم'), `size: ${first.textContent}`);
+    assert(pressed(first), 'selected');
+    assert(pressed(root.querySelector('[data-orient="p"]')) && !pressed(root.querySelector('[data-orient="l"]')), 'portrait');
+    assert(shown(root.querySelector('[data-orient="l"]')), 'orientation shown for a preset');
+    const more = root.querySelector('[data-sizes-more]');
+    assertEqual(more.getAttribute('aria-expanded'), 'false', 'collapsed');
+    for (const k of ['md', 'lg', 'in4x3', 'wide', 'stickers', 'custom']) assert(!shown(root.querySelector(`[data-size="${k}"]`)), `${k} hidden while collapsed`);
+    assert(!shown(root.querySelector('[data-custom-w]')), 'custom fields hidden');
+    // every choice labelled, every input labelled
+    more.click();
+    assertEqual(more.getAttribute('aria-expanded'), 'true', 'expanded');
+    assertEqual([...root.querySelectorAll('[data-size]')].map((b) => b.dataset.size), ['std', 'md', 'lg', 'in4x3', 'wide', 'stickers', 'custom']);
+    assert(root.querySelector('[data-size="md"]').textContent.includes('٧٠×١٠٠ مم') && root.querySelector('[data-size="md"]').textContent.includes('٨ في الصفحة'), 'md size + count');
+    assert(root.querySelector('[data-size="stickers"]').textContent.includes('٢٠ في الصفحة'), 'stickers count');
+  });
+});
+
+test('size picker: choosing «كبيرة» then «أفقي» saves lg-l and redraws the sheets', async () => {
+  await withDb(async (root) => {
+    await seed(5);
+    await view(root);
+    root.querySelector('[data-sizes-more]').click();
+    root.querySelector('[data-size="lg"]').click();
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'lg-p');
+    assert(pressed(root.querySelector('[data-size="lg"]')) && !pressed(root.querySelector('[data-size="std"]')), 'lg selected');
+    assert(root.querySelector('[data-size="lg"]').textContent.includes('٤ في الصفحة'), 'lg count');
+    root.querySelector('[data-orient="l"]').click();
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'lg-l');
+    assertEqual(root.querySelector('.cards-page').dataset.layout, 'lg-l');
+    assert(root.querySelector('.card-sheet.layout-lg-l'), 'sheet redrawn');
+    assert(pressed(root.querySelector('[data-orient="l"]')), 'landscape pressed');
+    assert(root.querySelector('[data-size="lg"]').textContent.includes('١٠٤×٨٤ مم'), `landscape size shown: ${root.querySelector('[data-size="lg"]').textContent}`);
+    // back to the recommended size: the orientation stays
+    root.querySelector('[data-size="std"]').click();
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'std-l');
+    // reopened: «مقاسات أخرى» opens by itself when the saved size is in it
+    await repo.saveSettings({ cardLayout: 'in4x3-p' });
+    await view(root);
+    assertEqual(root.querySelector('[data-sizes-more]').getAttribute('aria-expanded'), 'true', 'open on a size from the list');
+    assert(pressed(root.querySelector('[data-size="in4x3"]')), 'in4x3 selected');
+  });
+});
+
+test('size picker: stickers hide the orientation and the badge options; every badge size shows them', async () => {
+  await withDb(async (root) => {
+    await seed(3);
+    await view(root);
+    const rows = () => ['[data-card-punch]', '[data-card-halaqa]', '[data-card-back]'].map((s) => shown(root.querySelector(s)));
+    assertEqual(rows(), [true, true, true], 'std-p');
+    root.querySelector('[data-sizes-more]').click();
+    root.querySelector('[data-size="stickers"]').click();
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'stickers');
+    assertEqual(rows(), [false, false, false], 'stickers');
+    assert(!shown(root.querySelector('[data-orient="p"]')), 'no orientation for stickers');
+    root.querySelector('[data-size="wide"]').click();
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'wide-p');
+    assertEqual(rows(), [true, true, true], 'wide-p');
+    for (const v of ['md-l', 'custom:90x110']) {
+      await repo.saveSettings({ cardLayout: v });
+      await view(root);
+      assertEqual(rows(), [true, true, true], v);
+    }
+  });
+});
+
+test('size picker: a custom size — refused keeps the previous layout, accepted saves the printed size', async () => {
+  await withDb(async (root) => {
+    await seed(5);
+    await view(root);
+    root.querySelector('[data-sizes-more]').click();
+    root.querySelector('[data-size="custom"]').click();
+    await settle(root);
+    const w = root.querySelector('[data-custom-w]'), hIn = root.querySelector('[data-custom-h]');
+    const result = root.querySelector('[data-custom-result]');
+    assert(shown(w) && shown(hIn), 'fields shown');
+    assertEqual(w.getAttribute('inputmode'), 'decimal');
+    assert(w.labels?.[0]?.textContent.includes('العرض') && hIn.labels?.[0]?.textContent.includes('الارتفاع'), 'labelled');
+    assert(root.querySelector('.cards-custom').textContent.includes('قِس فتحة الغلاف من الداخل بالمسطرة'), 'hint');
+    assert(!shown(root.querySelector('[data-orient="p"]')), 'no orientation for custom');
+    assertEqual((await repo.getSettings()).cardLayout, 'std-p', 'nothing saved before a size is given');
+    typeIn(w, '50', false); typeIn(hIn, '60', false);
+    assertEqual(result.textContent, 'المقاس صغير جداً على محتوى البطاقة', 'live refusal');
+    w.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'std-p', 'refused: previous layout kept');
+    assertEqual(root.querySelector('.cards-page').dataset.layout, 'std-p');
+    typeIn(w, '300');
+    assertEqual(result.textContent, 'المقاس أكبر من أن يُطبع على ورقة A4');
+    // Arabic-Indic digits are fine
+    typeIn(w, '٩٢', false); typeIn(hIn, '١١٢', false);
+    assertEqual(result.textContent, 'تُطبع ٩٠×١١٠ مم، ٤ في الصفحة', 'live result');
+    hIn.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'custom:90x110');
+    assertEqual(root.querySelector('.cards-page').dataset.layout, 'custom:90x110');
+    assert(root.querySelector('.card-sheet.layout-custom\\:90x110'), 'redrawn');
+    typeIn(w, '92.5');
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'custom:90.5x110', 'decimal');
+    typeIn(w, '٩٢٫٥'); // the Arabic decimal separator
+    await settle(root);
+    assertEqual((await repo.getSettings()).cardLayout, 'custom:90.5x110');
+    // reopened: custom selected, the fields hold the inside size (printed + 2)
+    await view(root);
+    assert(pressed(root.querySelector('[data-size="custom"]')), 'custom selected');
+    assertEqual(root.querySelector('[data-sizes-more]').getAttribute('aria-expanded'), 'true');
+    assertEqual([root.querySelector('[data-custom-w]').value, root.querySelector('[data-custom-h]').value], ['92.5', '112']);
+    assertEqual(root.querySelector('[data-custom-result]').textContent, 'تُطبع ٩٠٫٥×١١٠ مم، ٤ في الصفحة');
+  });
+});
+
+test('settings: a stored cr80 opens as std-l with the punch mark off, saved once', async () => {
+  await withDb(async (root, name) => {
+    await seed(2);
+    await repo.saveSettings({ cardLayout: 'cr80', cardPunchMark: true });
+    assertEqual((await rawSettings(name)).cardLayout, 'cr80', 'stored legacy value');
+    const s = await repo.getSettings();
+    assertEqual([s.cardLayout, s.cardPunchMark], ['std-l', false]);
+    const raw = await rawSettings(name);
+    assertEqual([raw.cardLayout, raw.cardPunchMark], ['std-l', false], 'the patch is saved');
+    // once: turning the punch mark back on stays on
+    await repo.saveSettings({ cardPunchMark: true });
+    assertEqual((await repo.getSettings()).cardPunchMark, true, 'runs only once');
+    await repo.saveSettings({ cardLayout: 'cr80', cardPunchMark: true });
+    await view(root);
+    assertEqual(root.querySelector('.cards-page').dataset.layout, 'std-l');
+    assert(pressed(root.querySelector('[data-size="std"]')) && pressed(root.querySelector('[data-orient="l"]')), 'picker shows std-l');
+    assertEqual(root.querySelector('[data-card-punch]').checked, false, 'punch off');
+    // the other legacy values
+    for (const [old, to, punch] of [['8', 'wide-l', false], ['badge', 'std-p', true], ['badge-lg', 'md-p', true]]) {
+      await repo.saveSettings({ cardLayout: old, cardPunchMark: true });
+      const t = await repo.getSettings();
+      assertEqual([t.cardLayout, t.cardPunchMark], [to, punch], old);
+      assertEqual((await rawSettings(name)).cardLayout, to, `${old} saved`);
+    }
+  });
+});
+
+test('settings: a fresh install reads std-p; new values are not touched', async () => {
+  await withDb(async (root, name) => {
+    assertEqual((await repo.getSettings()).cardLayout, 'std-p');
+    await repo.saveSettings({ cardLayout: 'lg-l', cardPunchMark: true });
+    const s = await repo.getSettings();
+    assertEqual([s.cardLayout, s.cardPunchMark], ['lg-l', true]);
+    assertEqual((await rawSettings(name)).cardLayout, 'lg-l');
+  });
 });

@@ -62,6 +62,7 @@ const ICONS = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   // RTL "forward" points left (toward the end edge).
   forward: 'M15 6l-6 6 6 6',
+  chevron: 'M6 9l6 6 6-6',
   phone: 'M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2',
   image: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
   cake: 'M4 20h16M5 20v-6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6M5 16c2 1 3.5 1 5 0s3.5-1 5 0 3 1 4 0M12 12V9M12 6.5a1 1 0 0 0 1-1c0-1-1-2.5-1-2.5s-1 1.5-1 2.5a1 1 0 0 0 1 1',

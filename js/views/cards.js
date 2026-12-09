@@ -23,22 +23,26 @@ import { logoUrl, plateClass, APP_NAME } from '../ui/brand.js';
 import { listStudents, getStudent, getSettings, saveSettings } from '../data/repo.js';
 import { filterStudents } from '../core/search.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
-import { countLabel, toArabicDigits } from '../core/format.js';
+import { countLabel, toArabicDigits, toLatinDigits } from '../core/format.js';
 import { socialEntries } from '../core/social.js';
-import { LAYOUT_KEYS, PAGE_MM, DEFAULT_LAYOUT, layoutOf, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
+import { PRESETS, PAGE_MM, DEFAULT_LAYOUT, layoutOf, parseCustom, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
   BADGE_NAME_LH, BADGE_BAND_MM } from '../core/card-layouts.js';
 
 const MARK_SRC = 'icons/icon.svg';
 const PX_PER_MM = 96 / 25.4;
 const SINGLE_PAD_MM = 8; // single-card preview: margin shown around the card (crop marks reach 6.5 mm out)
 const PAGES = { one: 'صفحة واحدة', two: 'صفحتان', few: 'صفحات', many: 'صفحة' };
-// The hint under the layout buttons: the packed count and the printed size, from the layout itself.
+// The size picker's line under each choice: the printed size and the packed count, from the layout itself.
+// (An Arabic comma between them, not a middle dot: «٤ · في» reads as «٤٠ في», the Arabic zero is a dot.)
 const mmText = (n) => toArabicDigits(String(n).replace('.', '٫'));
-function sizeLabel(value) {
+function sizeLine(value) {
   const L = layoutOf(value);
-  const size = `${mmText(L.cardW)}×${mmText(L.cardH)} مم`;
-  return L.kind === 'sticker' ? `${toArabicDigits(perPage(value))} ملصقاً في الصفحة، كل ملصق ${size} — الرمز والاسم فقط`
-    : `${toArabicDigits(perPage(value))} بطاقات في الصفحة، كل بطاقة ${size}`;
+  return `${mmText(L.cardW)}×${mmText(L.cardH)} مم، ${toArabicDigits(perPage(value))} في الصفحة`;
+}
+/** A measurement typed in the custom size fields (Arabic-Indic or Latin digits, «٫» or «,» as the point); NaN if none. */
+function mmInput(text) {
+  const t = toLatinDigits(text).trim().replace(/[٫,،]/g, '.');
+  return /^\d+(\.\d*)?$|^\.\d+$/.test(t) ? Number(t) : NaN;
 }
 // Sticker name fitting (mm): available width, largest and smallest font size; 2 lines, then an ellipsis.
 const STICKER_NAME = { w: 41, max: 3.8, min: 2.7 };
@@ -509,8 +513,12 @@ export async function render(root, params = {}) {
   const logo = settings.mosqueLogo instanceof Blob ? settings.mosqueLogo : null;
   const logoSrc = await logoUrl(logo);
   const single = params.id !== undefined;
+  const L0 = layoutOf(settings.cardLayout);
   const state = {
-    layout: layoutOf(settings.cardLayout).key,
+    layout: L0.key,
+    // the picker: the chosen size (a preset key, 'stickers' or 'custom') and the orientation of the presets
+    size: L0.preset,
+    orient: L0.preset === 'stickers' || L0.preset === 'custom' ? 'p' : L0.orient,
     cuts: settings.cardCutMarks !== false,
     halaqa: !single && Object.prototype.hasOwnProperty.call(params, 'halaqa') ? String(params.halaqa) : null,
     picked: null, // Set of hand-picked ids, or null = everyone in the filter
@@ -552,23 +560,96 @@ export async function render(root, params = {}) {
   // ---------- toolbar ----------
   const title = h('h2', { class: 'cards-title' });
   const sub = h('p', { class: 'cards-sub', 'data-counts': '' });
-  const layoutHint = h('p', { class: 'cards-layout-hint' });
-  // interim (until the size picker): the five old buttons, each standing for its layout value
-  const layoutBtns = LAYOUT_KEYS.map((k) => h('button', {
-    type: 'button', 'data-layout': k, 'aria-pressed': String(layoutOf(k).key === state.layout), title: layoutOf(k).title,
-    onClick: () => {
-      const v = layoutOf(k).key;
-      if (state.layout === v) return;
-      state.layout = v;
-      layoutBtns.forEach((b) => b.setAttribute('aria-pressed', String(layoutOf(b.dataset.layout).key === v)));
-      saveSettings({ cardLayout: v }).catch(() => {});
-      refresh();
-    },
-  }, layoutOf(k).label));
+  // ---------- size picker: the recommended size first, the others under «مقاسات أخرى» ----------
+  const isPreset = (size) => PRESETS.some((p) => p.key === size);
+  function setLayout(value) {
+    if (state.layout === value) { paintPicker(); return; }
+    state.layout = value;
+    saveSettings({ cardLayout: value }).catch(() => {});
+    refresh();
+  }
+  const choose = (size) => {
+    state.size = size;
+    if (isPreset(size)) setLayout(`${size}-${state.orient}`);
+    else if (size === 'stickers') setLayout('stickers');
+    else { // custom: the fields' size when it is accepted, else the layout stays until one is
+      const r = customResult();
+      if (r?.ok) setLayout(r.value); else paintPicker();
+      customW.focus();
+    }
+  };
+  const choiceBtn = (size, label, tag = null) => h('button', { type: 'button', class: 'size-choice', 'data-size': size, onClick: () => choose(size) },
+    h('span', { class: 'size-choice-name' }, label, tag), h('span', { class: 'size-choice-meta' }));
+  const [recommended, ...others] = [...PRESETS].sort((a, b) => Number(!!b.recommended) - Number(!!a.recommended));
+  const mainChoice = choiceBtn(recommended.key, recommended.label, h('span', { class: 'badge badge-gold' }, 'مُوصى به'));
+  const moreChoices = [...others.map((p) => choiceBtn(p.key, p.label)), choiceBtn('stickers', 'ملصقات'), choiceBtn('custom', 'مقاس مخصص')];
+  const choices = [mainChoice, ...moreChoices];
+
+  const orientBtns = [['p', 'عمودي'], ['l', 'أفقي']].map(([o, label]) => h('button', { type: 'button', 'data-orient': o, onClick: () => {
+    state.orient = o;
+    if (isPreset(state.size)) setLayout(`${state.size}-${o}`); else paintPicker();
+  } }, label));
+  const orientRow = h('div', { class: 'segmented is-block cards-orient', role: 'group', 'aria-label': 'اتجاه البطاقة' }, orientBtns);
+
+  // custom: the holder's inside opening, measured with a ruler; saved as soon as it is accepted (change / blur)
+  const sizeInput = (attr) => h('input', { class: 'input', type: 'text', inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done', [attr]: '' });
+  const customW = sizeInput('data-custom-w');
+  const customH = sizeInput('data-custom-h');
+  if (L0.preset === 'custom') { // the stored printed size, back to the inside opening (+ 2 mm)
+    customW.value = String(Math.round((L0.cardW + 2) * 10) / 10);
+    customH.value = String(Math.round((L0.cardH + 2) * 10) / 10);
+  }
+  const customOut = h('p', { class: 'cards-custom-result', 'data-custom-result': '', 'aria-live': 'polite' });
+  /** The fields' size checked (parseCustom), or null while one is still empty. */
+  function customResult() {
+    const w = mmInput(customW.value), hh = mmInput(customH.value);
+    return Number.isNaN(w) || Number.isNaN(hh) ? null : parseCustom(w, hh);
+  }
+  function paintCustom() {
+    const r = customResult();
+    customOut.textContent = !r ? '' : r.ok ? `تُطبع ${sizeLine(r.value)}` : r.reason;
+    customOut.classList.toggle('is-refused', !!r && !r.ok);
+  }
+  for (const input of [customW, customH]) {
+    input.addEventListener('input', paintCustom);
+    input.addEventListener('change', () => {
+      const r = customResult();
+      if (r?.ok) setLayout(r.value); // refused: the previous layout stays
+    });
+  }
+  const customForm = h('div', { class: 'cards-custom', hidden: true },
+    h('div', { class: 'cards-custom-fields' },
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'العرض (مم)'), customW),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'الارتفاع (مم)'), customH)),
+    h('p', { class: 'field-hint' }, 'قِس فتحة الغلاف من الداخل بالمسطرة'),
+    customOut);
+
+  const morePanel = h('div', { class: 'cards-sizes-list', id: 'cards-sizes-list', hidden: true }, moreChoices, customForm);
+  const moreBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost cards-sizes-more', 'data-sizes-more': '', 'aria-expanded': 'false',
+    'aria-controls': 'cards-sizes-list', onClick: () => setMore(moreBtn.getAttribute('aria-expanded') !== 'true') },
+  icon('chevron', 18), 'مقاسات أخرى');
+  function setMore(open) {
+    moreBtn.setAttribute('aria-expanded', String(open));
+    morePanel.hidden = !open;
+  }
+  setMore(state.size !== recommended.key); // a saved size from the list shows it
+
+  function paintPicker() {
+    for (const c of choices) {
+      const size = c.dataset.size;
+      c.setAttribute('aria-pressed', String(state.size === size));
+      const value = isPreset(size) ? `${size}-${state.orient}` : size === 'stickers' ? 'stickers'
+        : layoutOf(state.layout).preset === 'custom' ? state.layout : null;
+      c.querySelector('.size-choice-meta').textContent = value ? sizeLine(value) + (size === 'stickers' ? '، الرمز والاسم فقط' : '') : 'بمقاس غلافك';
+    }
+    for (const b of orientBtns) b.setAttribute('aria-pressed', String(state.orient === b.dataset.orient));
+    orientRow.hidden = !isPreset(state.size); // stickers have one shape; a custom size's numbers decide
+    customForm.hidden = state.size !== 'custom';
+    paintCustom();
+  }
   const layoutField = h('div', { class: 'field cards-layout' },
-    h('span', { class: 'field-label', id: 'cards-layout-label' }, 'التخطيط'),
-    h('div', { class: 'segmented is-block', role: 'group', 'aria-labelledby': 'cards-layout-label' }, layoutBtns),
-    layoutHint);
+    h('span', { class: 'field-label', id: 'cards-size-label' }, 'مقاس البطاقة'),
+    h('div', { class: 'cards-sizes', role: 'group', 'aria-labelledby': 'cards-size-label' }, mainChoice, orientRow, moreBtn, morePanel));
 
   const cutsInput = h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'data-cuts': '', checked: state.cuts });
   cutsInput.addEventListener('change', () => {
@@ -730,7 +811,9 @@ export async function render(root, params = {}) {
     const n = shown.length;
     // printed pages: with the back side on, every sheet has its back page after it
     const pages = sheetCount(n, state.layout, { single }) * (state.back && backEntries.length && L.kind !== 'sticker' ? 2 : 1);
-    punchRow.hidden = L.kind !== 'badge';
+    page.dataset.layout = state.layout;
+    paintPicker();
+    punchRow.hidden = L.kind === 'sticker';
     halaqaRow.hidden = L.kind === 'sticker';
     backRow.hidden = L.kind === 'sticker';
     const backFits = backEntries.length && L.kind !== 'sticker'
@@ -744,7 +827,6 @@ export async function render(root, params = {}) {
         : (state.halaqa === null ? 'بطاقات جميع الطلاب' : state.halaqa === '' ? 'بطاقات الطلاب بدون حلقة' : `بطاقات ${state.halaqa}`)
           + (state.photoFilter === 'none' ? ' — بدون صورة' : state.photoFilter === 'with' ? ' — بصورة' : '');
     sub.textContent = n ? `${countLabel(n, L.units)} — ${countLabel(pages, PAGES)}` : all.length ? 'لا يوجد طلاب في هذا الاختيار' : 'أضف طلاباً لتظهر بطاقاتهم هنا';
-    layoutHint.textContent = `${L.title} — ${sizeLabel(state.layout)}`;
     if (single) caption.textContent = `تُطبع في وسط صفحة A4 بحجمها الحقيقي${state.cuts ? ' مع علامات القص' : ''}.`;
     // the count is what is printed: picked students that are also in the current halaqa filter
     pickBtn.querySelector('.pick-label').textContent = !state.picked ? 'اختيار الطلاب'

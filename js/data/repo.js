@@ -16,6 +16,7 @@ import { canonical, joinAttendance, nextStamp, STUB_STAMP, resetDrops } from '..
 import { planDayAttendance } from '../core/attendance.js';
 import { isValidCountryCode, cleanTemplates } from '../core/whatsapp.js';
 import { PER_IMAGE, cleanPerImage } from '../core/pages.js';
+import { DEFAULT_LAYOUT, legacyLayoutPatch } from '../core/card-layouts.js';
 
 const SETTINGS_KEY = 'app';
 const ALL = ['students', 'attendance', 'settings'];
@@ -27,9 +28,10 @@ const MEMBER_RESET = 'إعادة ضبط الحضور من الجهاز الرئ�
 const DEFAULTS = Object.freeze({
   mosqueName: '', mosqueLogo: null, primaryCalendar: 'hijri', hijriOffset: 0, theme: 'auto',
   sound: true, vibrate: true, deviceId: null, lastBackupAt: null, resetAt: null,
-  // QR cards page (device-local): print layout (new installs: the standard badge; existing installs keep the
-  // layout stored in their settings row), crop marks, halaqa on the card, lanyard punch-hole guide on badges.
-  cardLayout: 'badge', cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false, shareTime: true, shareNames: 'full', waAllNames: false,
+  // QR cards page (device-local): print layout (new installs: the standard badge, portrait; a layout stored by an
+  // older version moves to its new value once, see getSettings), crop marks, halaqa on the card, lanyard
+  // punch-hole guide on badges.
+  cardLayout: DEFAULT_LAYOUT, cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false, shareTime: true, shareNames: 'full', waAllNames: false,
   // Where student photos are shown (shared, travels in backups): scan screen, printed cards, boards, lists.
   photoDisplay: Object.freeze({ scan: true, cards: true, boards: true, lists: true }),
   // Students per shared board/report image (shared, travels in backups; 5–40, see js/core/pages.js).
@@ -110,12 +112,18 @@ function checkName(name) {
 }
 
 async function readSettingsIn(t) {
-  const row = await req(t.objectStore('settings').get(SETTINGS_KEY));
+  return settingsOf(await req(t.objectStore('settings').get(SETTINGS_KEY)));
+}
+/** The settings of a stored row (or none), defaults filled in and values cleaned. */
+function settingsOf(row) {
   const { key, ...rest } = row || {};
   const s = { ...DEFAULTS, ...rest };
   s.photoDisplay = cleanPhotoDisplay(s.photoDisplay);
   s.studentsPerImage = cleanPerImage(s.studentsPerImage);
   s.socialLinks = cleanSocialLinks(s.socialLinks);
+  // a layout stored by an older version reads as its new value (and the wallet cards' punch mark off) until
+  // getSettings saves the move
+  Object.assign(s, legacyLayoutPatch(s.cardLayout));
   return s;
 }
 function writeSettingsIn(t, s) {
@@ -293,8 +301,16 @@ export function closeRepo() {
  * The settings with defaults filled in.
  * @returns {Promise<import('../types.js').Settings>}
  */
-export function getSettings() {
-  return tx(['settings'], 'readonly', readSettingsIn);
+export async function getSettings() {
+  const row = await tx(['settings'], 'readonly', (t) => req(t.objectStore('settings').get(SETTINGS_KEY)));
+  if (!legacyLayoutPatch(row?.cardLayout)) return settingsOf(row);
+  // A layout stored by an older version: save its new value once (device-local keys, nothing to sync), so a
+  // punch mark turned back on later stays on.
+  return tx(['settings'], 'readwrite', async (t) => {
+    const s = await readSettingsIn(t);
+    await writeSettingsIn(t, s);
+    return s;
+  });
 }
 
 /**

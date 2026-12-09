@@ -101,12 +101,14 @@ test('v1.0.0 database: new settings read with defaults, the remembered layout is
     const s = await repo.getSettings();
     assertEqual(s.photoDisplay, ALL_ON, 'photoDisplay default');
     assertEqual(s.studentsPerImage, 15, 'studentsPerImage default');
-    assertEqual([s.cardLayout, s.cardHalaqa, s.cardPunchMark, s.deviceId], ['8', true, true, 'v1-device']);
+    // the old landscape layout '8' moves to wide-l, without the punch band it never had
+    assertEqual([s.cardLayout, s.cardHalaqa, s.cardPunchMark, s.deviceId], ['wide-l', true, false, 'v1-device']);
     assertEqual((await repo.listStudents()).length, 6, 'students kept');
     // cards: the remembered landscape layout, then the badge layouts
     await view(root, renderCards);
     assert(root.querySelector('.card-sheet.layout-wide-l'), 'remembered layout 8 (as wide-l)');
-    root.querySelector('[data-layout="badge"]').click();
+    root.querySelector('[data-size="std"]').click();
+    root.querySelector('[data-orient="p"]').click();
     for (let i = 0; i < 100 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
     await tick(20);
     assertEqual(root.querySelectorAll('.qr-badge').length, 6, 'badges');
@@ -134,7 +136,8 @@ test('v1.0.0 database: an unknown stored layout falls back to the standard badge
     await writeV1Settings(name, { ...V1_SETTINGS, cardLayout: 'old-removed-layout' });
     await view(root, renderCards);
     assert(root.querySelector('.card-sheet.layout-std-p'), 'fallback');
-    assertEqual(root.querySelector('[data-layout="badge"]').getAttribute('aria-pressed'), 'true');
+    assertEqual(root.querySelector('[data-size="std"]').getAttribute('aria-pressed'), 'true');
+    assertEqual(root.querySelector('[data-orient="p"]').getAttribute('aria-pressed'), 'true');
   });
 });
 

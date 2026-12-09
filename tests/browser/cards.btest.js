@@ -64,7 +64,8 @@ test('cards: each layout puts perPage cards on a real-size A4 sheet at mm slots'
       const card = root.querySelector('.qr-card');
       assertEqual(card.style.width, w, `${layout} card width`);
       assert(root.querySelector('.card-sheet svg.crop-marks path')?.getAttribute('d').startsWith('M'), 'crop marks');
-      assert(root.querySelector(`[data-layout="${layout}"]`).getAttribute('aria-pressed') === 'true', 'segmented shows the layout');
+      assertEqual(root.querySelector('.cards-page').dataset.layout, layoutOf(layout).key, 'the page shows the layout value');
+      assert(root.querySelector(`[data-size="${layoutOf(layout).preset}"]`).getAttribute('aria-pressed') === 'true', 'the picker shows the size');
       if (layout === 'stickers') {
         assert(card.classList.contains('qr-sticker') && !card.querySelector('.badge-panel'), 'sticker = QR + name');
         assert(card.querySelector('.qr-card-name') && card.querySelector('.qr-code'), 'sticker parts');
@@ -75,28 +76,30 @@ test('cards: each layout puts perPage cards on a real-size A4 sheet at mm slots'
   });
 });
 
-test('cards: layout button switches in place and is remembered; counts «ن بطاقة — ن صفحات»', async () => {
+test('cards: the size picker switches in place and is remembered; counts «ن بطاقة — ن صفحات»', async () => {
   await withDb(async (root) => {
     await seed(25);
     await view(root);
+    const settle = async () => {
+      for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
+      await tick(20);
+    };
     assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ بطاقة — ٣ صفحات'); // default: standard badges, 10 per page (packed)
-    root.querySelector('[data-layout="badge-lg"]').click();
-    for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
-    await tick(20);
+    root.querySelector('[data-sizes-more]').click();
+    root.querySelector('[data-size="md"]').click();
+    await settle();
     assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ بطاقة — ٤ صفحات');
-    root.querySelector('[data-layout="8"]').click();
-    for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
-    await tick(20);
+    root.querySelector('[data-size="wide"]').click();
+    root.querySelector('[data-orient="l"]').click();
+    await settle();
     assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ بطاقة — ٤ صفحات');
-    root.querySelector('[data-layout="cr80"]').click();
-    for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
-    await tick(20);
+    root.querySelector('[data-size="std"]').click();
+    await settle();
     assertEqual(root.querySelectorAll('.card-sheet').length, 3);
     assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ بطاقة — ٣ صفحات');
     assertEqual((await repo.getSettings()).cardLayout, 'std-l', 'saved as the layout value');
-    root.querySelector('[data-layout="stickers"]').click();
-    for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
-    await tick(20);
+    root.querySelector('[data-size="stickers"]').click();
+    await settle();
     assertEqual(root.querySelector('[data-counts]').textContent, '٢٥ ملصقاً — صفحتان');
   });
 });

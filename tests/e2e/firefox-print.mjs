@@ -32,6 +32,10 @@ try {
   await send('browsingContext.navigate', { context: ctx, url: `${base}?seed=1#/cards`, wait: 'complete' });
   await sleep(4000);
   const k = 200 / 25.4;
+  // TODO(Task 6): the five layout buttons ([data-layout], LAYOUT_KEYS) are gone; drive the size picker instead
+  // ([data-size], [data-orient], [data-custom-w|h], see js/views/cards.js) over every preset × orientation and one
+  // custom size, with perPage() for the page count. Until then this script fails loudly here.
+  if (!layouts.LAYOUT_KEYS) throw new Error('not updated for the size picker yet (TODO Task 6)');
   for (const L of layouts.LAYOUT_KEYS) {
     await ev(`document.querySelector('[data-layout="${L}"]').click(); true`);
     await sleep(2000);
