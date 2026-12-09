@@ -29,8 +29,8 @@ async function cleanup() {
   }
 }
 
-/** One device with sync on, in a group of the fake mailbox. */
-async function setup(role = 'member') {
+/** One device with sync on (a «مشرف» main by default: only a main publishes), in a group of the fake mailbox. */
+async function setup(role = 'main') {
   const fake = createFakeServer();
   const group = fake.addGroup();
   const d = fake.addDevice(group, role);
@@ -103,8 +103,9 @@ test('parent publish: the first run uploads every live student, an unchanged run
   } finally { await cleanup(); }
 });
 
-test('parent publish: at most once every 10 minutes', async () => {
+test('parent publish: at most once every 30 minutes', async () => {
   try {
+    assertEqual(PUBLISH_EVERY, 30 * 60_000);
     const s = await setup();
     const { c, day } = await threeStudents();
     const t0 = Date.now();
@@ -112,14 +113,13 @@ test('parent publish: at most once every 10 minutes', async () => {
     const opts = { fetch: s.fake.fetch, now: () => t };
     assertEqual((await publishParents(opts)).uploaded, 3);
     await repo.markPresent(c.id, day, 'manual');
-    t = t0 + 5 * 60_000;
-    const r = await publishParents(opts);
-    assertEqual(r.skipped, 'soon');
-    assertEqual(puts(s.fake).length, 1, 'nothing sent within 10 minutes');
-    t = t0 + PUBLISH_EVERY - 1;
-    assertEqual((await publishParents(opts)).skipped, 'soon');
+    for (const after of [5 * 60_000, 10 * 60_000, PUBLISH_EVERY - 1]) {
+      t = t0 + after;
+      assertEqual((await publishParents(opts)).skipped, 'soon', `${after} ms later`);
+    }
+    assertEqual(puts(s.fake).length, 1, 'nothing sent within 30 minutes');
     t = t0 + PUBLISH_EVERY;
-    assertEqual((await publishParents(opts)).uploaded, 1, 'the change goes out after 10 minutes');
+    assertEqual((await publishParents(opts)).uploaded, 1, 'the change goes out after 30 minutes');
   } finally { await cleanup(); }
 });
 
@@ -148,12 +148,19 @@ test('parent publish: chunks of 100; a failed chunk is sent again next time, a r
   } finally { await cleanup(); }
 });
 
-test('parent publish: off without sync; a scanner publishes too; leaving the group forgets the hashes', async () => {
+test('parent publish: only a main publishes; off without sync; leaving the group forgets the hashes', async () => {
   try {
     const s = await setup();
     await threeStudents();
-    await repo.setSyncState({ role: 'scanner' });
-    assertEqual((await publishParents({ fetch: s.fake.fetch })).uploaded, 3, 'any role publishes');
+    for (const role of ['member', 'scanner']) {
+      await repo.setSyncState({ role });
+      const r = await publishParents({ fetch: s.fake.fetch });
+      assertEqual([r.uploaded, r.skipped], [0, 'role'], role);
+      assertEqual(await repo.getParentPublish(), null, `${role}: no bookkeeping`);
+    }
+    assertEqual(puts(s.fake).length, 0, 'a member or a scanner sends nothing');
+    await repo.setSyncState({ role: 'main' });
+    assertEqual((await publishParents({ fetch: s.fake.fetch })).uploaded, 3, 'the main publishes');
     assert(await repo.getParentPublish(), 'bookkeeping stored');
     await repo.setSyncState(null);
     assertEqual(await repo.getParentPublish(), null, 'cleared with the group');

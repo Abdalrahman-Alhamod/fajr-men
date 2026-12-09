@@ -178,7 +178,7 @@ export function onSyncStatus(fn) {
  * configuration. Tests inject `fetch`, `now`, `visibility`, `online`, `setTimeout`/`clearTimeout`, and may pass
  * `triggers: false` to only configure (no listeners, no start run, no periodic timer; retries are still scheduled).
  * `publish: true` (the app) publishes the parent pages after each successful run (data/parent-publish.js, at most
- * once every 10 minutes); off by default, so engine tests switching devices never race a publisher.
+ * once every 30 minutes, from a main device only); off by default, so engine tests switching devices never race a publisher.
  * @param {{fetch?: typeof fetch, now?: () => number, visibility?: () => string, online?: () => boolean,
  *   setTimeout?: (fn: () => void, ms: number) => any, clearTimeout?: (id: any) => void, triggers?: boolean,
  *   publish?: boolean}} [opts]

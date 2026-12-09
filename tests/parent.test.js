@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildSnapshot, parentIds, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash,
+  buildSnapshot, makeSnapshotContext, parentIds, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash,
 } from '../js/core/parent.js';
 
 const mk = (id, name, registeredOn = '2026-11-01') => ({ id, name, halaqa: 'النور', registeredOn, deleted: false });
@@ -144,4 +144,18 @@ test('snapshot: only a data:image/ logo is accepted', () => {
   assert.equal('logo' in snap('javascript:alert(1)'), false);
   assert.equal('logo' in snap(new Uint8Array(3)), false);
   assert.equal(snap('data:image/webp;base64,AAAA').logo, 'data:image/webp;base64,AAAA');
+});
+
+test('snapshot: a shared context (makeSnapshotContext) gives deep-equal snapshots to the plain call', () => {
+  const { students, records } = fixture();
+  students.push(mk('D', 'داود', '2026-12-02'), { ...mk('E', 'إياد'), deleted: false });
+  records.push(rec('D', '2026-12-03'), rec('E', '2026-11-04'));
+  for (const st of [settings, { mosqueName: 'م', primaryCalendar: 'hijri', hijriOffset: 1, mosqueLogo: 'data:image/png;base64,AAAA' }]) {
+    const ctx = makeSnapshotContext({ students, records, settings: st, today: '2026-12-09' });
+    for (const student of students) {
+      const plain = buildSnapshot({ student, students, records, settings: st, today: '2026-12-09', now: 7 });
+      assert.deepEqual(buildSnapshot({ student, students, records, settings: st, today: '2026-12-09', now: 7 }, ctx), plain, student.id);
+      assert.deepEqual(buildSnapshot({ student, now: 7 }, ctx), plain, `${student.id} from the context alone`);
+    }
+  }
 });

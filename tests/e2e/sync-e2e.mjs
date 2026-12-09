@@ -20,7 +20,7 @@
 //     «ماسح»; C's scan reaches A and B; C has no «تعديل» on the student page, and the edit form shows «هذا الجهاز
 //     للمسح فقط — اطلب من المشرف إجراء التعديل»; A presses «جعله مشرفاً» in the device list, and after a sync C
 //     opens the edit form and its rename reaches A.
-//  7. A's runs published the parent snapshots: phone B opens one child's parent.html link (computed on A, as on the
+//  7. A's runs (A is the main: only a main publishes) published the parent snapshots: phone B opens one child's parent.html link (computed on A, as on the
 //     card back) and sees the name and the month's attendance.
 // Prints PASS/FAIL per check and SYNC-E2E:PASS / SYNC-E2E:FAIL at the end.
 import { spawn } from 'node:child_process';

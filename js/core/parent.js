@@ -39,44 +39,66 @@ function monthBlock(student, month, off, today, pre) {
 }
 
 /**
- * The parent-page snapshot of `student`: current and previous month plus the month's honor board.
- * `settings.mosqueLogo` is used only when it is a `data:image/` URL string (the caller converts a Blob).
- * `honor.rank` is the child's rank for the month; a child with zero days gets attendees + 1.
- * Over 12 KB the logo goes first, then honor rows from the end (the child's own row is kept).
- * @param {{student: import('../types.js').Student, students: import('../types.js').Student[],
- *   records: import('../types.js').Attendance[], settings: any, today: string, now?: number}} p
+ * The group-wide part of every snapshot, computed once for a publisher run: calendar, the two months and their ranges,
+ * session days and the presence index, the month's honor board and full ranking. Pass it as buildSnapshot's second
+ * argument; the snapshots are deep-equal to the ones built without it.
+ * @param {{students: import('../types.js').Student[], records: import('../types.js').Attendance[], settings: any,
+ *   today: string}} p
  */
-export function buildSnapshot({ student, students, records, settings, today, now = Date.now() }) {
+export function makeSnapshotContext({ students, records, settings, today }) {
   const cal = settings.primaryCalendar === 'greg' ? 'greg' : 'hijri';
   const offset = Number(settings.hijriOffset) || 0;
   const off = cal === 'hijri' ? offset : 0;
   const cur = monthOf(today, cal, off);
   const pre = { sess: sessionDays(records), idx: presenceIndex(records) };
-  const months = [cur, shiftMonth(cur, -1)].map((m) => monthBlock(student, m, off, today, pre));
-  // studentStats ignores `records` when `pre` is given.
-
   const range = monthRange(cur, off);
   const everyone = topAttendees(students, records, range, Infinity);
   const board = topAttendees(students, records, range);
-  const mine = everyone.find((x) => x.student.id === student.id);
-  const rank = mine ? mine.rank : everyone.length + 1;
-  const rows = board.map((x) => ({ name: x.student.name, n: x.count }));
+  const logo = typeof settings.mosqueLogo === 'string' && settings.mosqueLogo.startsWith('data:image/') ? settings.mosqueLogo : '';
+  return {
+    cal, offset, off, today, pre, logo,
+    months: [cur, shiftMonth(cur, -1)],
+    honorTitle: `لوحة الشرف — ${monthLabel(cur)}`,
+    mosque: settings.mosqueName || '',
+    rankById: new Map(everyone.map((x) => [x.student.id, x.rank])),
+    attendees: everyone.length,
+    board,
+    rows: board.map((x) => ({ name: x.student.name, n: x.count })),
+  };
+}
+
+/**
+ * The parent-page snapshot of `student`: current and previous month plus the month's honor board.
+ * `settings.mosqueLogo` is used only when it is a `data:image/` URL string (the caller converts a Blob).
+ * `honor.rank` is the child's rank for the month; a child with zero days gets attendees + 1.
+ * Over 12 KB the logo goes first, then honor rows from the end (the child's own row is kept).
+ * With a context (makeSnapshotContext of the same students, records, settings and today) only `student` and `now`
+ * are read from the first argument.
+ * @param {{student: import('../types.js').Student, students?: import('../types.js').Student[],
+ *   records?: import('../types.js').Attendance[], settings?: any, today?: string, now?: number}} p
+ * @param {ReturnType<typeof makeSnapshotContext>} [ctx]
+ */
+export function buildSnapshot({ student, students, records, settings, today, now = Date.now() }, ctx) {
+  const c = ctx || makeSnapshotContext({ students, records, settings, today });
+  const months = c.months.map((m) => monthBlock(student, m, c.off, c.today, c.pre));
+  // studentStats ignores `records` when `pre` is given.
+  const rank = c.rankById.get(student.id) ?? c.attendees + 1;
+  const rows = c.rows.map((r) => ({ ...r }));
   const snap = {
     v: 1,
     name: student.name,
     halaqa: student.halaqa || '',
-    mosque: settings.mosqueName || '',
-    cal,
-    offset,
+    mosque: c.mosque,
+    cal: c.cal,
+    offset: c.offset,
     months,
-    honor: { title: `لوحة الشرف — ${monthLabel(cur)}`, rows, rank },
+    honor: { title: c.honorTitle, rows, rank },
     at: now,
   };
   const size = (o) => enc.encode(JSON.stringify(o)).length;
-  const logo = typeof settings.mosqueLogo === 'string' && settings.mosqueLogo.startsWith('data:image/') ? settings.mosqueLogo : '';
-  if (logo && size({ ...snap, logo }) <= SNAPSHOT_MAX_BYTES) return { ...snap, logo };
+  if (c.logo && size({ ...snap, logo: c.logo }) <= SNAPSHOT_MAX_BYTES) return { ...snap, logo: c.logo };
   // Ties can make the board longer than its limit: trim from the end, keeping the child's own row.
-  const ownIdx = board.findIndex((x) => x.student.id === student.id);
+  const ownIdx = c.board.findIndex((x) => x.student.id === student.id);
   let end = rows.length;
   while (size(snap) > SNAPSHOT_MAX_BYTES && end > 0) {
     end--;
