@@ -2,6 +2,7 @@
 // count and rows with this month's present count; a shortcut to the quick photo mode when photos are missing.
 // Two students sharing a name show a notice on top with the resolve dialog (ui/duplicates.js).
 // Records pulled from the other phones (`fajr:data`) redraw the list in place (search text and focus kept).
+// A scanner device («ماسح») gets no add, import or quick-photo entry; a change of role redraws the page in place.
 
 import { h, icon, mount, emptyState } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
@@ -14,6 +15,7 @@ import { todayYmd, monthOf, monthRange } from '../core/dates.js';
 import { toArabicDigits, countLabel, timeAgo } from '../core/format.js';
 import { duplicateGroups } from '../core/names.js';
 import { duplicatesNotice } from '../ui/duplicates.js';
+import { isScanner, onScannerChange, syncLink, SCANNER_EMPTY_TEXT } from '../ui/sync-gate.js';
 
 // Kept for the session so returning from a student page restores the same search/filter.
 const filter = { query: '', halaqa: null, photo: 'all' }; // photo: all | none | with
@@ -53,8 +55,9 @@ export async function render(root) {
     clearTimeout(timer);
     fab?.remove();
     fab = null;
+    const scanner = isScanner();
     if (!students.length) {
-      mount(page, h('div', { class: 'card card-hero' }, emptyState({
+      mount(page, h('div', { class: 'card card-hero' }, scanner ? emptyState({ title: SCANNER_EMPTY_TEXT, action: syncLink() }) : emptyState({
         title: EMPTY_TEXT,
         action: h('div', { class: 'toolbar toolbar-center' },
           h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'),
@@ -66,9 +69,9 @@ export async function render(root) {
     }
 
     // Appended outside the animated .view-inner so `position: fixed` is not affected by its transform.
-    fab = h('a', { href: '#/students/new', class: 'fab', 'aria-label': 'إضافة طالب' },
+    if (!scanner) fab = h('a', { href: '#/students/new', class: 'fab', 'aria-label': 'إضافة طالب' },
       icon('plus'), h('span', null, 'إضافة طالب'));
-    (document.getElementById('view') || root).append(fab);
+    if (fab) (document.getElementById('view') || root).append(fab);
 
     if (filter.halaqa && !listHalaqat(students).includes(filter.halaqa)) filter.halaqa = null;
 
@@ -102,7 +105,7 @@ export async function render(root) {
     }, label, h('span', { class: 'chip-count num' })));
     const photosBar = h('div', { class: 'students-photo-bar' },
       h('div', { class: 'chips', role: 'group', 'aria-label': 'تصفية حسب الصورة' }, photoChips),
-      missing ? h('a', { href: '#/students/photos', class: 'btn btn-sm students-quick-photo', 'data-action': 'quick-photos' },
+      missing && !scanner ? h('a', { href: '#/students/photos', class: 'btn btn-sm students-quick-photo', 'data-action': 'quick-photos' },
         icon('camera', 18), 'إضافة الصور بسرعة') : null);
     const countEl = h('span', { class: 'list-meta-count', 'aria-live': 'polite' });
     const sortSel = h('select', {
@@ -186,4 +189,5 @@ export async function render(root) {
 
   build();
   onDataChange(refresh, { el: page });
+  onCleanup(onScannerChange(() => refresh(), { el: page }));
 }

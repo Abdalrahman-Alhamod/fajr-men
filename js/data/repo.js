@@ -754,9 +754,10 @@ export async function setDayAttendance(ymd, delta, { moveRegistration = false, n
  * The scan flow in one transaction: parse the QR text; an unknown student is created from the code
  * (registered today), a deleted one is restored and re-registered today; then today's attendance is recorded.
  * The card of a merged student records its survivor (aliases, `mergedInto`), returned as `student`.
+ * On a scanner device an unknown card (or a deleted student's) records nothing: status 'unknown', student null.
  * @param {string} text scanned QR text
  * @param {Date|number} [now]
- * @returns {Promise<{{status: 'invalid'}} | {{status: 'added'|'already'|'created'|'before-registration', student: import('../types.js').Student}}>}
+ * @returns {Promise<{{status: 'invalid'}} | {{status: 'added'|'already'|'created'|'before-registration'|'unknown', student: import('../types.js').Student}}>}
  */
 export async function recordScan(text, now = new Date()) {
   const parsed = parseStudentQr(text);
@@ -779,6 +780,12 @@ function recordScanTx(t0, today, parsed, nowDate, written) {
     // A card of a merged student records the survivor (spec §5.5): never revive a merged tombstone.
     let student = await resolveIn(students, parsed.id);
     let created = false;
+    // A scanner device pushes days only: a card it does not know (or a deleted student's) would need a student
+    // record, so nothing is recorded and the banner asks to sync or to ask the supervisor.
+    if (s.state?.role === 'scanner' && (!student || (student.deleted && !student.mergedInto))) {
+      await s.done();
+      return { status: 'unknown', student: null };
+    }
     if (!student) {
       student = await createIn(t, s, { id: parsed.id, name: parsed.name, registeredOn: today }, s.stamp(t0), { allowDuplicate: true, fromCard: true });
       created = true;

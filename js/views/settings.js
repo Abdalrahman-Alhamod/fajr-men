@@ -26,6 +26,7 @@ import { PER_IMAGE } from '../core/pages.js';
 import { perImageControl } from '../ui/share-pages.js';
 import { SOCIAL_KEYS, MAX_SOCIAL_CHARS, cleanSocialLinks } from '../core/social.js';
 import { syncPanel } from './settings-sync.js';
+import { isScanner, onScannerChange, scannerOnlyNotice } from '../ui/sync-gate.js';
 
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const RECORDS = { one: 'سجل حضور واحد', two: 'سجلا حضور', few: 'سجلات حضور', many: 'سجل حضور' };
@@ -124,6 +125,9 @@ const SETTINGS_TABS = [
   { id: 'sync', label: 'المزامنة', icon: 'sync' },
 ];
 let currentTab = 'general';
+// A scanner device («ماسح») changes only what stays on it (theme, sound, vibration, post options): the synced
+// settings, the halaqat, restore and import are not drawn, and «الصور والبطاقات» (all synced) is not a tab.
+const SCANNER_HIDDEN_TABS = ['cards'];
 
 export async function render(root, params = {}) {
   if (SETTINGS_TABS.some((t) => t.id === params.tab)) currentTab = params.tab;
@@ -166,21 +170,36 @@ export async function render(root, params = {}) {
   let syncRole = null; // this device's sync role (null: sync off); a member cannot reset attendance
   // Repaints the card-back phone warning once the country code (another tab) is saved.
   let paintPhoneWarning = () => {};
+  let scanner = false;
+  // Made once: a redraw (a change of role, a renamed halaqa) keeps it, so a join or an invite in progress goes on.
+  let syncEl = null;
 
   async function draw() {
     const [s, students, records, syncState] = await Promise.all([getSettings(), listStudents(), listAttendance(), getSyncState()]);
     settings = s;
     syncRole = syncState?.role ?? null;
+    scanner = isScanner();
     lastBackupNodes = [];
+    paintPhoneWarning = () => {};
+    syncEl ||= syncPanel({ onRole });
+    const tabs = SETTINGS_TABS.filter((t) => !scanner || !SCANNER_HIDDEN_TABS.includes(t.id));
+    if (!tabs.some((t) => t.id === currentTab)) currentTab = 'general';
     // One kind of setting per tab (the open tab is remembered while the app runs).
-    const panels = {
-      general: [generalCard(), calendarCard(), halaqatCard(students)],
-      posts: [postsCard(), whatsappCard()],
-      cards: [photosCard(students), socialCard()],
-      data: [dataCard(), installCard(), infoCard(students, records)],
-      sync: [syncPanel({ onRole })],
-    };
-    const panelEls = SETTINGS_TABS.map((t) => h('div', {
+    const panels = scanner
+      ? {
+        general: [scannerOnlyNotice(), generalCard()],
+        posts: [postsCard()],
+        data: [dataCard(), installCard(), infoCard(students, records)],
+        sync: [syncEl],
+      }
+      : {
+        general: [generalCard(), calendarCard(), halaqatCard(students)],
+        posts: [postsCard(), whatsappCard()],
+        cards: [photosCard(students), socialCard()],
+        data: [dataCard(), installCard(), infoCard(students, records)],
+        sync: [syncEl],
+      };
+    const panelEls = tabs.map((t) => h('div', {
       class: 'settings-panel', id: `settings-panel-${t.id}`, role: 'tabpanel', 'aria-labelledby': `settings-tab-${t.id}`,
       'data-settings-panel': t.id, hidden: t.id !== currentTab,
     }, panels[t.id]));
@@ -194,7 +213,7 @@ export async function render(root, params = {}) {
       }
       for (const p of panelEls) p.hidden = p.dataset.settingsPanel !== id;
     };
-    const tabBtns = SETTINGS_TABS.map((t, i) => h('button', {
+    const tabBtns = tabs.map((t, i) => h('button', {
       type: 'button', role: 'tab', id: `settings-tab-${t.id}`, 'data-settings-tab': t.id, 'aria-controls': `settings-panel-${t.id}`,
       'aria-selected': String(t.id === currentTab), tabIndex: t.id === currentTab ? 0 : -1,
       onClick: () => select(t.id),
@@ -202,13 +221,13 @@ export async function render(root, params = {}) {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
         e.preventDefault();
         const step = e.key === 'ArrowLeft' ? 1 : -1; // RTL: left = next
-        select(SETTINGS_TABS[(i + step + SETTINGS_TABS.length) % SETTINGS_TABS.length].id, true);
+        select(tabs[(i + step + tabs.length) % tabs.length].id, true);
       },
     }, icon(t.icon, 18), h('span', { class: t.short ? 'tab-long' : null }, t.label), t.short ? h('span', { class: 'tab-short', 'aria-hidden': 'true' }, t.short) : null));
     mount(page,
       h('div', { class: 'segmented is-block settings-tabs', role: 'tablist', 'aria-label': 'أقسام الإعدادات' }, tabBtns),
       ...panelEls,
-      fileInput);
+      scanner ? null : fileInput);
     paintLastBackup();
   }
 
@@ -1033,5 +1052,7 @@ export async function render(root, params = {}) {
   window.addEventListener('fajr:settings', onSettings);
   onCleanup(() => window.removeEventListener('fajr:settings', onSettings));
 
+  // To or from «ماسح» (a pull, or this tab's own draw after a join): the tabs and cards follow without a reload.
+  onCleanup(onScannerChange(() => { draw().catch((err) => console.error(err)); }, { el: page }));
   await draw();
 }

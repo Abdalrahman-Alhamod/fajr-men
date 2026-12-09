@@ -2,6 +2,7 @@
 // date under each day). Tapping a past/today day lets the supervisor mark or unmark attendance.
 // WhatsApp: «إرسال عبر واتساب» sends the shown month's report as text to any chat or group; «مراسلة ولي الأمر»
 // opens the parent's chat with an absence / attendance / month-report message from the settings templates.
+// A scanner device («ماسح») gets no edit or delete (attendance by hand stays); a change of role redraws the actions.
 
 import { h, icon, mount, modal, confirmDialog, toast, emptyState } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
@@ -10,6 +11,8 @@ import { exportStudentReport } from '../ui/excel.js';
 import { waButton, shareToWhatsApp, messageParent } from '../ui/whatsapp-share.js';
 import { announceSettings } from '../ui/backup-flow.js';
 import { duplicatesNotice } from '../ui/duplicates.js';
+import { isScanner, onScannerChange } from '../ui/sync-gate.js';
+import { onCleanup } from '../ui/shell.js';
 import { appState, navigate } from '../app.js';
 import {
   getStudent, listStudents, listAttendance, markPresent, unmarkPresent, deleteStudent, getSettings, saveSettings,
@@ -85,12 +88,22 @@ export async function render(root, params = {}) {
           student.halaqa ? h('span', { class: 'badge badge-gold' }, student.halaqa) : h('span', { class: 'badge badge-muted' }, 'بدون حلقة'),
           h('span', { class: 'badge id-badge', dir: 'ltr', title: 'الرقم التعريفي' }, student.id)))),
     h('dl', { class: 'info-list' }, info),
-    h('div', { class: 'action-grid' },
-      h('a', { href: `#/student/${enc}/edit`, class: 'btn action-tile' }, icon('edit'), h('span', null, 'تعديل')),
+    actionGrid(),
+    waActions());
+
+  // A scanner: the QR card and Excel only, in two columns (no empty cells).
+  function actionGrid() {
+    const scanner = isScanner();
+    return h('div', { class: ['action-grid', scanner && 'is-two'] },
+      scanner ? null : h('a', { href: `#/student/${enc}/edit`, class: 'btn action-tile' }, icon('edit'), h('span', null, 'تعديل')),
       h('a', { href: `#/cards?id=${enc}`, class: 'btn action-tile' }, icon('qr'), h('span', null, 'بطاقة QR')),
       excelBtn,
-      h('button', { type: 'button', class: 'btn action-tile action-danger', onClick: onDelete }, icon('trash'), h('span', null, 'حذف'))),
-    waActions());
+      scanner ? null : h('button', { type: 'button', class: 'btn action-tile action-danger', onClick: onDelete }, icon('trash'), h('span', null, 'حذف')));
+  }
+  onCleanup(onScannerChange(() => {
+    profile.querySelector('.action-grid')?.replaceWith(actionGrid());
+    profile.querySelector('.wa-actions')?.replaceWith(waActions());
+  }, { el: page }));
 
   // ---------- calendar ----------
   const statsHost = h('div', { class: 'month-stats' });
@@ -214,7 +227,9 @@ export async function render(root, params = {}) {
           'aria-describedby': hasPhone ? null : hintId, onClick: onWaParent,
         })),
       hasPhone ? null : h('p', { class: 'field-hint wa-hint', id: hintId }, icon('info', 16),
-        h('span', null, 'لمراسلة ولي الأمر أضف رقم جواله من ', h('a', { href: `#/student/${enc}/edit` }, 'تعديل'), '.')));
+        isScanner()
+          ? h('span', null, 'لا يوجد رقم جوال لولي الأمر — اطلب من المشرف إضافته.')
+          : h('span', null, 'لمراسلة ولي الأمر أضف رقم جواله من ', h('a', { href: `#/student/${enc}/edit` }, 'تعديل'), '.')));
   }
 
   const monthStats = () => {
@@ -269,7 +284,9 @@ export async function render(root, params = {}) {
     });
     await messageParent({
       phone: student.parentPhone, countryCode: settings.countryCode || '', text,
+      // The country code is a synced setting: a scanner uses it for this message only.
       saveCountryCode: async (countryCode) => {
+        if (isScanner()) { settings = { ...settings, countryCode }; return; }
         const next = await saveSettings({ countryCode });
         settings = next;
         announceSettings(next);

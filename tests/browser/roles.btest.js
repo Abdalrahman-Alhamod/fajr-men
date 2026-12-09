@@ -1,0 +1,416 @@
+// Device roles (spec "Client"): a «ماسح» device records attendance only. Its views hide every edit (no empty
+// container, no dead end), the edit-only routes show the scanner notice, an unknown card records nothing, and its
+// settings keep only the device-local choices. A main device picks the role of an invite and changes the role of
+// the other devices.
+import { test, assert, assertEqual } from './harness.js';
+import * as repo from '../../js/data/repo.js';
+import { render as renderStudents } from '../../js/views/students.js';
+import { render as renderSettings } from '../../js/views/settings.js';
+import { render as renderImport } from '../../js/views/student-import.js';
+import { render as renderQuickPhotos } from '../../js/views/quick-photos.js';
+import { syncPanel, _setSyncApi, TEXT } from '../../js/views/settings-sync.js';
+import { handleScanText, _resetScanGate, describeScan, UNKNOWN_CARD_TEXT } from '../../js/views/scan.js';
+import { setSyncRole, isScanner, setResolveGate, SCANNER_ONLY_TEXT } from '../../js/ui/sync-gate.js';
+import { resolveDuplicates } from '../../js/ui/duplicates.js';
+import { takeCleanups } from '../../js/ui/shell.js';
+import { closeAllModals } from '../../js/ui/dom.js';
+import { ROUTES, matchRoute } from '../../js/routes.js';
+import { encodeStudentQr } from '../../js/core/qr-payload.js';
+import { todayYmd, addDays } from '../../js/core/dates.js';
+import { encodeInvite } from '../../js/core/sync-code.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, what = 'condition', timeout = 4000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() - t0 > timeout) throw new Error('timed out waiting for ' + what);
+    await sleep(15);
+  }
+}
+const openModal = () => document.querySelector('.modal-overlay:not(.is-leaving) .modal');
+const texts = (el) => [...el.querySelectorAll('button, a')].map((b) => b.textContent.trim());
+
+const SERVER = 'https://sync.example/';
+const KEY = new Uint8Array(32).fill(7);
+const NOW = 1_800_000_000_000;
+const MAIN = { server: SERVER, group: 'g1', deviceId: 'd1', token: 't', role: 'main', deviceName: 'جوال الإمام', dataKey: KEY };
+const SCANNER = { ...MAIN, deviceId: 'd3', role: 'scanner', deviceName: 'جوال الباب' };
+const stored = (s) => ({ ...s, lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
+
+// The edit form and the student page import app.js: never boot the app inside the test page.
+async function importBooting(path) {
+  const prev = window.fajrUnsupported;
+  window.fajrUnsupported = true;
+  try { return await import(path); } finally { window.fajrUnsupported = prev; }
+}
+
+async function withDb(fn) {
+  const name = 'roles-test-' + crypto.randomUUID();
+  await repo.initRepo(name);
+  _resetScanGate();
+  const root = document.createElement('div');
+  document.body.append(root);
+  try { await fn(root, name); } finally {
+    closeAllModals();
+    await sleep(220);
+    for (const f of takeCleanups().reverse()) await f();
+    document.querySelectorAll('.fab').forEach((f) => f.remove());
+    root.remove();
+    setSyncRole(null);
+    _setSyncApi(null);
+    repo.closeRepo();
+    await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
+  }
+}
+
+async function fresh(root) {
+  for (const f of takeCleanups().reverse()) await f();
+  document.querySelectorAll('.fab').forEach((f) => f.remove());
+  root.replaceChildren();
+}
+
+/** A stubbed sync module: a status emitter and recorded calls. */
+function stubApi({ state = null, devices = [], ...over } = {}) {
+  const listeners = new Set();
+  const calls = [];
+  let status = { state: state ? 'idle' : 'off', lastSyncAt: NOW - 30_000, pending: 0, error: null };
+  let n = 0;
+  const api = {
+    state,
+    calls,
+    now: () => NOW,
+    syncStatus: () => ({ ...status }),
+    onSyncStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    emit(s) { status = { ...status, ...s }; for (const fn of [...listeners]) fn({ ...status }); },
+    getSyncState: async () => api.state,
+    syncNow: async () => ({ ok: true }),
+    listDevices: async () => devices,
+    createInvite: async (opts) => {
+      calls.push(['createInvite', opts]);
+      const expiresAt = NOW + 9 * 60_000;
+      return { code: encodeInvite({ server: SERVER, group: 'g1', secret: String(++n).padStart(22, 's'), key: KEY, expiresAt }), expiresAt };
+    },
+    removeDevice: async (id) => { calls.push(['remove', id]); },
+    promoteDevice: async (id) => { calls.push(['promote', id]); },
+    setDeviceRole: async (id, role) => { calls.push(['role', id, role]); },
+    ...over,
+  };
+  return api;
+}
+
+// ---------- scanning ----------
+
+test('roles (scan): a scanner scanning an unknown card records nothing, creates no stub and queues nothing', async () => {
+  await withDb(async () => {
+    const known = await repo.createStudent({ name: 'يوسف', registeredOn: addDays(todayYmd(), -3) });
+    const gone = await repo.createStudent({ name: 'محذوف', registeredOn: addDays(todayYmd(), -3) });
+    await repo.deleteStudent(gone.id);
+    await repo.setSyncState(stored(SCANNER));
+    setSyncRole('scanner');
+    const t0 = Date.now();
+    assertEqual(await handleScanText(encodeStudentQr({ id: 'ZZ99XY', name: 'غريب' }), t0), 'unknown');
+    assertEqual(await handleScanText(encodeStudentQr({ id: gone.id, name: 'محذوف' }), t0 + 1), 'unknown', 'a deleted student is not revived');
+    assertEqual(await repo.getStudent('ZZ99XY'), null, 'no card stub');
+    assert((await repo.getStudent(gone.id)).deleted, 'still deleted');
+    assertEqual((await repo.listAttendance()).length, 0, 'no attendance');
+    assertEqual(await repo.listOutbox(), [], 'nothing queued');
+    // A known card still records, and only its day goes out.
+    assertEqual(await handleScanText(encodeStudentQr({ id: known.id, name: known.name }), t0 + 2), 'added');
+    const keys = (await repo.listOutbox()).map((e) => e.key);
+    assertEqual(keys.length, 1);
+    assert(keys[0].startsWith('day:'), 'a day key only');
+    const d = describeScan('unknown');
+    assertEqual(d.text, UNKNOWN_CARD_TEXT);
+    assertEqual(UNKNOWN_CARD_TEXT, 'بطاقة غير معروفة على هذا الجهاز — زامن أو اطلب من المشرف إضافته');
+  });
+});
+
+test('roles (scan): with sync off or as a member an unknown card is still added', async () => {
+  await withDb(async () => {
+    assertEqual(await handleScanText(encodeStudentQr({ id: 'AB23CD', name: 'جديد' }), Date.now()), 'created');
+  });
+});
+
+// ---------- students list ----------
+
+test('roles (students): a scanner gets no «إضافة طالب», no quick photos; a change of role redraws in place', async () => {
+  await withDb(async (root) => {
+    await repo.createStudent({ name: 'أحمد', halaqa: 'أ' });
+    await repo.createStudent({ name: 'خالد', halaqa: 'أ' });
+    setSyncRole('scanner');
+    await renderStudents(root);
+    await sleep(20);
+    assert(root.querySelector('.student-row'), 'the list is shown');
+    assert(!document.querySelector('.fab'), 'no add button');
+    assert(!root.querySelector('[data-action="quick-photos"]'), 'no quick photos');
+    assert(!root.querySelector('a[href="#/students/new"], a[href="#/students/import"], a[href="#/students/photos"]'), 'no edit links');
+    assert(root.querySelector('[data-action="print-cards"]'), 'printing cards stays');
+    setSyncRole('member');
+    await waitFor(() => document.querySelector('.fab'), 'the add button back');
+    assert(root.querySelector('[data-action="quick-photos"]'), 'quick photos back');
+    setSyncRole('scanner');
+    await waitFor(() => !document.querySelector('.fab'), 'the add button hidden again');
+    assert(!root.querySelector('[data-action="quick-photos"]'));
+  });
+});
+
+test('roles (students): the empty list of a scanner offers sync, not add or import', async () => {
+  await withDb(async (root) => {
+    setSyncRole('scanner');
+    await renderStudents(root);
+    assert(!root.querySelector('a[href="#/students/new"]'), 'no add');
+    assert(!root.querySelector('[data-action="import"]'), 'no «استيراد من Excel»');
+    const go = root.querySelector('.empty-action a');
+    assert(go, 'an action remains');
+    assertEqual(go.getAttribute('href'), '#/settings?tab=sync');
+    await fresh(root);
+    setSyncRole(null);
+    await renderStudents(root);
+    assert(root.querySelector('[data-action="import"]'), 'import is offered with sync off');
+  });
+});
+
+// ---------- the student page ----------
+
+test('roles (student page): a scanner sees no edit or delete; attendance by hand stays; the grid has no hole', async () => {
+  const { render } = await importBooting('../../js/views/student-detail.js');
+  await withDb(async (root) => {
+    const s = await repo.createStudent({ name: 'سالم', registeredOn: addDays(todayYmd(), -5) });
+    setSyncRole('scanner');
+    await render(root, { id: s.id });
+    const grid = root.querySelector('.action-grid');
+    assert(!root.querySelector(`a[href="#/student/${s.id}/edit"]`), 'no edit link (tile or hint)');
+    assert(!grid.querySelector('.action-danger'), 'no delete');
+    assertEqual(grid.children.length, 2, 'QR card and Excel');
+    assert(grid.classList.contains('is-two'), 'a two-column grid');
+    assert(!root.querySelector(`[data-ymd="${todayYmd()}"]`).disabled, 'today can be marked');
+    assert(root.querySelector('.wa-hint')?.textContent.includes('اطلب من المشرف'), 'the phone hint asks the supervisor');
+    setSyncRole('member');
+    await waitFor(() => root.querySelector(`a[href="#/student/${s.id}/edit"]`), 'edit back');
+    assertEqual(root.querySelector('.action-grid').children.length, 4);
+    assert(root.querySelector('.action-grid .action-danger'), 'delete back');
+  });
+});
+
+test('roles (duplicates): a scanner never gets «دمج» even if the gate would allow it', async () => {
+  await withDb(async () => {
+    const a = await repo.createStudent({ name: 'علي' });
+    const b = { ...a, id: 'XX22YY', createdAt: a.createdAt + 1 };
+    setSyncRole('scanner');
+    setResolveGate(() => true);
+    try {
+      const p = resolveDuplicates([a, b]);
+      const dlg = await waitFor(openModal, 'dialog');
+      assert(!dlg.querySelector('[data-action="merge"]') && !dlg.querySelector('[data-action="different"]'), 'no merge, no rename');
+      dlg.querySelector('[data-action]').click();
+      await p;
+    } finally { setResolveGate(null); }
+  });
+});
+
+// ---------- edit-only routes ----------
+
+test('roles (routes): the edit-only routes are marked, and a scanner sees the notice there', async () => {
+  const edit = ROUTES.filter((r) => r.edit).map((r) => r.path).sort();
+  assertEqual(edit, ['/student/:id/edit', '/students/import', '/students/new', '/students/photos']);
+  assert(!matchRoute('#/student/AB').route.edit && matchRoute('#/student/AB/edit').route.edit);
+  assertEqual(SCANNER_ONLY_TEXT, 'هذا الجهاز للمسح فقط — اطلب من المشرف إجراء التعديل');
+  const { render: renderForm } = await importBooting('../../js/views/student-form.js');
+  await withDb(async (root) => {
+    const s = await repo.createStudent({ name: 'سالم' });
+    await repo.createStudent({ name: 'بلا صورة' });
+    setSyncRole('scanner');
+    for (const [label, draw] of [
+      ['new', () => renderForm(root, {})],
+      ['edit', () => renderForm(root, { id: s.id })],
+      ['import', () => renderImport(root)],
+      ['photos', () => renderQuickPhotos(root, {})],
+    ]) {
+      await fresh(root);
+      await draw();
+      assert(root.textContent.includes(SCANNER_ONLY_TEXT), `${label}: the notice`);
+      assert(!root.querySelector('form, input[type="file"]'), `${label}: no form`);
+      const back = root.querySelector('.empty-action a');
+      assertEqual(back?.getAttribute('href'), label === 'edit' ? `#/student/${s.id}` : '#/students', `${label}: a way back`);
+    }
+    setSyncRole('member');
+    await fresh(root);
+    await renderForm(root, {});
+    assert(root.querySelector('form.student-form'), 'a member gets the form');
+  });
+});
+
+// ---------- settings ----------
+
+async function scannerSettings(root, params = {}) {
+  await repo.setSyncState(stored(SCANNER));
+  _setSyncApi(stubApi({ state: SCANNER }));
+  setSyncRole('scanner');
+  await renderSettings(root, params);
+  await waitFor(() => root.querySelector('[data-sync-panel]')?.dataset.state === 'scanner', 'sync panel drawn');
+}
+
+test('roles (settings): a scanner keeps theme, sound, vibration and post options; synced cards, tabs and restore are hidden', async () => {
+  await withDb(async (root) => {
+    await repo.createStudent({ name: 'أحمد', halaqa: 'أ' });
+    await scannerSettings(root, { tab: 'cards' });
+    const tabs = [...root.querySelectorAll('[data-settings-tab]')].map((b) => b.dataset.settingsTab);
+    assertEqual(tabs, ['general', 'posts', 'data', 'sync'], 'no «الصور والبطاقات» tab');
+    assert(!root.querySelector('[data-settings-panel="cards"]'), 'no cards panel');
+    const shown = [...root.querySelectorAll('[data-settings-panel]')].filter((p) => !p.hidden);
+    assertEqual(shown.map((p) => p.dataset.settingsPanel), ['general'], 'a hidden tab asked for opens «عام»');
+    for (const p of root.querySelectorAll('[data-settings-panel]')) assert(p.children.length, `${p.dataset.settingsPanel}: not blank`);
+    const general = root.querySelector('[data-settings-panel="general"]');
+    assert(general.textContent.includes(SCANNER_ONLY_TEXT), 'the notice says why');
+    assert(general.querySelector('[data-theme-pref]'), 'theme');
+    assertEqual(general.querySelectorAll('.setting-rows input[type="checkbox"]').length, 2, 'sound and vibration');
+    assert(!general.querySelector('input[type="text"]'), 'no mosque name');
+    assert(!general.querySelector('[data-file="logo"]'), 'no logo');
+    assert(!general.querySelector('[data-cal], [data-offset]'), 'no calendar');
+    assert(!general.querySelector('[data-act="rename"]') && !general.textContent.includes('الحلقات'), 'no halaqat');
+    const posts = root.querySelector('[data-settings-panel="posts"]');
+    assert(posts.querySelector('[data-field="share-names"]'), 'name style stays');
+    assertEqual(posts.querySelectorAll('input[type="checkbox"]').length, 2, 'all names and arrival time stay');
+    assert(!posts.querySelector('[data-field="per-image"]'), 'no students per image (synced)');
+    assert(!posts.querySelector('.wa-settings'), 'no country code or templates (synced)');
+    const data = root.querySelector('[data-settings-panel="data"]');
+    assert(data.querySelector('[data-act="backup"]'), 'backup stays');
+    assert(!data.querySelector('[data-act="restore"]'), 'no restore');
+    assert(!data.querySelector('[data-act="import"]'), 'no «استيراد طلاب من Excel»');
+    assert(!data.querySelector('[data-act="reset"]'), 'no reset');
+    assert(!root.querySelector('[data-file="restore"]'), 'no restore file input');
+    assert(!root.querySelector('a[href="#/students/photos"], a[href="#/students/import"]'), 'no edit links anywhere');
+    assert(root.querySelector('[data-sync-device]').textContent.includes('ماسح'), 'this device: ماسح');
+  });
+});
+
+test('roles (settings): a scanner promoted to member gets every tab back without a reload, and back again', async () => {
+  await withDb(async (root) => {
+    await scannerSettings(root, { tab: 'sync' });
+    const panel = root.querySelector('[data-sync-panel]');
+    // A pull learns the new role (ui/sync-status.js → setSyncRole → `fajr:role`).
+    await repo.setSyncState({ role: 'member' });
+    setSyncRole('member');
+    await waitFor(() => root.querySelector('[data-settings-tab="cards"]'), 'cards tab back');
+    assert(root.querySelector('[data-act="restore"]'), 'restore back');
+    assert(root.querySelector('[data-settings-panel="general"] input[type="text"]'), 'mosque name back');
+    assert(root.querySelector('[data-sync-panel]') === panel, 'the sync panel is kept (no flow lost)');
+    assert(!root.querySelector('[data-settings-panel="sync"]').hidden, 'the open tab stays open');
+    await repo.setSyncState({ role: 'scanner' });
+    setSyncRole('scanner');
+    await waitFor(() => !root.querySelector('[data-settings-tab="cards"]'), 'cards tab hidden again');
+    assert(!root.querySelector('[data-act="restore"]'));
+  });
+});
+
+// ---------- invite and device list (main) ----------
+
+async function mainPanel(api, fn) {
+  _setSyncApi(api);
+  const root = document.createElement('div');
+  document.body.append(root);
+  try {
+    const panel = syncPanel();
+    root.append(panel);
+    await waitFor(() => panel.dataset.state, 'panel drawn');
+    await fn(panel);
+  } finally {
+    closeAllModals();
+    await sleep(220);
+    for (const f of takeCleanups().reverse()) await f();
+    root.remove();
+    _setSyncApi(null);
+    setSyncRole(null);
+  }
+}
+
+test('roles (invite): «مشرف» by default; choosing «ماسح» creates a new invite with that role', async () => {
+  const api = stubApi({ state: MAIN });
+  await mainPanel(api, async (panel) => {
+    panel.querySelector('[data-act="sync-invite"]').click();
+    const dlg = await waitFor(() => openModal()?.querySelector('[data-invite-qr] svg') && openModal(), 'invite dialog');
+    const radios = [...dlg.querySelectorAll('input[name="invite-role"]')];
+    assertEqual(radios.map((r) => r.value), ['member', 'scanner']);
+    assertEqual(radios.map((r) => r.checked), [true, false], 'مشرف by default');
+    const labels = [...dlg.querySelectorAll('[data-invite-role] label')].map((l) => l.textContent.trim());
+    assertEqual(labels, ['مشرف — كل شيء', 'ماسح — تسجيل الحضور فقط']);
+    assert(dlg.textContent.includes('نوع الجهاز'), 'the choice is named');
+    assertEqual(api.calls, [['createInvite', { role: 'member' }]]);
+    const first = dlg.querySelector('[data-invite-qr]').innerHTML;
+    radios[1].checked = true;
+    radios[1].dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => api.calls.length === 2, 'a second invite');
+    assertEqual(api.calls[1], ['createInvite', { role: 'scanner' }]);
+    await waitFor(() => dlg.querySelector('[data-invite-qr] svg') && dlg.querySelector('[data-invite-qr]').innerHTML !== first, 'a new QR');
+    radios[0].checked = true;
+    radios[0].dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => api.calls.length === 3, 'back to member');
+    assertEqual(api.calls[2], ['createInvite', { role: 'member' }]);
+    // «رمز جديد» after expiry keeps the chosen role.
+    radios[1].checked = true;
+    radios[1].dispatchEvent(new Event('change', { bubbles: true }));
+    await waitFor(() => api.calls.length === 4);
+    dlg.querySelector('[data-act="invite-new"]').hidden = false;
+    dlg.querySelector('[data-act="invite-new"]').click();
+    await waitFor(() => api.calls.length === 5);
+    assertEqual(api.calls[4], ['createInvite', { role: 'scanner' }]);
+  });
+});
+
+test('roles (devices): badges رئيسي / مشرف / ماسح and the role actions send the role', async () => {
+  const devices = [
+    { id: 'd1', name: 'جوال الإمام', role: 'main', joinedAt: NOW - 1e7, lastSeen: NOW - 60_000, me: true },
+    { id: 'd2', name: 'جوال المشرف', role: 'member', joinedAt: NOW - 1e6, lastSeen: NOW - 60_000, me: false },
+    { id: 'd3', name: 'جوال الباب', role: 'scanner', joinedAt: NOW - 1e5, lastSeen: NOW - 60_000, me: false },
+    { id: 'd4', name: 'جوال الإمام ٢', role: 'main', joinedAt: NOW - 1e4, lastSeen: NOW - 60_000, me: false },
+  ];
+  let fail = null;
+  const api = stubApi({
+    state: MAIN, devices,
+    setDeviceRole: async (id, role) => {
+      api.calls.push(['role', id, role]);
+      if (fail) { const e = new Error(fail.message); e.code = fail.code; throw e; }
+    },
+  });
+  await mainPanel(api, async (panel) => {
+    const list = await waitFor(() => panel.querySelector('.sync-device-list'), 'device list');
+    const row = (id) => list.querySelector(`[data-device="${id}"]`);
+    assertEqual([...list.querySelectorAll('[data-role]')].map((b) => b.textContent), ['رئيسي', 'مشرف', 'ماسح', 'رئيسي']);
+    assert(!row('d1').querySelector('[data-act]'), 'no actions on this device');
+    assertEqual(texts(row('d2')), ['جعله رئيسياً', 'جعله ماسحاً', 'إزالة']);
+    assertEqual(texts(row('d3')), ['جعله مشرفاً', 'إزالة']);
+    assertEqual(texts(row('d4')), ['جعله مشرفاً', 'إزالة']);
+    row('d2').querySelector('[data-act="make-scanner"]').click();
+    let dlg = await waitFor(openModal, 'confirm');
+    dlg.querySelector('[data-action="confirm"]').click();
+    await waitFor(() => api.calls.some((c) => c[0] === 'role' && c[1] === 'd2'), 'PATCH sent');
+    assertEqual(api.calls.find((c) => c[0] === 'role'), ['role', 'd2', 'scanner']);
+    await waitFor(() => !openModal());
+    await waitFor(() => list.isConnected ? row('d3') : panel.querySelector('[data-device="d3"]'), 'reloaded');
+    panel.querySelector('[data-device="d3"] [data-act="make-member"]').click();
+    dlg = await waitFor(openModal, 'confirm');
+    dlg.querySelector('[data-action="confirm"]').click();
+    await waitFor(() => api.calls.some((c) => c[0] === 'role' && c[1] === 'd3'), 'PATCH sent');
+    assertEqual(api.calls.filter((c) => c[0] === 'role').pop(), ['role', 'd3', 'member']);
+    await waitFor(() => !openModal());
+    // An old app on that phone: the server's update_required message is shown.
+    fail = { code: 'update_required', message: 'حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً' };
+    (await waitFor(() => panel.querySelector('[data-device="d2"] [data-act="make-scanner"]'), 'row')).click();
+    dlg = await waitFor(openModal, 'confirm');
+    dlg.querySelector('[data-action="confirm"]').click();
+    await waitFor(() => [...document.querySelectorAll('.toast .toast-text')].some((t) => t.textContent === fail.message), 'the message');
+  });
+});
+
+test('roles (sync tab): a scanner device reads «ماسح» and has no main actions', async () => {
+  const api = stubApi({ state: SCANNER });
+  await mainPanel(api, async (panel) => {
+    assertEqual(panel.dataset.state, 'scanner');
+    assert(isScanner(), 'the gate knows');
+    assert(panel.querySelector('[data-sync-device]').textContent.endsWith('— ماسح'));
+    assert(!panel.querySelector('[data-act="sync-invite"]'), 'no invite');
+    assertEqual(TEXT.scanner, 'ماسح');
+  });
+});

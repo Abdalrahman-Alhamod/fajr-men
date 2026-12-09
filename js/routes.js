@@ -1,14 +1,15 @@
 // Hash route table and matcher (pure; no DOM).
 
-// `nav` = which nav item is highlighted; `back` = parent route shown as a back button in the top bar.
+// `nav` = which nav item is highlighted; `back` = parent route shown as a back button in the top bar; `edit` = a
+// screen only for editing (a scanner device sees the scanner notice there, and it redraws when the role changes).
 export const ROUTES = [
   { path: '/scan', view: 'scan', title: 'المسح', nav: 'scan' },
   { path: '/students', view: 'students', title: 'الطلاب', nav: 'students' },
-  { path: '/students/photos', view: 'quick-photos', title: 'إضافة الصور بسرعة', nav: 'students', back: '#/students' },
-  { path: '/students/new', view: 'student-form', title: 'طالب جديد', nav: 'students', back: '#/students' },
-  { path: '/students/import', view: 'student-import', title: 'استيراد الطلاب', nav: 'students', back: '#/students' },
+  { path: '/students/photos', view: 'quick-photos', title: 'إضافة الصور بسرعة', nav: 'students', back: '#/students', edit: true },
+  { path: '/students/new', view: 'student-form', title: 'طالب جديد', nav: 'students', back: '#/students', edit: true },
+  { path: '/students/import', view: 'student-import', title: 'استيراد الطلاب', nav: 'students', back: '#/students', edit: true },
   { path: '/student/:id', view: 'student-detail', title: 'الطالب', nav: 'students', back: '#/students' },
-  { path: '/student/:id/edit', view: 'student-form', title: 'تعديل الطالب', nav: 'students', back: (p) => `#/student/${encodeURIComponent(p.id)}` },
+  { path: '/student/:id/edit', view: 'student-form', title: 'تعديل الطالب', nav: 'students', back: (p) => `#/student/${encodeURIComponent(p.id)}`, edit: true },
   { path: '/today', view: 'today', title: 'تقرير اليوم', nav: 'today' },
   { path: '/honor', view: 'honor', title: 'لوحة الشرف', nav: 'honor' },
   { path: '/reports', view: 'reports', title: 'التقارير', nav: 'reports' },

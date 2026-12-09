@@ -11,6 +11,7 @@ import { createRouter } from './router.js';
 import { registerServiceWorker } from './ui/pwa.js';
 import { startSync } from './data/sync.js';
 import { createSyncIndicator } from './ui/sync-status.js';
+import { onScannerChange } from './ui/sync-gate.js';
 
 export { APP_VERSION } from './version.js';
 
@@ -246,6 +247,9 @@ async function boot() {
     onError: (err, r) => renderRouteError(r),
   });
   window.addEventListener('hashchange', route);
+  // An edit-only screen (the student form, import, quick photos) follows a change to or from «ماسح» at once: the
+  // scanner notice, or the screen itself.
+  onScannerChange(() => { if (matchRoute(location.hash)?.route.edit) router.route(); });
   requestPersistence(); // best effort, once per launch
   root.before(banner.el);
   banner.check();

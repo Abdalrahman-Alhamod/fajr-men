@@ -3,7 +3,7 @@
 
 import { h, icon, modal, toast } from './dom.js';
 import { avatar } from './avatar.js';
-import { canResolveDuplicates } from './sync-gate.js';
+import { canResolveDuplicates, isScanner } from './sync-gate.js';
 import { listAttendance, mergeStudents } from '../data/repo.js';
 import { toArabicDigits } from '../core/format.js';
 
@@ -62,7 +62,7 @@ export async function resolveDuplicates(group, { onResolved } = {}) {
     h('span', { dir: 'ltr', class: 'num' }, s.parentPhone || '—'),
     h('span', { class: 'muted' }, 'الحضور: ', h('span', { class: 'num' }, toArabicDigits(count(s)))),
     h('span', { class: 'student-id', dir: 'ltr' }, s.id));
-  const allowed = canResolveDuplicates();
+  const allowed = !isScanner() && canResolveDuplicates(); // a scanner never merges or renames
   const answer = await modal({
     title: 'طالبان بالاسم نفسه',
     body: [

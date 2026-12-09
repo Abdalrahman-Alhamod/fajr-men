@@ -19,6 +19,8 @@ import { isSyncCodeText } from '../core/qr-payload.js';
 
 /** Banner for a sync join/recovery code shown to the attendance camera (it is not a student card). */
 export const SYNC_CODE_TEXT = 'هذا رمز انضمام للمزامنة — افتحه من الإعدادات ← المزامنة';
+/** Banner for a card a scanner device does not know: it cannot add students, so nothing is recorded. */
+export const UNKNOWN_CARD_TEXT = 'بطاقة غير معروفة على هذا الجهاز — زامن أو اطلب من المشرف إضافته';
 
 const COOLDOWN_MS = 3000;
 const BANNER_MS = 2500;
@@ -34,7 +36,8 @@ let ui = null;
 
 /**
  * Process one decoded QR text: cooldown gate → recordScan → UI/feedback (if mounted).
- * Resolves to the repo status ('added'|'already'|'created'|'invalid'|'before-registration'),
+ * Resolves to the repo status ('added'|'already'|'created'|'invalid'|'before-registration'|'unknown': a card a
+ * scanner device does not know, nothing recorded),
  * 'ignored' when the same code was seen within the cooldown, 'failed' if saving threw, or 'sync-code' for a sync
  * join/recovery code (nothing recorded, no error sound: the banner says where to use it).
  */
@@ -78,7 +81,13 @@ export function createHoldFilter(gapMs = HOLD_GAP_MS) {
 const pad = (n) => String(n).padStart(2, '0');
 const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-function describe(status, name) {
+/**
+ * The banner of a scan result: {cls, text, sound}.
+ * @param {string} status
+ * @param {string} [name]
+ * @returns {{cls: string, text: string, sound: string|null}}
+ */
+export function describeScan(status, name = '') {
   switch (status) {
     case 'added': return { cls: 'is-added', text: `تم تسجيل حضور ${name}`, sound: 'added' };
     case 'created': return { cls: 'is-new', text: `طالب جديد: ${name} — تمت إضافته وتسجيل حضوره`, sound: 'added' };
@@ -86,6 +95,7 @@ function describe(status, name) {
     case 'before-registration': return { cls: 'is-already', text: `${name}: تاريخ تسجيله لاحق لليوم`, sound: 'already' };
     case 'failed': return { cls: 'is-error', text: 'تعذّر حفظ الحضور، حاول مرة أخرى', sound: 'error' };
     case 'sync-code': return { cls: 'is-info', text: SYNC_CODE_TEXT, sound: null };
+    case 'unknown': return { cls: 'is-error', text: UNKNOWN_CARD_TEXT, sound: 'error' };
     default: return { cls: 'is-error', text: 'رمز غير معروف', sound: 'error' };
   }
 }
@@ -270,7 +280,7 @@ export async function render(root) {
   let bannerTimer = 0;
   let flashTimer = 0;
   function showBanner(status, student) {
-    const d = describe(status, student?.name || '');
+    const d = describeScan(status, student?.name || '');
     banner.className = `scan-banner ${d.cls}`;
     const av = student ? avatar(student, 52, 'scan') : h('span', { class: 'scan-banner-icon' }, icon(d.cls === 'is-info' ? 'sync' : 'alert', 28));
     if (av) mount(bannerAvatar, av); else bannerAvatar.replaceChildren();
@@ -281,7 +291,7 @@ export async function render(root) {
     stage.dataset.flash = d.cls.slice(3);
     clearTimeout(bannerTimer);
     clearTimeout(flashTimer);
-    bannerTimer = setTimeout(() => banner.classList.remove('is-shown'), d.cls === 'is-info' ? 2 * BANNER_MS : BANNER_MS);
+    bannerTimer = setTimeout(() => banner.classList.remove('is-shown'), d.cls === 'is-info' || status === 'unknown' ? 2 * BANNER_MS : BANNER_MS);
     flashTimer = setTimeout(() => { delete stage.dataset.flash; }, 700);
     if (d.sound) feedback(d.sound, sfx);
   }

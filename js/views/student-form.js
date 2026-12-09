@@ -12,12 +12,19 @@ import { presentDaysBefore } from '../core/attendance.js';
 import { listHalaqat } from '../core/search.js';
 import { todayYmd, formatBoth } from '../core/dates.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
+import { isScanner, scannerOnlyCard } from '../ui/sync-gate.js';
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 let uid = 0;
 
 export async function render(root, params = {}) {
   const editing = params.id != null;
+  // A scanner device records attendance only (app.js redraws this route when the role changes).
+  if (isScanner()) {
+    root.append(h('section', { class: 'page form-page' }, scannerOnlyCard(editing
+      ? { href: `#/student/${encodeURIComponent(params.id)}`, label: 'العودة إلى الطالب' } : {})));
+    return;
+  }
   const settings = appState.settings || await getSettings();
   const cal = settings.primaryCalendar === 'greg' ? 'greg' : 'hijri';
   const offset = Number(settings.hijriOffset) || 0;

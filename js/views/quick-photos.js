@@ -9,11 +9,16 @@ import { announceDataChange } from '../ui/backup-flow.js';
 import { listStudents, updateStudent } from '../data/repo.js';
 import { filterStudents } from '../core/search.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
+import { isScanner, scannerOnlyCard } from '../ui/sync-gate.js';
 
 const PHOTOS = { one: 'صورة واحدة', two: 'صورتان', few: 'صور', many: 'صورة' };
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 
 export async function render(root, params = {}) {
+  if (isScanner()) { // a scanner device changes no photos (app.js redraws this route when the role changes)
+    root.append(h('section', { class: 'page quick-photos-page' }, scannerOnlyCard()));
+    return;
+  }
   const halaqa = Object.prototype.hasOwnProperty.call(params, 'halaqa') ? String(params.halaqa) : null;
   const all = await listStudents();
   const scope = halaqa === null ? filterStudents(all) : filterStudents(all, { halaqa });

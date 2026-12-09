@@ -758,6 +758,7 @@ textarea.input { min-height: 96px; resize: vertical; }
 .date-block small { font-size: .75rem; font-weight: 500; color: var(--c-muted); }
 .phone-link { font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .action-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.action-grid.is-two { grid-template-columns: repeat(2, 1fr); }
 .action-tile { flex-direction: column; gap: 6px; min-height: 68px; padding: 10px 4px; font-size: .8125rem; white-space: normal; text-align: center; line-height: 1.25; background: var(--c-surface-2); border-color: var(--c-border); }
 .action-tile .icon { width: 22px; height: 22px; color: var(--c-accent); }
 .action-tile:hover { background: var(--c-bg-2); }

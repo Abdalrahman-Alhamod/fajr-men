@@ -11,6 +11,7 @@ import { listStudents, importStudents } from '../data/repo.js';
 import { matchRoute } from '../routes.js';
 import { todayYmd } from '../core/dates.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
+import { isScanner, scannerOnlyCard } from '../ui/sync-gate.js';
 import {
   detectColumns, buildPreview, MAX_BYTES, STATUS_LABELS, DUPLICATE_HINT, ERR_TOO_BIG, ERR_UNREADABLE, ERR_TOO_MANY_ROWS,
 } from '../core/student-import.js';
@@ -96,6 +97,10 @@ async function readRows(file) {
 // ---------- the page ----------
 
 export async function render(root) {
+  if (isScanner()) { // a scanner device adds no students (app.js redraws this route when the role changes)
+    root.append(h('section', { class: 'page import-page' }, scannerOnlyCard()));
+    return;
+  }
   let existing = await listStudents();
   const page = h('section', { class: 'page import-page' });
   root.append(page);
