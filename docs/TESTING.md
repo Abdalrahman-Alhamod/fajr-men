@@ -87,7 +87,7 @@
 | `node tests/offline-check.mjs <url>` | كل الصفحات دون إنترنت | `OFFLINE:PASS` |
 | `node tests/update-check.mjs <url>` | رسالة التحديث ← إعادة تحميل واحدة، والبيانات باقية | `UPDATE:PASS` |
 | `node tests/e2e/verify-ui.mjs <url> <dir>` | كل الشاشات والمسارات والطباعة وواتساب وإمكانية الوصول | `VERIFY:PASS` |
-| `node tests/e2e/firefox-print.mjs <url>` | طباعة البطاقات في Firefox | `FIREFOX-PRINT:PASS` |
+| `node tests/e2e/firefox-print.mjs <url> [dir]` | طباعة البطاقات في Firefox بكل مقاس واتجاه ومقاس مخصص: عدد الصفحات، وقراءة كل رمز (المُدارة أيضاً) | `FIREFOX-PRINT:PASS` |
 | `node tests/perf/perf.mjs <url>` | الأداء مع ١٠٠٠ طالب × ٣٦٥ يوماً | `PERF:PASS` |
 | `node tests/e2e/sync-e2e.mjs <url> <dir>` | **جوالان وخادم مزامنة محلي** (يشغّله بنفسه): إنشاء، انضمام بالرمز المقروء من صورة الشاشة، مسح دون إنترنت، «مزامنة الآن»، أبكر ساعة، «دمج»، إزالة جهاز، «لم تكتمل المزامنة» | `SYNC-E2E:PASS` |
 

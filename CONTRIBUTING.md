@@ -114,7 +114,7 @@ push and pull request.
 
 ## Releasing (version bump)
 
-Versions follow [Semantic Versioning](https://semver.org/) (current: **1.1.0**). Installed apps only receive new
+Versions follow [Semantic Versioning](https://semver.org/) (current: **1.3.0**). Installed apps only receive new
 files when the service worker changes, so every release bumps the version in three places:
 
 1. `VERSION` in `sw.js` **and** `APP_VERSION` in `js/version.js` to the same new value, written `v<major>.<minor>.<patch>`

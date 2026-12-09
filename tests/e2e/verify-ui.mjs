@@ -756,9 +756,10 @@ async function qrPreviews(dir, { pdfOk, layouts }) {
   const b = await launch();
   const name = (v) => v.replace(/[^\w-]+/g, '-');
   const sheetShot = async (selector, file) => {
-    await b.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' }), true`);
+    // below the sticky top bar: the sheet's frame starts 80 px down the viewport
+    await b.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'start' }), scrollBy(0, -80), true`);
     await sleep(250);
-    const r = await b.evaluate(`(() => { const x = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: x.left, y: x.top, width: x.width, height: x.height }; })()`);
+    const r = await b.evaluate(`(() => { const x = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: x.left + scrollX, y: x.top + scrollY, width: x.width, height: x.height }; })()`); // page coordinates
     const shot = await b.send('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } });
     writeFileSync(file, Buffer.from(shot.data, 'base64'));
   };

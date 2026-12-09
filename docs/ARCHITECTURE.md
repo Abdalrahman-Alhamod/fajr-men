@@ -63,7 +63,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/ids.js`, `core/qr-payload.js` | Student ids (6 chars, no look-alikes) and the QR text `FAJR1|<id>|<name>`. |
 | `core/search.js` | Arabic-normalized search (hamza/alef/ta-marbuta/harakat folding) and halaqa filters. |
 | `core/scan-gate.js` | 3-second cooldown per QR text for the camera loop. |
-| `core/card-layouts.js` | A4 card layouts in millimetres: slots, crop marks, pages, printed QR size. |
+| `core/card-layouts.js` | The card geometry, in millimetres: sizes and orientations, custom sizes, sheet packing (slots, some turned), crop marks, pages, badge content boxes, printed QR size. |
 | `core/whatsapp.js` | wa.me links, phone normalization to international digits, message templates and message texts. |
 | `core/zip.js` | Store-only ZIP writer (CRC-32, UTF-8 names, Blob parts). |
 | `core/pdf.js` | Minimal PDF 1.4 writer: one baseline JPEG per page embedded as-is (DCTDecode), fitted in A4 margins, classic xref. |
@@ -148,7 +148,7 @@ replace takes the file's), `studentsPerImage` (5–40, default 15: students per 
 rules; files without it stay valid), `socialLinks` (`{whatsapp, telegram, facebook, phone}` strings ≤ 300 chars,
 `''` when unset: the mosque contacts printed as QR codes on the card back; files without it stay valid; merge fills
 only the links empty on this device, replace takes the file's). **Device-local** (never in a backup, kept on
-replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout` (new installs: `badge`),
+replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout` (new installs: `std-p`; see §6),
 `cardCutMarks`, `cardHalaqa`, `cardPunchMark`, `cardBack`, `shareTime`, `shareNames`, `waAllNames`, `syncServer` (the address typed
 before creating a group). Sync secrets (token, data key, recovery secret, server URL of the group) live in `meta`, never in
 `settings`, backups or logs. Settings missing from a stored row (e.g. a v1.0.0 row) take their
@@ -295,26 +295,48 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
 
 - QR text `FAJR1|<id>|<name>` (UTF-8, error correction M), drawn as SVG on screen/print (black on white, 4-module
   quiet zone, crisp edges) and module-by-module on whole pixels in PNGs.
-- Layouts (`core/card-layouts.js`, all on A4, real millimetres, cards share cut lines, crop marks in the margins):
+- Card geometry has one source, `core/card-layouts.js` (pure, millimetres, no DOM): the printed sheet, the screen
+  preview, the card PNG and the tests all read it. A **layout value** is a preset and an orientation
+  (`<preset>-p|-l`), a custom printed size `custom:<W>x<H>` (mm, one decimal) or `stickers`; `layoutOf(value)`
+  resolves it (anything unknown → `std-p`, the default of a new install).
 
-| Key | Layout | Card | Grid | Printed QR (verified) |
+| Preset | Label | Printed card (portrait W × H) | Per A4 sheet (p / l) | Smallest printed QR |
 |---|---|---|---|---|
-| `badge` (default) | «بطاقة تعليق — قياسية» (portrait lanyard badge) | 54 × 85.6 mm | 3 × 3 | ≥ 30 mm (≥ 37 mm without photos) |
-| `badge-lg` | «بطاقة تعليق — كبيرة» | 70 × 100 mm | 2 × 2 (3 columns = 210 mm: no margin) | ≥ 40 mm (≥ 45 mm without photos) |
-| `8` | «٨ بطاقات» | 95 × 69 mm | 2 × 4 | ≥ 34 mm |
-| `cr80` | «بطاقة بنكية» (CR80) | 85.6 × 54 mm | 2 × 5 | ≥ 29 mm |
-| `stickers` | «ملصقات» (QR + name) | 48 × 56 mm | 4 × 5 | ≥ 29 mm |
+| `std` (recommended) | «قياسية (بطاقة بنكية)» | 54 × 85.6 mm | 10 / 10 | 30 mm portrait, 25 mm landscape |
+| `md` | «متوسطة» | 70 × 100 mm | 8 / 8 | 40 mm portrait, 25 mm landscape |
+| `lg` | «كبيرة ٩×١١ سم» | 84 × 104 mm | 4 / 4 | 25 mm |
+| `in4x3` | «٤×٣ إنش» | 76 × 102 mm | 5 / 5 | 25 mm |
+| `wide` | «٦٩×٩٥» | 69 × 95 mm | 8 / 8 | 25 mm |
+| `stickers` | «ملصقات» (QR + name) | 48 × 56 mm | 20 | 25 mm |
 
-- Badges (`kind: 'badge'`): `badgeBoxes(key, {photo, halaqa})` returns every content box in mm (8 mm lanyard band
-  with the 13 × 3.2 mm punch-hole guide, photo beside the brand panel, name, halaqa, QR, id); the printed card
-  (inline mm styles) and the PNG (`ui/board-canvas.js` `drawBadge`) both draw from it. Badge QR codes use version
-  ≥ 4 (`qrMatrix(text, {minVersion})`) so the quiet zone, hence the layout, is fixed; node tests check that every
-  box stays in the cut-safe area below the band without overlaps and that the symbol is ≥ 30 / 40 mm for versions
-  4–10. Badge PNGs are ≥ 1200 px wide at the exact card proportions, the scale chosen so each module is a whole
-  number of pixels.
+- **Custom size:** the user types the holder's inside opening (W 45–190, H 45–270 mm); `parseCustom` prints the card
+  2 mm smaller each way and accepts it only when all eight punch × photo × halaqa combinations meet the hard rules
+  (`checkLayout`: every box inside the cut-safe area without overlaps, room for the name and the mosque name, the
+  QR symbol ≥ `minSymbolMm`), dropping the photo box first where it does not fit. A refusal carries the user-facing
+  reason and the previous layout stays. The orientation follows the numbers.
+- **Sheet packing** (`packSheet`, `cardSlots`): inside 5 mm page margins, k strips of upright cards on top, then
+  strips of cards turned 90° below; every split is tried and the most cards win (a tie: the fewest strips). Cards in
+  a strip share their edges (one guillotine cut per line); the block and each strip are centred. A slot is
+  `{x, y, w, h, rot}` (`w × h` is its footprint; `rot` 90 = turned on the sheet only, the card keeps its design).
+  `perPage(value)` is the packed count, shown in the picker («٥٤×٨٥٫٦ مم، ١٠ في الصفحة»); `cropMarks` draws the
+  cut lines of the strips in use into the margins, shortened to the room there.
+- **Back side** (`views/cards.js` `backSheet`, `backLayout`): each front sheet is followed by its back, every back on
+  its card's slot mirrored in x (`210 − x − w`) and turned the other way (−90°), so a long-edge duplex print lines up.
+- Badges (`kind: 'badge'`, every size and orientation): `badgeBoxes(value, {photo, halaqa, punch})` returns every
+  content box in mm. Portrait: the 8 mm lanyard band with the 13 × 3.2 mm punch-hole guide (punch on), the photo
+  beside the brand panel, name, halaqa, QR, id. Landscape: the band along the top long edge (punch on), the QR on
+  one side with the id under it, brand, photo, name and halaqa on the other. Punch off drops the band and the
+  content uses the whole card. The printed card (inline mm styles) and the PNG (`ui/board-canvas.js` `drawBadge`)
+  both draw from it. Badge QR codes use version ≥ 4 (`qrMatrix(text, {minVersion})`), so the quiet zone, hence the
+  layout, is fixed. Badge PNGs are ≥ 1200 px on the short side at the exact card proportions, the scale chosen so
+  each module is a whole number of pixels.
+- Stored values of 1.2.x map on read: `badge` → `std-p`, `badge-lg` → `md-p`, `cr80` → `std-l`, `8` → `wide-l`;
+  `cr80` and `8` (no band before) also turn `cardPunchMark` off, once (`legacyLayoutPatch`, `data/repo.js`).
 - Cards show the halaqa only when «إظهار الحلقة على البطاقة» is on **and** the student has one (never «بدون حلقة»).
 - Print uses a named page `@page fajr-cards { size: A4; margin: 0 }` plus an injected unnamed `@page` while the
   cards view is mounted (browsers without named pages); the sheet height is 296.5 mm to avoid a blank trailing page.
+  Printed sheets have size containment (`contain: size`): without it Firefox leaves out the top strip of turned
+  cards on every sheet after the first.
 - The preview builds sheets three at a time with a yield in between (hundreds of cards never freeze the page).
 - **ZIP export** (`ui/card-export.js`): one ≥ 1200 px PNG per student named `<name>-<id>.png` (sanitized, unique),
   stored (no compression; PNG is already compressed) by `core/zip.js`. Large selections are split into **parts of at
@@ -348,7 +370,7 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
 | End-to-end UI | CDP, no deps | `node tests/e2e/verify-ui.mjs` (`ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate`) | every route × 390 light/dark, 1280, 360, empty DB (no JS errors, no overflow, Arabic digits); user flows; real PDF printing with every QR decoded; ZIP contents; logo everywhere; WhatsApp payloads; accessibility audit; option matrix (theme × calendar × offset incl. month boundaries, period × halaqa vs the raw DB, Excel parsed, data shapes, overlap check); back-dated bulk entry vs the raw DB. |
 | Offline | CDP | `node tests/offline-check.mjs` | every route works with the network cut, all responses from the SW. |
 | Update | CDP | `node tests/update-check.mjs` | update toast → one reload → new cache, data kept. |
-| Firefox print | WebDriver BiDi | `node tests/e2e/firefox-print.mjs` | the card sheets print and decode in Firefox too. |
+| Firefox print | WebDriver BiDi | `node tests/e2e/firefox-print.mjs` | every size × orientation, the stickers and a custom size print in Firefox too: ⌈25 / perPage⌉ pages, 25 unique QR codes decoded (turned cards turned back first), the smallest ≥ the layout's `minSymbolMm`. |
 | Sync server | `node:test` + `node:sqlite` D1 stand-in | `npm test` (`tests/server/handler.test.js`) | every route of `server/src/handler.js`: auth, roles, single-use invites and challenges, proof-of-work, push upsert by `updatedAt`, paging by rows and bytes, quotas, rate limits, cleanup. |
 | Sync in the browser | in-page harness | `bash tests/run-browser.sh` (`outbox`, `sync`, `sync-ui`, `duplicates` `.btest.js`) | outbox and stamps, `applyRemote` joins, the engine against a fake server (batches, backoff, removal, refused pushes), lifecycle, the sync tab, status dot, pre-send check, duplicates dialog. |
 | Sync end-to-end | CDP, two browser profiles + `tests/server/dev-server.mjs` | `node tests/e2e/sync-e2e.mjs` | create, invite QR decoded from a screenshot, join by paste, offline scans on both phones, «مزامنة الآن», earliest arrival time kept, «طالبان بالاسم نفسه» → «دمج», device removal keeps data, «لم تكتمل المزامنة». |

@@ -9,6 +9,30 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.3.0] — 2026-12-09
+
+### Added
+- **Card sizes for every badge holder.** «بطاقات QR» → «مقاس البطاقة»: the recommended «قياسية (بطاقة بنكية)»
+  (54 × 85.6 mm, 10 per A4 sheet) comes first; «مقاسات أخرى» lists «متوسطة» (70 × 100), «كبيرة ٩×١١ سم»
+  (84 × 104, for the common 9 × 11 cm holders), «٤×٣ إنش» (76 × 102), «٦٩×٩٥», «ملصقات» and «مقاس مخصص». Each
+  line says what prints, e.g. «٥٤×٨٥٫٦ مم، ١٠ في الصفحة».
+- **Portrait or landscape** («عمودي» / «أفقي») for every size. The landscape badge puts the QR on one side and the
+  brand, photo, name and halaqa on the other; «علامة ثقب الشريط» works in both orientations.
+- **Custom size:** type the holder's inside opening (measured with a ruler); the card prints 2 mm smaller each way,
+  e.g. «تُطبع ٩٠×١١٠ مم، ٤ في الصفحة» for a 92 × 112 mm opening. A size the content cannot fit is refused with the
+  reason, and the previous size keeps printing.
+
+### Changed
+- **More cards per sheet:** cards may be turned on the sheet (only on the paper: once cut, a card keeps its
+  orientation), so the standard badge prints 10 per sheet instead of 9 and «متوسطة» 8 instead of 4. Cards still share
+  their cut lines; the page margin is 5 mm. The back side follows every turned card, so duplex printing lines up.
+- Old choices carry over: «بطاقة تعليق — قياسية» opens as «قياسية» portrait, «بطاقة تعليق — كبيرة» as «متوسطة»
+  portrait, «بطاقة بنكية» as «قياسية» landscape and «٨ بطاقات» as «٦٩×٩٥» landscape. The last two had no punch band,
+  so «علامة ثقب الشريط» is turned off for them, once. Their cards are now landscape badges (no logo header across
+  the top).
+- Turning the punch mark off drops the band: the card's content uses the whole card.
+- Card PNGs (download, share, ZIP) follow the chosen size and orientation.
+
 ## [1.2.0] — 2026-12-07
 
 ### Added
