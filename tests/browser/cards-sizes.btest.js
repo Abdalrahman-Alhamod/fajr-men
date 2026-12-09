@@ -1,7 +1,7 @@
 // Printed sheets in every size and orientation: packed slots (some turned), matching backs, punch on/off.
 import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
-import { render as renderCards, qrCard, backLayout } from '../../js/views/cards.js';
+import { render as renderCards, qrCard, backLayout, parentTextSizes } from '../../js/views/cards.js';
 import { layoutOf, cardSlots, perPage, badgeBoxes, badgeBrandBox, PRESET_VALUES } from '../../js/core/card-layouts.js';
 import { renderStudentCard } from '../../js/ui/card-export.js';
 import { takeCleanups } from '../../js/ui/shell.js';
@@ -609,7 +609,8 @@ test('card back with sync: every back QR decodes to the parent page of the stude
               assert(Math.min(qb.w, qb.h) >= 15 - 0.05 && inside(qb, bb), `${value}: contact QR ${qb.w.toFixed(1)} mm`);
             }
             assertEqual(back.querySelector('.back-parent-caption').textContent, 'صفحة ولي الأمر');
-            assertEqual(back.querySelector('.back-parent-hint').textContent, 'امسحه بكاميرا الجوال لمتابعة حضور ابنك');
+            const hint = back.querySelector('.back-parent-hint'); // left out where it cannot fit at 1.8 mm
+            if (hint) assertEqual(hint.textContent, 'امسحه بكاميرا الجوال لمتابعة حضور ابنك');
             const text = boxMm(back.querySelector('.back-parent-text'), gB);
             assert(inside(text, bb), `${value}: parent text inside the card`);
           }
@@ -617,6 +618,45 @@ test('card back with sync: every back QR decodes to the parent page of the stude
         assertEqual(seen.size, 17, `${value}: every student has exactly one back`);
       }
     }
+  });
+});
+
+test('card back parent text sizes: the hint floor is 1.8 mm; below it the hint is dropped, the caption kept', () => {
+  for (const shape of ['beside', 'below']) {
+    const roomy = parentTextSizes({ x: 0, y: 0, w: 30, h: 14 }, shape);
+    assert(roomy.hint >= 1.8 && roomy.cap >= 1.8, `${shape}: roomy ${JSON.stringify(roomy)}`);
+    // Too narrow for the hint at 1.8 mm on its lines (and too short for a second line): no hint.
+    const tight = parentTextSizes({ x: 0, y: 0, w: 15, h: 4.6 }, shape);
+    assertEqual(tight.hint, null, `${shape}: tight ${JSON.stringify(tight)}`);
+    assert(tight.cap >= 1.8, `${shape}: the caption stays`);
+  }
+});
+
+test('card back parent text: caption and hint never below 1.8 mm; a hint that cannot fit is left out, the caption stays', async () => {
+  await withDb(async (root) => {
+    await repo.createStudent({ name: 'طالب' });
+    await repo.setSyncState(syncState());
+    const values = [...PRESET_VALUES.filter((v) => v !== 'stickers'), 'custom:43x43', 'custom:43x67', 'custom:67x43', 'custom:55x55', 'custom:70x70', 'custom:90x110'];
+    const hinted = [];
+    for (const social of [SOCIAL, {}]) {
+      await repo.saveSettings({ socialLinks: social, cardBack: true });
+      for (const value of values) {
+        await repo.saveSettings({ cardLayout: value });
+        await view(root);
+        const back = root.querySelector('.card-sheet.is-back .qr-card');
+        const cap = back.querySelector('.back-parent-caption');
+        assertEqual(cap?.textContent, 'صفحة ولي الأمر', `${value}: caption`);
+        assert(parseFloat(cap.style.fontSize) >= 1.8 - 1e-9, `${value}: caption ${cap.style.fontSize}`);
+        const hint = back.querySelector('.back-parent-hint');
+        if (hint) {
+          hinted.push(value);
+          assert(parseFloat(hint.style.fontSize) >= 1.8 - 1e-9, `${value}: hint ${hint.style.fontSize}`);
+          const box = back.querySelector('.back-parent-text');
+          assert(box.scrollHeight <= box.clientHeight + 1, `${value}: the hint fits its box (${box.scrollHeight} > ${box.clientHeight})`);
+        }
+      }
+    }
+    assert(hinted.includes('lg-p'), `the larger cards keep the hint: ${hinted.join(' ')}`);
   });
 });
 

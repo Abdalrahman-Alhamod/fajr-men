@@ -561,7 +561,7 @@ test('backLayout with the parent QR: ≥ 20 mm on every size, contact codes ≥ 
       assert.ok(r.count >= 0 && r.count <= n, `${tag}: count ${r.count}`);
       if (r.count) assert.ok(r.qr >= BACK_MIN_QR_MM - 1e-9, `${tag}: contact QR ${r.qr}`);
       else assert.equal(r.grid, null, `${tag}: no grid without codes`);
-      assertEqualBool(!!r.bar, phone, `${tag}: the phone bar stays`);
+      assert.equal(!!r.bar, phone, `${tag}: the phone bar stays`);
       const card = { x: L.safeMm - 1e-6, y: punch ? BADGE_BAND_MM : 0, w: L.cardW - 2 * L.safeMm, h: L.cardH - (punch ? BADGE_BAND_MM : 0) - L.safeMm + 1e-6 };
       const boxes = [r.head, r.title, r.grid, r.bar, r.parent.qr, r.parent.text].filter(Boolean);
       for (const b of boxes) assert.ok(within(b, { ...card, x: card.x - 0.01, w: card.w + 0.02 }), `${tag}: ${JSON.stringify(b)} inside the card`);
@@ -571,8 +571,6 @@ test('backLayout with the parent QR: ≥ 20 mm on every size, contact codes ≥ 
     }
   }
 });
-
-function assertEqualBool(a, b, msg) { assert.equal(a, b, msg); }
 
 test('backLayout with the parent QR: what each preset keeps (4 codes, punch and phone on)', () => {
   const kept = Object.fromEntries(PRESET_VALUES.filter((v) => v !== 'stickers').map((v) => {

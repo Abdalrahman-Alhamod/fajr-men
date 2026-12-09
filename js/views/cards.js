@@ -78,7 +78,12 @@ function textWidthMm(text, sizeMm) {
  * Largest font size (mm) at which `name` wraps into ≤ `lines` lines of `w` mm (and, with `h`, the lines of
  * height size × `lh` fit in `h` mm); else the minimum (CSS clamps + ellipsis).
  */
-export function fitNameSize(name, { w, max, min, h = Infinity, lh = BADGE_NAME_LH }, lines = 2) {
+export function fitNameSize(name, box, lines = 2) {
+  return fitSize(name, box, lines) ?? box.min;
+}
+
+/** fitNameSize's search: the largest size from `max` down to `min` that fits, or null when none does. */
+function fitSize(name, { w, max, min, h = Infinity, lh = BADGE_NAME_LH }, lines = 2) {
   const words = String(name ?? '').trim().split(/\s+/).filter(Boolean);
   for (let size = max; size >= min - 1e-9; size = Math.round((size - 0.1) * 10) / 10) {
     if (size * lh > h + 1e-9) continue;
@@ -94,7 +99,7 @@ export function fitNameSize(name, { w, max, min, h = Infinity, lh = BADGE_NAME_L
     if (ok && used * size * lh > h + 1e-9) ok = false;
     if (ok) return size;
   }
-  return min;
+  return null;
 }
 
 /** Whether `text` wraps into ≤ `lines` lines of `w` mm at `size` mm. */
@@ -238,15 +243,32 @@ export const PARENT_CAPTION = 'صفحة ولي الأمر';
 export const PARENT_HINT = 'امسحه بكاميرا الجوال لمتابعة حضور ابنك';
 const PARENT_LH = 1.25;
 
-/** The parent QR's caption and hint, each at the largest size that fits its box (caption one line). */
-function parentText(box, shape) {
-  const cap = fitNameSize(PARENT_CAPTION, { w: box.w - 0.4, max: shape === 'beside' ? 3.2 : 2.8, min: 1.8, lh: PARENT_LH }, 1);
+/** Smallest font size (mm) of the parent QR's caption and hint: below it the hint is left out (the caption stays). */
+export const PARENT_TEXT_MIN = 1.8;
+
+/**
+ * Font sizes (mm) of the parent QR's caption (one line) and hint, each the largest that fits its part of `box`;
+ * `hint` is null when it cannot fit at PARENT_TEXT_MIN.
+ * @param {{x: number, y: number, w: number, h: number}} box @param {'beside'|'below'} shape
+ * @returns {{cap: number, hint: number|null}}
+ */
+export function parentTextSizes(box, shape) {
+  const cap = fitNameSize(PARENT_CAPTION, { w: box.w - 0.4, max: shape === 'beside' ? 3.2 : 2.8, min: PARENT_TEXT_MIN, lh: PARENT_LH }, 1);
   const hintH = box.h - cap * PARENT_LH - 0.5;
-  const hint = fitNameSize(PARENT_HINT, { w: box.w - 0.4, h: hintH, max: 2.4, min: 1.4, lh: PARENT_LH }, shape === 'beside' ? 4 : 2);
+  const hint = fitSize(PARENT_HINT, { w: box.w - 0.4, h: hintH, max: 2.4, min: PARENT_TEXT_MIN, lh: PARENT_LH }, shape === 'beside' ? 4 : 2);
+  return { cap, hint };
+}
+
+/** The parent QR's caption and, when it fits, its hint. */
+function parentText(box, shape) {
+  const { cap, hint } = parentTextSizes(box, shape);
   const capEl = h('strong', { class: 'back-parent-caption' }, PARENT_CAPTION);
   capEl.style.fontSize = `${cap}mm`;
-  const hintEl = h('span', { class: 'back-parent-hint' }, PARENT_HINT);
-  hintEl.style.fontSize = `${hint}mm`;
+  let hintEl = null;
+  if (hint !== null) {
+    hintEl = h('span', { class: 'back-parent-hint' }, PARENT_HINT);
+    hintEl.style.fontSize = `${hint}mm`;
+  }
   return at(h('div', { class: ['back-parent-text', `is-${shape}`] }, capEl, hintEl), box);
 }
 
