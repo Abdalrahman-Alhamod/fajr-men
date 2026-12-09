@@ -43,6 +43,16 @@ npx wrangler deploy
 The daily cron (`17 3 * * *`, UTC) deletes groups that never uploaded data within 7 days and groups untouched for
 about 18 months, plus expired invites and old rate-limit rows.
 
+## Migrations
+
+Fresh installs use `schema.sql` only. An existing database needs `migrations/0002_roles.sql` run once, BEFORE deploying the Worker:
+
+```sh
+wrangler d1 execute <db> --remote --file=server/migrations/0002_roles.sql
+```
+
+It is not idempotent: running it twice fails on the duplicate column.
+
 ## Secrets: read this before you push
 
 - **Never commit** the Cloudflare API token, account credentials or the value of `SECRET`. `SECRET` lives only in
