@@ -82,7 +82,7 @@ export function detectColumns(rows) {
     const row = rows[r] || [];
     const found = { ...map };
     row.forEach((c, i) => {
-      const t = normalizeArabic(cellText(c));
+      const t = normalizeArabic(cellText(c).replace(/[\s:*：]+$/, ''));
       if (!t) return;
       for (const f of FIELDS) if (found[f] < 0 && ALIAS_KEYS[f].has(t)) { found[f] = i; break; }
     });
@@ -123,10 +123,13 @@ function cleanPhone(c) {
   if (typeof raw === 'number') {
     const usable = w !== '' && !/e/i.test(w) && /^[+\d\s\-().٠-٩۰-۹]+$/.test(w);
     s = usable ? w : (isFinite(raw) ? BigInt(Math.round(raw)).toString() : '');
+    s = toLatinDigits(s).replace(/^(\d+)\.\d+$/, '$1'); // 501234567.0 -> 501234567
   } else {
-    s = cellText(c);
+    s = toLatinDigits(cellText(c));
+    // A single dot between digits is a decimal (501234567.0), not a separator: invalid. Dots only separate 3+ groups.
+    if (/^\d+\.\d+$/.test(s.trim())) return '';
   }
-  s = toLatinDigits(s).replace(/[\s\-().]/g, '');
+  s = s.replace(/[\s\-().]/g, '');
   return /^\+?\d{6,15}$/.test(s) ? s : '';
 }
 
@@ -136,9 +139,13 @@ function cleanBirth(c, today) {
   const raw = rawOf(c);
   let ymd = null;
   if (raw instanceof Date) ymd = ymdOfDate(raw) || null;
-  else if (typeof raw === 'number') ymd = excelSerialToYmd(raw);
+  else if (typeof raw === 'number') {
+    // A small number (a year such as 2010) is a date only when its displayed text looks like one.
+    const w = isObj(c) && typeof c.w === 'string' ? toLatinDigits(c.w) : '';
+    if (raw >= 10000 || /\d+[/.-]\d+[/.-]\d+/.test(w)) ymd = excelSerialToYmd(raw);
+  }
   else {
-    const s = toLatinDigits(cellText(c));
+    const s = toLatinDigits(cellText(c)).replace(/[ T]\d{1,2}:\d{2}(:\d{2})?$/, '');
     let y, m, d, x;
     if ((x = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) [y, m, d] = [x[1], x[2], x[3]];
     else if ((x = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s))) [d, m, y] = [x[1], x[2], x[3]];
@@ -176,7 +183,7 @@ export function buildPreview(rows, map, headerRow, existingStudents, today) {
     const halaqa = cellText(at(map.halaqa));
     const warnings = [];
     let parentPhone = '', birthDate = '', status;
-    if (!name) status = 'noname';
+    if (!name || !nameKey(name)) status = 'noname';
     else {
       const phone = cleanPhone(at(map.phone));
       if (phone === '') warnings.push(WARN_PHONE); else if (phone) parentPhone = phone;

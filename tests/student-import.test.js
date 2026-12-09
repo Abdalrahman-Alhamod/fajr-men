@@ -128,3 +128,38 @@ test('more than 2000 data rows throws the Arabic message; exactly 2000 passes', 
   assert.equal(run(mk(2000)).items.length, 2000);
   assert.throws(() => run(mk(2001)), { message: ERR_TOO_MANY_ROWS });
 });
+
+test('birth: small or year-only numbers are not serials; times after text dates are ignored', () => {
+  const d = v => run([['الاسم', 'الميلاد'], ['أ', v]]).items[0];
+  for (const bad of [n(2010), 2010, n(5)]) assert.deepEqual([d(bad).birthDate, d(bad).warnings], ['', [WARN_BIRTH]]);
+  assert.equal(d(n(40301)).birthDate, '2010-05-03');
+  assert.equal(d(n(200, '3/5/1900')).birthDate, '1900-07-18');
+  assert.equal(d(s('2010-05-03 00:00:00')).birthDate, '2010-05-03');
+  assert.equal(d(s('3/5/2010 0:00')).birthDate, '2010-05-03');
+});
+
+test('name of only ignorable characters is noname', () => {
+  const p = run([['الاسم'], ['ـــ'], ['َُ'], ['زيد']]);
+  assert.deepEqual(p.items.map(i => i.status), ['noname', 'noname', 'new']);
+});
+
+test('phone dots: numeric .0 is stripped; text decimal is invalid; dots between 3 groups separate', () => {
+  const ph = v => run([['الاسم', 'هاتف'], ['أ', v]]).items[0];
+  assert.equal(ph(n(501234567, '501234567.0')).parentPhone, '501234567');
+  assert.equal(ph(n(501234567.0)).parentPhone, '501234567');
+  assert.deepEqual([ph(s('501234567.0')).parentPhone, ph(s('501234567.0')).warnings], ['', [WARN_PHONE]]);
+  assert.equal(ph(s('050.123.4567')).parentPhone, '0501234567');
+});
+
+test('headers with trailing colon or star match', () => {
+  const rows = [['الاسم :', 'الحلقة*', 'phone: '], ['زيد', 'أ', '0501234567']];
+  assert.deepEqual(detectColumns(rows).map, { name: 0, halaqa: 1, phone: 2, birth: -1 });
+});
+
+test('no name column found: every row is noname', () => {
+  const rows = [['هاتف'], ['0501234567'], ['0507654321']];
+  const d = detectColumns(rows);
+  assert.equal(d.map.name, -1);
+  const p = buildPreview(rows, d.map, d.headerRow, [], TODAY);
+  assert.deepEqual(p.counts, { new: 0, exists: 0, dup: 0, noname: 2 });
+});
