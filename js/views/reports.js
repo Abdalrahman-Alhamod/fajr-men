@@ -17,6 +17,7 @@ import { filterStudents, listHalaqat } from '../core/search.js';
 import { todayYmd, monthOf, monthRange, weekRange, datesInRange } from '../core/dates.js';
 import { toArabicDigits, countLabel, formatPercent } from '../core/format.js';
 import { reportSummaryText } from '../core/whatsapp.js';
+import { isScanner, syncLink } from '../ui/sync-gate.js';
 
 const MODES = [
   { id: 'month', label: 'شهر' },
@@ -94,7 +95,7 @@ export async function render(root, _params, embed) {
     page.append(h('div', { class: 'card card-hero' }, emptyState({
       icon: 'report', title: 'لا يوجد طلاب بعد',
       text: 'ستظهر هنا تقارير الحضور بعد إضافة الطلاب وتسجيل حضورهم.',
-      action: h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'),
+      action: isScanner() ? syncLink() : h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'),
     })));
     // Students pulled from the other phones: draw the whole report in place of this page. One listener, registered
     // with this view (the router removes it); once the report is drawn it forwards to the report's refresh.

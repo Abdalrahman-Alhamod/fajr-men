@@ -113,7 +113,7 @@ test('roles (scan): a scanner scanning an unknown card records nothing, creates 
     assertEqual(await handleScanText(encodeStudentQr({ id: 'ZZ99XY', name: 'غريب' }), t0), 'unknown');
     assertEqual(await handleScanText(encodeStudentQr({ id: gone.id, name: 'محذوف' }), t0 + 1), 'unknown', 'a deleted student is not revived');
     assertEqual(await repo.getStudent('ZZ99XY'), null, 'no card stub');
-    assert((await repo.getStudent(gone.id)).deleted, 'still deleted');
+    assertEqual(await repo.getStudent(gone.id), null, 'not revived');
     assertEqual((await repo.listAttendance()).length, 0, 'no attendance');
     assertEqual(await repo.listOutbox(), [], 'nothing queued');
     // A known card still records, and only its day goes out.
@@ -204,7 +204,8 @@ test('roles (duplicates): a scanner never gets «دمج» even if the gate would
       const p = resolveDuplicates([a, b]);
       const dlg = await waitFor(openModal, 'dialog');
       assert(!dlg.querySelector('[data-action="merge"]') && !dlg.querySelector('[data-action="different"]'), 'no merge, no rename');
-      dlg.querySelector('[data-action]').click();
+      assert(dlg.textContent.includes('بانتظار قرار الجهاز الرئيسي'), 'the waiting note');
+      closeAllModals();
       await p;
     } finally { setResolveGate(null); }
   });

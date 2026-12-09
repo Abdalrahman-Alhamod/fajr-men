@@ -21,7 +21,7 @@ const REAL = Object.freeze({
   syncStatus: sync.syncStatus, onSyncStatus: sync.onSyncStatus, syncNow: sync.syncNow,
   dismissSyncEnded: sync.dismissSyncEnded, createGroup: sync.createGroup, joinWithCode: sync.joinWithCode,
   createInvite: sync.createInvite, reissueRecovery: sync.reissueRecovery, listDevices: sync.listDevices,
-  removeDevice: sync.removeDevice, promoteDevice: sync.promoteDevice, leaveGroup: sync.leaveGroup, leaveLocally: sync.leaveLocally,
+  removeDevice: sync.removeDevice, promoteDevice: sync.promoteDevice, setDeviceRole: sync.setDeviceRole, leaveGroup: sync.leaveGroup, leaveLocally: sync.leaveLocally,
   deleteGroup: sync.deleteGroup, defaultServer: sync.DEFAULT_SYNC_SERVER, getSyncState, startScanner,
   now: () => Date.now(),
 });
@@ -55,6 +55,12 @@ export const TEXT = Object.freeze({
   devices: 'الأجهزة',
   main: 'رئيسي',
   member: 'مشرف',
+  scanner: 'ماسح',
+  inviteRole: 'نوع الجهاز:',
+  inviteMember: 'مشرف — كل شيء',
+  inviteScanner: 'ماسح — تسجيل الحضور فقط',
+  makeScanner: 'جعله ماسحاً',
+  makeMember: 'جعله مشرفاً',
   remove: 'إزالة',
   removeConfirm: 'سيتوقف هذا الجهاز عن المزامنة فوراً. بياناته على الجهاز تبقى.',
   promote: 'جعله رئيسياً',
@@ -89,6 +95,9 @@ export function uploadOutcome(s) {
   if (s.error || s.pending > 0) return UPLOAD_INCOMPLETE;
   return '';
 }
+
+/** «رئيسي» / «مشرف» / «ماسح». */
+const roleLabel = (role) => (role === 'main' ? TEXT.main : role === 'scanner' ? TEXT.scanner : TEXT.member);
 
 const pad2 = (n) => String(n).padStart(2, '0');
 /** «٩:٣٢» from milliseconds left. */
@@ -583,7 +592,7 @@ export function syncPanel({ onRole } = {}) {
       h('div', { class: 'sync-status' }, dot, h('div', { class: 'sync-status-text' }, line, pending)),
       tooLarge,
       nowBtn,
-      h('p', { class: 'sync-device muted', 'data-sync-device': '' }, 'هذا الجهاز: ', h('bdi', null, st.deviceName || ''), ` — ${isMain ? TEXT.main : TEXT.member}`),
+      h('p', { class: 'sync-device muted', 'data-sync-device': '' }, 'هذا الجهاز: ', h('bdi', null, st.deviceName || ''), ` — ${roleLabel(st.role)}`),
       advancedOn(isMain),
       privacyNote());
     return isMain ? [statusCard, devicesCard()] : [statusCard];
@@ -673,9 +682,12 @@ export function syncPanel({ onRole } = {}) {
             h('span', { class: 'list-title' }, h('bdi', null, d.name), d.me ? h('span', { class: 'muted' }, ' (هذا الجهاز)') : null),
             h('span', { class: 'list-sub' }, d.lastSeen ? `آخر ظهور: ${timeAgo(d.lastSeen, api.now())}` : 'لم يتزامن بعد')),
           h('span', { class: 'list-end' },
-            h('span', { class: ['badge', d.role === 'main' ? 'badge-gold' : 'badge-muted'], 'data-role': d.role }, d.role === 'main' ? TEXT.main : TEXT.member))),
+            h('span', { class: ['badge', d.role === 'main' ? 'badge-gold' : d.role === 'scanner' ? 'badge-scanner' : 'badge-muted'], 'data-role': d.role }, roleLabel(d.role)))),
         d.me ? null : h('div', { class: 'sync-device-actions' },
           d.role === 'member' ? h('button', { type: 'button', class: 'btn btn-sm', 'data-act': 'promote', onClick: (e) => onPromote(e, d) }, TEXT.promote) : null,
+          d.role === 'member'
+            ? h('button', { type: 'button', class: 'btn btn-sm', 'data-act': 'make-scanner', onClick: (e) => onRoleChange(e, d, 'scanner') }, TEXT.makeScanner)
+            : h('button', { type: 'button', class: 'btn btn-sm', 'data-act': 'make-member', onClick: (e) => onRoleChange(e, d, 'member') }, TEXT.makeMember),
           h('button', { type: 'button', class: 'btn btn-sm btn-danger-soft', 'data-act': 'remove', onClick: (e) => onRemove(e, d) }, TEXT.remove))))));
     }
     async function onRemove(e, d) {
@@ -692,6 +704,22 @@ export function syncPanel({ onRole } = {}) {
       try { await api.promoteDevice(d.id); toast('أصبح الجهاز رئيسياً', 'success'); } catch (err) { failed(err); }
       load();
     }
+    // «جعله ماسحاً» (attendance only) / «جعله مشرفاً» (a scanner, or another main giving up its main powers).
+    async function onRoleChange(e, d, role) {
+      const b = e.currentTarget;
+      const label = role === 'scanner' ? TEXT.makeScanner : TEXT.makeMember;
+      const message = role === 'scanner'
+        ? 'سيسجّل هذا الجهاز الحضور فقط، ولن يستطيع تعديل الطلاب أو الصور أو إعدادات المسجد. تعديلاته غير المرسلة تُلغى.'
+        : d.role === 'main' ? 'لن يتمكن هذا الجهاز من إضافة الأجهزة وإزالتها، ويبقى قادراً على كل التعديلات.'
+          : 'سيتمكن هذا الجهاز من تعديل الطلاب والصور وإعدادات المسجد.';
+      if (!(await confirmDialog({ title: `${label}: «${d.name}»`, message, confirmLabel: label }))) return;
+      b.disabled = true;
+      try {
+        await api.setDeviceRole(d.id, role);
+        toast(role === 'scanner' ? 'أصبح الجهاز ماسحاً' : 'أصبح الجهاز مشرفاً', 'success');
+      } catch (err) { failed(err); }
+      load();
+    }
     load();
     return h('div', { class: 'card sync-card' },
       cardTitle('device', TEXT.devices),
@@ -699,11 +727,34 @@ export function syncPanel({ onRole } = {}) {
       list);
   }
 
+  // The invite: «نوع الجهاز» first (مشرف by default); each choice makes its own invite, so the QR on screen always
+  // joins as the role checked.
   async function openInvite(b, after) {
     b.disabled = true;
+    let role = 'member';
     let inv;
-    try { inv = await api.createInvite(); } catch (err) { b.disabled = false; failed(err); return; }
+    try { inv = await api.createInvite({ role }); } catch (err) { b.disabled = false; failed(err); return; }
     b.disabled = false;
+    const choice = h('fieldset', { class: 'invite-role', 'data-invite-role': '' },
+      h('legend', { class: 'field-label' }, TEXT.inviteRole),
+      [['member', TEXT.inviteMember], ['scanner', TEXT.inviteScanner]].map(([value, text]) => {
+        const id = `invite-role-${value}-${++uid}`;
+        const input = h('input', { type: 'radio', name: 'invite-role', id, value, checked: value === role });
+        input.addEventListener('change', () => { if (input.checked) choose(value); });
+        return h('div', { class: 'invite-role-option' }, input, h('label', { for: id }, text));
+      }));
+    let seq = 0;
+    async function choose(next) {
+      role = next;
+      const mine = ++seq;
+      qr.setAttribute('aria-busy', 'true');
+      try {
+        const fresh = await api.createInvite({ role: next });
+        if (mine !== seq) return;
+        inv = fresh;
+        show();
+      } catch (err) { if (mine === seq) failed(err); } finally { if (mine === seq) qr.removeAttribute('aria-busy'); }
+    }
     const qr = h('div', { class: 'sync-qr sync-qr-lg', role: 'img', 'aria-label': 'رمز الانضمام', 'data-invite-qr': '' });
     const left = h('p', { class: 'sync-countdown', 'data-countdown': '' });
     const again = h('button', { type: 'button', class: 'btn btn-primary', hidden: true, 'data-act': 'invite-new' }, TEXT.newCode);
@@ -731,12 +782,13 @@ export function syncPanel({ onRole } = {}) {
     };
     again.addEventListener('click', async () => {
       again.disabled = true;
-      try { inv = await api.createInvite(); show(); } catch (err) { failed(err); } finally { again.disabled = false; }
+      const mine = ++seq;
+      try { const fresh = await api.createInvite({ role }); if (mine === seq) { inv = fresh; show(); } } catch (err) { failed(err); } finally { again.disabled = false; }
     });
     show();
     await modal({
       title: TEXT.addDevice,
-      body: h('div', { class: 'sync-invite' }, qr, h('p', { class: 'sync-invite-text' }, TEXT.inviteText), left, again),
+      body: h('div', { class: 'sync-invite' }, choice, qr, h('p', { class: 'sync-invite-text' }, TEXT.inviteText), left, again),
       actions: [{ label: 'تم', value: 'done', kind: 'ghost' }],
       onOpen(d) { d.classList.add('sync-modal'); },
     });

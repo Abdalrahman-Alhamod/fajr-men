@@ -298,7 +298,7 @@ test('sync tab (on, main): devices with roles and last sync, remove and promote 
     assertEqual(rows.map((r) => r.querySelector('[data-role]').textContent), ['رئيسي', 'مشرف']);
     assert(rows[1].textContent.includes('آخر ظهور: قبل ٥ دقائق'), 'last seen of a device (the server notes it hourly)');
     assert(!rows[0].querySelector('[data-act]'), 'no actions on this device');
-    assertEqual(texts(rows[1]), ['جعله رئيسياً', 'إزالة']);
+    assertEqual(texts(rows[1]), ['جعله رئيسياً', 'جعله ماسحاً', 'إزالة']);
     rows[1].querySelector('[data-act="remove"]').click();
     let dlg = await waitFor(openModal, 'remove confirm');
     assert(dlg.textContent.includes('سيتوقف هذا الجهاز عن المزامنة فوراً. بياناته على الجهاز تبقى.'), 'remove confirmation');

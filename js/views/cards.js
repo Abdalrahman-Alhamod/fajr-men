@@ -25,6 +25,7 @@ import { filterStudents } from '../core/search.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
 import { countLabel, toArabicDigits, toLatinDigits } from '../core/format.js';
 import { socialEntries } from '../core/social.js';
+import { isScanner, syncLink } from '../ui/sync-gate.js';
 import { PRESETS, PAGE_MM, DEFAULT_LAYOUT, layoutOf, parseCustom, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
   BADGE_NAME_LH, BADGE_BAND_MM } from '../core/card-layouts.js';
 
@@ -863,7 +864,7 @@ export async function render(root, params = {}) {
         icon: 'users',
         title: !all.length ? 'لا يوجد طلاب بعد' : state.picked ? 'لا يوجد طلاب مختارون في هذه التصفية'
           : state.photoFilter === 'none' ? 'لكل الطلاب هنا صور' : state.photoFilter === 'with' ? 'لا يوجد طلاب بصور هنا' : 'لا يوجد طلاب في هذه الحلقة',
-        action: !all.length ? h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب')
+        action: !all.length ? (isScanner() ? syncLink() : h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'))
           : state.picked ? h('button', { type: 'button', class: 'btn', onClick: () => { state.picked = null; refresh(); } }, 'إلغاء الاختيار')
             : h('a', { href: '#/cards', class: 'btn' }, 'كل البطاقات'),
       })));

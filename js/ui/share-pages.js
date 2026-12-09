@@ -18,6 +18,7 @@ import { saveSettings } from '../data/repo.js';
 import { buildPdf } from '../core/pdf.js';
 import { PER_IMAGE, cleanPerImage, pageFileName, shareBatches } from '../core/pages.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
+import { isScanner } from './sync-gate.js';
 
 const IMAGES = { one: 'صورة واحدة', two: 'صورتين', few: 'صور', many: 'صورة' }; // after «في»
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
@@ -120,6 +121,7 @@ export function openSharePages(spec) {
 
   function persist(n) {
     clearTimeout(saveTimer);
+    if (isScanner()) return; // a synced setting: a scanner uses the number for this share only
     saveTimer = setTimeout(async () => {
       try {
         const next = await saveSettings({ studentsPerImage: n });
