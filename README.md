@@ -1,14 +1,35 @@
-<div dir="rtl">
+<div dir="rtl" align="center">
+
+<img src="icons/icon-192.png" width="96" height="96" alt="شعار رجال الفجر">
 
 # رجال الفجر
 
-تطبيق ويب تقدّمي (PWA) **مجاني** لتسجيل حضور الطلاب لصلاة الفجر جماعةً بمسح بطاقة QR لكل طالب، مع تقارير ولوحات شرف
-تُطبع وتُرسل إلى واتساب. يعمل على أندرويد وآيفون واللابتوب، و**دون إنترنت** بعد أول فتح، وكل البيانات محفوظة **على
-الجهاز نفسه**.
+**تطبيق مجاني يسجّل حضور الشباب لصلاة الفجر بمسح بطاقة QR، ويعمل دون إنترنت.**
+
+[![افتح التطبيق](https://img.shields.io/badge/افتح_التطبيق-1f6f5c?style=for-the-badge)](https://abdalrahman-alhamod.github.io/fajr-men/) &nbsp;
+[![دليل المسجد](https://img.shields.io/badge/دليل_المسجد-2b4c7e?style=for-the-badge)](https://abdalrahman-alhamod.github.io/fajr-men/guides/mosque.html) &nbsp;
+[![دليل ولي الأمر](https://img.shields.io/badge/دليل_ولي_الأمر-6a4c93?style=for-the-badge)](https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html)
+
+[![آخر إصدار](https://img.shields.io/github/v/release/Abdalrahman-Alhamod/fajr-men?label=%D8%A2%D8%AE%D8%B1%20%D8%A5%D8%B5%D8%AF%D8%A7%D8%B1)](https://github.com/Abdalrahman-Alhamod/fajr-men/releases/latest)
+[![الاختبارات](https://img.shields.io/github/actions/workflow/status/Abdalrahman-Alhamod/fajr-men/test.yml?branch=main&label=tests)](https://github.com/Abdalrahman-Alhamod/fajr-men/actions/workflows/test.yml)
+[![الترخيص: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![offline-first](https://img.shields.io/badge/offline--first-PWA-1f6f5c)
+
+<img src="marketing/assets/gif/scan-demo.gif" width="300" alt="مسح ثلاث بطاقات متتالية بالكاميرا (بيانات تجريبية)">
+
+</div>
+
+<div dir="rtl">
+
+تطبيق ويب تقدّمي (PWA) **مجاني ومفتوح المصدر** لتسجيل حضور الطلاب لصلاة الفجر جماعةً بمسح بطاقة QR لكل طالب، مع تقارير
+ولوحات شرف تُطبع وتُرسل إلى واتساب. يعمل على أندرويد وآيفون واللابتوب، و**دون إنترنت** بعد أول فتح، وكل البيانات
+محفوظة **على الجهاز نفسه**. دون حسابات ودون إعلانات ودون تتبّع.
 
 **لماذا؟** لتشجيع الشباب على المحافظة على صلاة الفجر: المشرف يمسح طابور الطلاب في ثوانٍ، والتطبيق يحسب الحضور والغياب
 بعدل، ويصنع لوحات شرف جميلة تُعلَّق في المسجد أو تُرسل لمجموعة الحلقة. وإن كان للمسجد أكثر من مشرف، تجعل **المزامنة**
 (اختيارية) البيانات واحدة على جوالاتهم كلها.
+
+للتعريف بالتطبيق: [صفحة التعريف](https://abdalrahman-alhamod.github.io/fajr-men/about/) · [سياسة الخصوصية](https://abdalrahman-alhamod.github.io/fajr-men/privacy.html)
 
 <p>
 <img src="docs/images/today.png" width="240" alt="تقرير اليوم">
@@ -19,8 +40,19 @@
 
 ## المزايا
 
-- **مسح سريع بالكاميرا** دون لمس الشاشة بين طالب وآخر: لون وصوت واهتزاز، منع التكرار في اليوم، فلاش للإضاءة الخافتة،
-  وتسجيل يدوي لمن نسي بطاقته. يعمل على آيفون أيضاً.
+- **مسح سريع بالكاميرا** دون لمس الشاشة بين طالب وآخر: لون وصوت واهتزاز، ومنع التكرار في اليوم، وتسجيل يدوي لمن نسي بطاقته.
+- **حساب عادل للغياب**: يُحسب الغياب فقط في الأيام التي فُتح فيها التحضير، وبعد تاريخ تسجيل الطالب.
+- **تقرير اليوم ولوحات الشرف** (المشاركون / الأكثر حضوراً) أسبوعياً أو شهرياً، كصور جاهزة للنشر، مع تقارير Excel حقيقية من اليمين لليسار.
+- **واتساب**: إرسال الصور والتقارير إلى أي مجموعة أو محادثة، ورسائل لأولياء الأمور بقوالب قابلة للتعديل.
+- **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك، عمودية أو أفقية، مع علامات القص والوجه الخلفي.
+- **صفحة ولي الأمر** (من الإصدار ١٫٦٫٠): على ظهر كل بطاقة رمز QR يمسحه ولي الأمر بكاميرا جواله ليرى حضور ابنه ولوحة الشرف، دون تطبيق ودون حساب.
+- **مزامنة بين جوالات المشرفين** (اختيارية): مشفّرة من طرف إلى طرف ودون حسابات، لكل جوال دور: **مشرف** (كل شيء) أو **ماسح** (تسجيل الحضور فقط).
+- **لا تضيع البيانات**: حفظ فوري، ونسخ احتياطي واستعادة، ونسخة تلقائية قبل التصفير، وتذكير أسبوعي.
+
+<details>
+<summary><b>كل المزايا</b></summary>
+
+- **مسح سريع بالكاميرا**: لون وصوت واهتزاز، منع التكرار في اليوم، فلاش للإضاءة الخافتة، وتسجيل يدوي لمن نسي بطاقته. يعمل على آيفون أيضاً.
 - **حساب عادل للغياب**: يُحسب الغياب فقط في الأيام التي فُتح فيها التحضير، وبعد تاريخ تسجيل الطالب.
 - **روزنامة لكل طالب** بالتقويمين الهجري (أم القرى، مع تعديل ±١) والميلادي، مع النسبة وأطول مواظبة.
 - **تقرير اليوم** و**لوحتا شرف** (المشاركون / الأكثر حضوراً) أسبوعياً أو شهرياً، لكل الطلاب أو لحلقة، كصور جاهزة للنشر.
@@ -28,18 +60,26 @@
 - **استيراد الطلاب من Excel** (xlsx أو CSV) عند البدء، مع نموذج جاهز ومعاينة لما سيُضاف وما يُتخطّى قبل الحفظ.
 - **ترتيب قائمة الطلاب**: بالاسم، أو الأحدث إضافة، أو آخر تعديل (لإعادة طباعة بطاقات من تغيّرت صورهم)، أو الأكثر والأقل حضوراً.
 - **واتساب**: إرسال الصور والتقارير إلى أي مجموعة أو محادثة، ورسائل لأولياء الأمور بقوالب قابلة للتعديل.
-- **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك (القياسية المُوصى بها ١٠ في الورقة، ومقاسات أخرى، ومقاس مخصص)، عمودية أو أفقية، مع علامات القص، أو صور عالية الدقة (ZIP).
+- **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك (القياسية المُوصى بها ١٠ في الورقة، ومقاسات أخرى، ومقاس مخصص)، عمودية أو أفقية، مع علامات القص والوجه الخلفي بروابط التواصل، أو صور عالية الدقة (ZIP).
+- **صفحة ولي الأمر** (من الإصدار ١٫٦٫٠): مع المزامنة يحمل ظهر كل بطاقة رمز QR خاصاً بالطالب؛ يمسحه ولي الأمر بكاميرا جواله فيرى حضور ابنه هذا الشهر والشهر السابق ولوحة الشرف، مشفّراً بمفتاح خاص بكل طالب. **من يحمل البطاقة يرى حضور الطالب.**
 - **هوية المسجد**: الاسم والشعار على اللوحات والبطاقات والتقارير.
 - **مزامنة بين جوالات المشرفين** (اختيارية): كلٌّ يمسح على جواله، وتصبح البيانات واحدة على الجميع، مشفّرة، ودون حسابات. لكل جوال نوع: **مشرف** (كل شيء) أو **ماسح** (تسجيل الحضور فقط، لجوال الباب أو المتطوّع).
-- **صفحة ولي الأمر** (مع المزامنة): رمز على ظهر بطاقة كل طالب يفتح لولي أمره صفحة للقراءة فقط، دون تطبيق ولا حساب: حضور ابنه في الشهر الحالي والسابق ولوحة الشرف. مشفّرة بمفتاح خاص بكل طالب في الرمز نفسه، فمن يحمل البطاقة يرى حضور الطالب.
 - **لا تضيع البيانات**: حفظ فوري، نسخ احتياطي واستعادة (استبدال أو دمج بين أجهزة)، نسخة تلقائية قبل التصفير، وتذكير أسبوعي.
 - مظهر فاتح وداكن، عربي بالكامل، يمكن الوصول إليه (تباين AA، أهداف لمس ٤٤ بكسل، لوحة مفاتيح وقارئ شاشة).
 
+</details>
+
 **دليل المستخدم المصوّر:** [docs/USER-GUIDE.md](docs/USER-GUIDE.md)
+
+## ابدأ في ٣ خطوات
+
+1. **افتح الرابط** على الجوال وأنت متصل بالإنترنت: <https://abdalrahman-alhamod.github.io/fajr-men/>
+2. **ثبّت التطبيق** على الشاشة الرئيسية (التفاصيل أدناه)؛ يعمل بعدها دون إنترنت.
+3. **جهّز البرنامج**: اكتب اسم المسجد، وأضف الطلاب (يدوياً أو من Excel)، واطبع البطاقات، ثم امسحها عند الفجر. الخطوات كاملة في [دليل المسجد](https://abdalrahman-alhamod.github.io/fajr-men/guides/mosque.html) و[دليل المستخدم](docs/USER-GUIDE.md).
 
 ## التثبيت على الجوال
 
-1. افتح رابط التطبيق (مثل `https://<اسم-الحساب>.github.io/fajr/`) مرة واحدة وأنت متصل بالإنترنت.
+1. افتح رابط التطبيق (مثل `https://<اسم-الحساب>.github.io/<اسم-المستودع>/`) مرة واحدة وأنت متصل بالإنترنت.
 2. ثبّته على الشاشة الرئيسية:
    - **أندرويد (Chrome):** القائمة ⋮ ← «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».
    - **آيفون (Safari فقط):** زر المشاركة ⬆︎ ← «إضافة إلى الشاشة الرئيسية» ← «إضافة».
@@ -59,14 +99,30 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 لا ينتظر الإنترنت أبداً. قبل إرسال التقرير ينبّه التطبيق إن لم تكتمل المزامنة. دون المزامنة يعمل التطبيق كما هو على جهاز
 واحد. الشرح الكامل: [دليل المستخدم ← المزامنة](docs/USER-GUIDE.md#١٠-المزامنة-بين-جوالات-المسجد).
 
-ومع المزامنة يحمل ظهر كل بطاقة **رمز ولي الأمر**: يمسحه بكاميرا جواله فيرى حضور ابنه ولوحة الشرف، وتتحدّث الصفحة بعد
-مزامنة أجهزة المشرفين (كل ٣٠ دقيقة على الأكثر). يمكن إيقافه من صفحة بطاقات QR. التفاصيل:
-[دليل المستخدم ← صفحة ولي الأمر](docs/USER-GUIDE.md#صفحة-ولي-الأمر).
-
 > **الخصوصية:** تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم.
 
 المزامنة تحتاج خادماً صغيراً مجانياً (Cloudflare) يحفظ البيانات المشفّرة فقط. نشره، أو تشغيل خادم خاص بمسجدك:
 [docs/SYNC-SERVER.md](docs/SYNC-SERVER.md).
+
+## الخصوصية
+
+- كل البيانات (الطلاب وصورهم والحضور والإعدادات) **على جهازك**، في ذاكرة المتصفح. لا حسابات، لا إعلانات، لا إحصاءات تتبّع، ودون
+  المزامنة لا يُرسل التطبيق أي بيانات إلى أي جهة.
+- **مع المزامنة:** تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم. يرى
+  الخادم عدد السجلات وأحجامها وأوقات تعديلها، و**أسماء الأجهزة كما كُتبت** (غير مشفّرة) وعناوين IP للجوالات — لا أسماء
+  الطلاب ولا أرقام أولياء الأمور. لذلك اختر للجهاز اسماً عاماً مثل «جوال المشرف ١». لا يدخل جوال إلا بمسح رمز من
+  الجهاز الرئيسي، والجهاز الرئيسي يستطيع إزالة أي جوال.
+- **صفحة ولي الأمر:** مشفّرة بمفتاح خاص بكل طالب لا يوجد إلا في رمز بطاقته، والخادم لا يحفظ إلا نصاً مشفّراً. **من يحمل البطاقة يرى حضور الطالب**، فلتُسلَّم البطاقة لوليّ الأمر.
+- الإرسال إلى واتساب لا يحدث إلا حين تضغط الزر وتختار المحادثة بنفسك.
+- ملف النسخة الاحتياطية يحوي بيانات الطلاب وأرقام أولياء الأمور: احفظه في مكان آمن ولا تنشره.
+
+التفاصيل: [سياسة الخصوصية](https://abdalrahman-alhamod.github.io/fajr-men/privacy.html) · [SECURITY.md](SECURITY.md) · [docs/SYNC-SERVER.md](docs/SYNC-SERVER.md)
+
+## النسخ الاحتياطي (مهم)
+
+- خذ نسخة احتياطية أسبوعياً على الأقل (الإعدادات ← البيانات ← نسخة احتياطية) واحفظها خارج الجوال.
+- ثبّت التطبيق على الشاشة الرئيسية: سفاري قد يحذف بيانات المواقع غير المثبتة بعد فترة دون استخدام.
+- لا تستخدم التصفح الخاص (المتخفي).
 
 ## النشر على GitHub Pages (مجاناً)
 
@@ -112,40 +168,33 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 | [SECURITY.md](SECURITY.md) | الخصوصية والإبلاغ عن الثغرات |
 | [docs/TESTING.md](docs/TESTING.md) · [docs/UI-VERIFICATION.md](docs/UI-VERIFICATION.md) | الاختبار اليدوي على الأجهزة، والتحقق الآلي من الواجهة |
 
-## الخصوصية
+## المساهمة والترخيص والتواصل
 
-- كل البيانات (الطلاب وصورهم والحضور والإعدادات) **على جهازك**، في ذاكرة المتصفح. لا حسابات، لا إحصاءات تتبّع، ودون
-  المزامنة لا يُرسل التطبيق أي بيانات إلى أي جهة.
-- **مع المزامنة:** تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم. يرى
-  الخادم عدد السجلات وأحجامها وأوقات تعديلها، و**أسماء الأجهزة كما كُتبت** (غير مشفّرة) وعناوين IP للجوالات — لا أسماء
-  الطلاب ولا أرقام أولياء الأمور. لذلك اختر للجهاز اسماً عاماً مثل «جوال المشرف ١». لا يدخل جوال إلا بمسح رمز من
-  الجهاز الرئيسي، والجهاز الرئيسي يستطيع إزالة أي جوال.
-- **صفحة ولي الأمر:** صفحة كل طالب مشفّرة بمفتاح لا يوجد إلا في الرمز على ظهر بطاقته، فلا يقرؤها الخادم. لكن **من يحمل
-  البطاقة يرى حضور الطالب** (وأسماء من في لوحة الشرف)، فلا تنشر صور ظهر البطاقات.
-- الإرسال إلى واتساب لا يحدث إلا حين تضغط الزر وتختار المحادثة بنفسك.
-- ملف النسخة الاحتياطية يحوي بيانات الطلاب وأرقام أولياء الأمور: احفظه في مكان آمن ولا تنشره.
-
-## النسخ الاحتياطي (مهم)
-
-- خذ نسخة احتياطية أسبوعياً على الأقل (الإعدادات ← البيانات ← نسخة احتياطية) واحفظها خارج الجوال.
-- ثبّت التطبيق على الشاشة الرئيسية: سفاري قد يحذف بيانات المواقع غير المثبتة بعد فترة دون استخدام.
-- لا تستخدم التصفح الخاص (المتخفي).
-
-## الترخيص
-
-المشروع مرخَّص بترخيص **MIT** المفتوح (انظر [LICENSE](LICENSE)): يمكن لأي مسجد استخدامه وتعديله ومشاركته مجاناً. المكتبات والخط المضمَّنة لها تراخيص مفتوحة متساهلة: انظر
-[vendor/LICENSES.md](vendor/LICENSES.md).
+- **المساهمة:** نرحّب بها؛ اقرأ [CONTRIBUTING.md](CONTRIBUTING.md) و[قواعد السلوك](CODE_OF_CONDUCT.md).
+- **الترخيص:** المشروع مرخَّص بترخيص **MIT** المفتوح (انظر [LICENSE](LICENSE)): يمكن لأي مسجد استخدامه وتعديله ومشاركته مجاناً. المكتبات والخط المضمَّنة لها تراخيص مفتوحة متساهلة: انظر [vendor/LICENSES.md](vendor/LICENSES.md).
+- **التواصل:** للأسئلة والأفكار [النقاشات (Discussions)](https://github.com/Abdalrahman-Alhamod/fajr-men/discussions)، وللأخطاء [بلاغ جديد](https://github.com/Abdalrahman-Alhamod/fajr-men/issues/new/choose). الثغرات الأمنية: [SECURITY.md](SECURITY.md).
 
 </div>
 
 ---
+
+## English summary
+
+**Rijal al-Fajr** («رجال الفجر») is a free, open-source (MIT), offline-first Arabic (RTL) Progressive Web App for mosque
+supervisors to record youth attendance at the Fajr prayer programme by scanning a QR card per student.
+Live app: <https://abdalrahman-alhamod.github.io/fajr-men/> · [Landing page](https://abdalrahman-alhamod.github.io/fajr-men/about/) · [Privacy](https://abdalrahman-alhamod.github.io/fajr-men/privacy.html)
+
+- Works offline after the first visit on Android, iPhone and laptop; data stays on the device (IndexedDB). No accounts, no ads, no tracking.
+- Fair absence counting, per-student Hijri/Gregorian calendars, honor boards and daily reports as images, real RTL Excel reports, Excel/CSV import, printable QR cards, WhatsApp sharing.
+- Optional end-to-end encrypted sync between supervisors' phones (a free Cloudflare Worker you can self-host) with device roles «مشرف» (supervisor) and «ماسح» (scanner-only); a read-only parent page opened by the QR on the back of each card (v1.6.0).
+- Questions and ideas: [Discussions](https://github.com/Abdalrahman-Alhamod/fajr-men/discussions). Bugs: [Issues](https://github.com/Abdalrahman-Alhamod/fajr-men/issues/new/choose).
 
 ## For developers (English)
 
 **Rijal al-Fajr** («رجال الفجر», "men of Fajr") is a free, offline-first Progressive Web App that records students'
 attendance at the dawn (Fajr) prayer by scanning a QR card per student. It computes fair attendance/absence, shows a
 monthly calendar per student (Hijri Umm al-Qura and Gregorian), produces honor boards and daily reports as images,
-imports the student list from an Excel/CSV file, exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL). With sync on, each card's back carries a QR that opens a read-only, end-to-end encrypted parent page (`parent.html`) with that child's attendance and the honor board.
+imports the student list from an Excel/CSV file, exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL).
 
 **No accounts, no build step, no npm dependencies.** Plain HTML/CSS/ES modules; the data lives in the browser's
 IndexedDB on the supervisor's device; a service worker makes it work fully offline. **Optional multi-device sync**
@@ -162,7 +211,6 @@ js/core/    pure logic (dates, attendance rules, honor boards, merge, backup for
 js/data/    IndexedDB access (db.js) and the repository (repo.js), the only data reader/writer
 js/ui/      DOM helpers, canvas/PNG rendering, camera, sharing, PWA glue
 js/views/   one module per screen
-parent.html, js/parent/, css/parent.css    the read-only parent page (card-back QR, with sync)
 css/        app.css (design tokens, light/dark themes, RTL via logical properties)
 vendor/     jsQR, qrcode-generator, SheetJS (with licences)   fonts/  IBM Plex Sans Arabic   icons/  app icons
 server/     the optional sync server (Cloudflare Worker + D1): handler, schema, wrangler.toml, deploy steps
@@ -190,7 +238,7 @@ npm run test:offline -- <url>              # every route offline → OFFLINE:PAS
 npm run test:update -- <url>               # update toast → one reload, data kept → UPDATE:PASS
 npm run test:e2e -- <url>                  # screens, flows, print, WhatsApp, a11y → VERIFY:PASS
 npm run test:perf -- <url>                 # 1000 students × 365 days → PERF:PASS
-npm run test:sync -- <url>                 # three phones (one «ماسح»), the parent page + a local sync server → SYNC-E2E:PASS
+npm run test:sync -- <url>                 # three phones (one «ماسح») + a local sync server → SYNC-E2E:PASS
 ```
 
 `<url>` is a running static server (default `http://127.0.0.1:8765/`); `CHROME_BIN` selects the browser. CI runs

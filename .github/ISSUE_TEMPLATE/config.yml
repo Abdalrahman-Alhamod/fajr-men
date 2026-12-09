@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: أسئلة وأفكار ونقاش / Questions, ideas and discussion
+    url: https://github.com/Abdalrahman-Alhamod/fajr-men/discussions
+    about: للأسئلة العامة وتجارب المساجد. / For general questions and mosques' experiences.
+  - name: دليل المستخدم / User guide
+    url: https://github.com/Abdalrahman-Alhamod/fajr-men/blob/main/docs/USER-GUIDE.md
+    about: شرح مصوّر خطوة بخطوة. / A step-by-step illustrated guide (Arabic).
+  - name: الإبلاغ عن ثغرة أمنية / Report a security issue
+    url: https://github.com/Abdalrahman-Alhamod/fajr-men/blob/main/SECURITY.md
+    about: لا تفتح بلاغاً عاماً للثغرات. / Do not open a public issue for vulnerabilities.
