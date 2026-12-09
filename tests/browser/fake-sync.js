@@ -34,9 +34,11 @@
 //     echoes its `role`.
 //   - `legacy: true` plays a Worker from before roles (v1.4): no caps, an invite's `role` is ignored (a member invite,
 //     no echo), and PATCH {role: 'scanner'} is 422 bad_request.
-//   - parent snapshots: PUT /v1/parent {items: [{pid, data, updatedAt}]} (any role, ≤ 100 items, else 422) upserts
-//     newer-wins per pid; a pid stored by another group is refused and listed: {accepted, refused}. GET
-//     /v1/parent/<pid> needs no auth: {data, updatedAt} or 404 not_found (a malformed pid too).
+//   - parent snapshots: PUT /v1/parent {items: [{pid, data, tag}]} (any role, ≤ 100 items, else 422) stores each
+//     with the server's time; an item whose tag equals the stored one writes nothing; a pid stored by another group
+//     is refused and listed: {accepted, refused}. GET /v1/parent/<pid> needs no auth: {data, updatedAt} or 404
+//     not_found (a malformed pid too). `parentWrites()` counts the rows written. No has-data check, no per-group cap
+//     (tests inject 409/507).
 // Simplified: no group byte/record caps, no request-rate window (tests inject 429s), no last_seen updates, secrets
 // are kept in clear, the device name is only trimmed. `pageSize` lowers MAX_PULL_ROWS so tests exercise the paging
 // loop.
@@ -79,8 +81,9 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
   const invites = new Map();
   /** @type {Map<string, boolean>} challenge -> used */
   const challenges = new Map();
-  /** @type {Map<string, {group: string, data: string, updatedAt: number}>} */
+  /** @type {Map<string, {group: string, data: string, updatedAt: number, tag?: string}>} */
   const parents = new Map();
+  let parentWrites = 0;
   const calls = []; // {method, path, n, body?}
   const perPath = new Map();
   let injector = null;
@@ -150,15 +153,16 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     let accepted = 0;
     const refused = [];
     for (const it of items) {
-      const { pid, data, updatedAt } = it ?? {};
+      const { pid, data, tag } = it ?? {};
       if (typeof pid !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(pid) || typeof data !== 'string' || !data || data.length > 20000) throw bad();
-      if (!Number.isSafeInteger(updatedAt) || updatedAt <= 0) throw bad();
+      if (typeof tag !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(tag)) throw bad();
     }
-    for (const { pid, data, updatedAt } of items) {
+    for (const { pid, data, tag } of items) {
       const old = parents.get(pid);
       if (old && old.group !== dev.group) { if (!refused.includes(pid)) refused.push(pid); continue; }
-      if (old && updatedAt <= old.updatedAt) continue;
-      parents.set(pid, { group: dev.group, data, updatedAt });
+      if (old && old.tag === tag) continue;
+      parents.set(pid, { group: dev.group, data, updatedAt: now(), tag });
+      parentWrites++;
       accepted++;
     }
     return json({ accepted, refused });
@@ -303,7 +307,8 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     const call = { method, path, n, bodyLength: typeof init.body === 'string' ? init.body.length : 0,
       caps: url.searchParams.get('caps'), capsHeader: new Headers(init.headers || {}).get('X-Fajr-Caps'), since: url.searchParams.get('since'),
       body: path === '/v1/join' && typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
-      pids: method === 'PUT' && path === '/v1/parent' && typeof init.body === 'string' ? JSON.parse(init.body).items?.map((i) => i.pid) : undefined };
+      pids: method === 'PUT' && path === '/v1/parent' && typeof init.body === 'string' ? JSON.parse(init.body).items?.map((i) => i.pid) : undefined,
+      bodyText: method === 'PUT' && path === '/v1/parent' && typeof init.body === 'string' ? init.body : undefined };
     calls.push(call);
     const what = injector ? await injector(call) : undefined;
     if (what === 'network') throw new TypeError('Failed to fetch');
@@ -342,7 +347,9 @@ export function createFakeServer({ pageSize = 500, pullBytes = MAX_PULL_BYTES, r
     putRaw(group, row) { const g = groups.get(group); g.records.set(row.key, { ...row, seq: ++g.seq }); },
     rows(group) { return [...groups.get(group).records.values()].sort((a, b) => a.seq - b.seq); },
     seq(group) { return groups.get(group).seq; },
-    /** The stored parent snapshot of a pid ({group, data, updatedAt}) or undefined. */
+    /** Rows written by PUT /v1/parent so far. */
+    parentWrites() { return parentWrites; },
+    /** The stored parent snapshot of a pid ({group, data, updatedAt, tag}) or undefined. */
     parent(pid) { return parents.get(pid); },
     /** Store a parent snapshot directly (another group's pid, a page test's data). */
     putParentRaw(pid, row) { parents.set(pid, { ...row }); },

@@ -1,21 +1,26 @@
 // The parent-page publisher (docs/specs/2026-12-09-parent-page-design.md): after a successful sync run, at most once
-// every 30 minutes, a «مشرف» main device (every group has one; members and scanners skip, so a group's uploads do not
-// grow with its devices) builds the snapshot of each live student (not deleted: the students of the app's honor board,
-// every one of them has a printable card), hashes it (core/parent snapshotHash, which ignores the `at` stamp) and
-// uploads, encrypted with that student's own key, only the snapshots whose hash differs from the last one this device
-// uploaded. An unchanged run sends nothing (the free-tier write budget). A scan on a new day or a change on the honor
-// board changes every student's snapshot (both are in it), so the 30-minute spacing bounds a scanning morning.
-// The group-wide work (session days, presence, the month's ranking) is done once per run (makeSnapshotContext).
+// every 30 minutes, every supervisor's device (role «رئيسي» main or «مشرف» member; a «ماسح» scanner skips, it holds
+// no student edits of its own) builds the snapshot of each live student (not deleted: the students of the app's honor
+// board, every one of them has a printable card), hashes it (core/parent snapshotHash, which ignores the `at` stamp)
+// and uploads, encrypted with that student's own key, only the snapshots whose hash differs from the last one this
+// device uploaded. An unchanged run sends nothing (the free-tier write budget). A scan on a new day or a change on the
+// honor board changes every student's snapshot (both are in it), so the 30-minute spacing bounds a scanning morning.
+// Several supervisors publish the same content: each item carries a content tag (core/parent snapshotTag) and the
+// server writes nothing when it equals the stored one, so they cost one write, not one per device. The server stamps
+// the time; this device's clock is never sent. The group-wide work (session days, presence, the month's ranking) is
+// done once per run (makeSnapshotContext).
 //
 // Bookkeeping (repo meta `parent-publish`, device-local, cleared when the group is left): {group, at, hashes}. `at` is
 // claimed before the work, so a failing run also waits 30 minutes. Hashes are stored per uploaded chunk of ≤ 100: on a
-// failure the rest keep their old hashes and go out next time. A pid the server refuses (another group's) counts as
-// done: retrying gets the same answer. Pids of students gone since are forgotten.
+// failure (offline, rate limited, 507 group_full, 409 no_data, …) the rest keep their old hashes and go out next time,
+// quietly. A chunk the server always rejects (422: an app/server mismatch) is therefore retried only every 30 minutes,
+// by design: a cheap bounded retry, never a loop. A pid the server refuses (another group's) counts as done: retrying
+// gets the same answer. Pids of students gone since are forgotten.
 // It never throws to its caller (sync.js fires it and forgets), and never logs (keys and names stay private).
 
 import * as repo from './repo.js';
 import * as api from './sync-api.js';
-import { buildSnapshot, makeSnapshotContext, parentIds, encryptSnapshot, snapshotHash } from '../core/parent.js';
+import { buildSnapshot, makeSnapshotContext, parentIds, encryptSnapshot, snapshotHash, snapshotTag } from '../core/parent.js';
 import { todayYmd } from '../core/dates.js';
 
 /** Least time between two publisher runs on one device. */
@@ -39,8 +44,9 @@ let running = null;
 /**
  * Publish the changed parent snapshots. A call while one is running shares it.
  * @param {PublishOpts} [opts]
- * @returns {Promise<{uploaded: number, changed: number, skipped?: 'off'|'role'|'soon'|'failed'}>}  'role': not a main  `changed`: snapshots
- *   that differed from the last upload; `uploaded`: those the server answered for
+ * @returns {Promise<{uploaded: number, changed: number, skipped?: 'off'|'role'|'soon'|'failed'}>}  'role': a scanner;
+ *   `changed`: snapshots that differed from the last upload; `uploaded`: those the server answered for (stored, or
+ *   equal to the stored content)
  */
 export function publishParents(opts = {}) {
   if (!running) running = publish(opts).catch(() => ({ uploaded: 0, changed: 0, skipped: /** @type {const} */ ('failed') }))
@@ -61,7 +67,7 @@ async function publish(o) {
   const now = o.now || (() => Date.now());
   const state = await repo.getSyncState();
   if (!state) return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('off') };
-  if (state.role !== 'main') return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('role') };
+  if (state.role === 'scanner') return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('role') };
   const t = now();
   const prev = await repo.getParentPublish();
   const same = prev && prev.group === state.group;
@@ -96,14 +102,17 @@ async function publish(o) {
   try {
     for (let i = 0; i < changed.length; i += api.MAX_PARENT_ITEMS) {
       const part = changed.slice(i, i + api.MAX_PARENT_ITEMS);
-      const items = await Promise.all(part.map(async (c) => ({ pid: c.pid, data: await encryptSnapshot(c.pkey, c.snap), updatedAt: t })));
-      await api.putParent(call, items); // a refused pid is another group's: done all the same, never retried
+      const items = await Promise.all(part.map(async (c) => ({
+        pid: c.pid, data: await encryptSnapshot(c.pkey, c.snap), tag: await snapshotTag(c.pkey, c.hash),
+      })));
+      // A refused pid is another group's, an unwritten one already holds this content: done all the same.
+      await api.putParent(call, items);
       for (const c of part) book.hashes[c.pid] = c.hash;
       uploaded += part.length;
       if (!(await repo.setParentPublish(book))) break; // the group was left meanwhile
     }
   } catch (_) {
-    // Offline, rate limited, …: what was not sent keeps its old hash and goes out on a later run.
+    // Offline, rate limited, group_full, a 422, …: what was not sent keeps its old hash and goes out on a later run.
   }
   if (uploaded === 0) await repo.setParentPublish(book).catch(() => {}); // the pruned hashes
   return { uploaded, changed: changed.length };

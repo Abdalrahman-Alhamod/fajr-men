@@ -6,7 +6,7 @@ import * as repo from '../../js/data/repo.js';
 import * as sync from '../../js/data/sync.js';
 import { publishParents, publishIdle, PUBLISH_EVERY } from '../../js/data/parent-publish.js';
 import { createFakeServer } from './fake-sync.js';
-import { parentIds, decryptSnapshot, encryptSnapshot, buildSnapshot, parentUrl } from '../../js/core/parent.js';
+import { parentIds, decryptSnapshot, encryptSnapshot, buildSnapshot, parentUrl, snapshotHash, snapshotTag } from '../../js/core/parent.js';
 import { todayYmd, addDays, monthOf, monthRange, shiftMonth } from '../../js/core/dates.js';
 import { toArabicDigits, timeAgo } from '../../js/core/format.js';
 import { b64urlEncode } from '../../js/core/sync-crypto.js';
@@ -29,7 +29,7 @@ async function cleanup() {
   }
 }
 
-/** One device with sync on (a «مشرف» main by default: only a main publishes), in a group of the fake mailbox. */
+/** One device with sync on (a «رئيسي» main by default; every role but «ماسح» publishes), in a group of the fake mailbox. */
 async function setup(role = 'main') {
   const fake = createFakeServer();
   const group = fake.addGroup();
@@ -81,9 +81,11 @@ test('parent publish: the first run uploads every live student, an unchanged run
     assertEqual(puts(s.fake)[0].pids.sort(), [ids[a.id].pid, ids[b.id].pid, ids[c.id].pid].sort(), 'the live students only');
     assert(!s.fake.parent(ids[gone.id].pid), 'a deleted student is not published');
     const row = s.fake.parent(ids[a.id].pid);
-    assertEqual(row.updatedAt, t);
+    const sent = JSON.parse(s.fake.calls.find((c) => c.path === '/v1/parent').bodyText).items;
+    assertEqual(Object.keys(sent[0]).sort(), ['data', 'pid', 'tag'], 'no client time is sent: the server stamps it');
     const snap = await decryptSnapshot(ids[a.id].pkey, row.data);
     assertEqual([snap.name, snap.halaqa, snap.at], ['أحمد علي', 'النور', t]);
+    assertEqual(row.tag, await snapshotTag(ids[a.id].pkeyBytes, await snapshotHash(snap)), 'the content tag');
     let failed = false;
     try { await decryptSnapshot(ids[b.id].pkey, row.data); } catch { failed = true; }
     assert(failed, "another child's key does not open it");
@@ -148,24 +150,72 @@ test('parent publish: chunks of 100; a failed chunk is sent again next time, a r
   } finally { await cleanup(); }
 });
 
-test('parent publish: only a main publishes; off without sync; leaving the group forgets the hashes', async () => {
+test('parent publish: every role but a scanner publishes; off without sync; leaving the group forgets the hashes', async () => {
   try {
     const s = await setup();
     await threeStudents();
-    for (const role of ['member', 'scanner']) {
-      await repo.setSyncState({ role });
-      const r = await publishParents({ fetch: s.fake.fetch });
-      assertEqual([r.uploaded, r.skipped], [0, 'role'], role);
-      assertEqual(await repo.getParentPublish(), null, `${role}: no bookkeeping`);
+    const r = await publishParents({ fetch: s.fake.fetch });
+    await repo.setSyncState({ role: 'scanner' });
+    const sc = await publishParents({ fetch: s.fake.fetch, now: () => Date.now() + PUBLISH_EVERY });
+    assertEqual([sc.uploaded, sc.skipped], [0, 'role'], 'a scanner');
+    assertEqual(r.uploaded, 3, 'the main publishes');
+    assertEqual(puts(s.fake).length, 1, 'the scanner sent nothing');
+    for (const role of ['member', undefined]) {
+      // A member, and a device stored before roles (no role at all): both supervisors' devices.
+      await repo.setSyncState(null);
+      const m = await setup(role ?? 'member');
+      if (role === undefined) await repo.setSyncState({ role: undefined });
+      await threeStudents();
+      const rm = await publishParents({ fetch: m.fake.fetch });
+      assertEqual([rm.uploaded, rm.skipped], [3, undefined], String(role));
+      assert(await repo.getParentPublish(), `${role}: bookkeeping stored`);
     }
-    assertEqual(puts(s.fake).length, 0, 'a member or a scanner sends nothing');
-    await repo.setSyncState({ role: 'main' });
-    assertEqual((await publishParents({ fetch: s.fake.fetch })).uploaded, 3, 'the main publishes');
-    assert(await repo.getParentPublish(), 'bookkeeping stored');
     await repo.setSyncState(null);
     assertEqual(await repo.getParentPublish(), null, 'cleared with the group');
-    const r = await publishParents({ fetch: s.fake.fetch, now: () => Date.now() + PUBLISH_EVERY });
-    assertEqual(r.skipped, 'off');
+    const off = await publishParents({ fetch: s.fake.fetch, now: () => Date.now() + PUBLISH_EVERY });
+    assertEqual(off.skipped, 'off');
+  } finally { await cleanup(); }
+});
+
+test('parent publish: two supervisors with the same data cost one write; a changed child, one more', async () => {
+  try {
+    const s = await setup();
+    const { c, day } = await threeStudents();
+    const t = Date.now();
+    assertEqual((await publishParents({ fetch: s.fake.fetch, now: () => t })).uploaded, 3, 'the first supervisor');
+    assertEqual(s.fake.parentWrites(), 3);
+    // The second supervisor: the same group key and data, its own device and bookkeeping, a later clock.
+    const second = s.fake.addDevice(s.group, 'member');
+    await repo.setSyncState({ deviceId: second.deviceId, token: second.token, role: 'member' });
+    await repo.setParentPublish({ group: s.group, at: 0, hashes: {} }); // its own, empty bookkeeping
+    const r2 = await publishParents({ fetch: s.fake.fetch, now: () => t + 60_000 });
+    assertEqual([r2.uploaded, r2.changed], [3, 3], 'sent, and counted as done');
+    assertEqual(puts(s.fake).length, 2, 'it did send');
+    assertEqual(s.fake.parentWrites(), 3, 'but nothing was written');
+    await repo.markPresent(c.id, day, 'manual');
+    const r3 = await publishParents({ fetch: s.fake.fetch, now: () => t + PUBLISH_EVERY + 60_000 });
+    assertEqual([r3.uploaded, r3.changed], [1, 1]);
+    assertEqual(s.fake.parentWrites(), 4, 'one write for the changed child');
+  } finally { await cleanup(); }
+});
+
+test('parent publish: 507 group_full and 409 no_data fail quietly and go out again after the spacing', async () => {
+  try {
+    const s = await setup();
+    await threeStudents();
+    let t = Date.now();
+    const opts = { fetch: s.fake.fetch, now: () => t };
+    for (const [status, error] of [[507, 'group_full'], [409, 'no_data']]) {
+      s.fake.inject((call) => (call.path === '/v1/parent' ? { status, error } : undefined));
+      const r = await publishParents(opts);
+      assertEqual([r.uploaded, r.changed, r.skipped], [0, 3, undefined], error);
+      assertEqual(Object.keys((await repo.getParentPublish()).hashes).length, 0, `${error}: nothing counted as sent`);
+      t += 60_000;
+      assertEqual((await publishParents(opts)).skipped, 'soon', `${error}: no retry before the spacing`);
+      t += PUBLISH_EVERY;
+    }
+    s.fake.inject(null);
+    assertEqual((await publishParents(opts)).uploaded, 3, 'sent once the server takes it');
   } finally { await cleanup(); }
 });
 

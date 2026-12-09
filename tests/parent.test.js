@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildSnapshot, makeSnapshotContext, parentIds, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash,
+  buildSnapshot, makeSnapshotContext, parentIds, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash, snapshotTag,
 } from '../js/core/parent.js';
 
 const mk = (id, name, registeredOn = '2026-11-01') => ({ id, name, halaqa: 'النور', registeredOn, deleted: false });
@@ -123,6 +123,20 @@ test('snapshotHash is stable for equal snapshots and ignores the stamp', async (
   const more = [...records, rec('A', '2026-12-04')];
   const changed = buildSnapshot({ student: students[0], students, records: more, settings, today: '2026-12-09', now: 1 });
   assert.notEqual(await snapshotHash(changed), await snapshotHash(mkSnap(1)));
+});
+
+test('snapshotTag: 22 base64url chars, HMAC of the content hash under the child key, equal for equal content', async () => {
+  const a = await parentIds(KEY, 'x'), b = await parentIds(KEY, 'y');
+  const h1 = await snapshotHash({ at: 1, name: 'محمد' });
+  const h2 = await snapshotHash({ at: 2, name: 'محمد' });
+  const t = await snapshotTag(a.pkeyBytes, h1);
+  assert.match(t, /^[A-Za-z0-9_-]{22}$/);
+  assert.equal(await snapshotTag(a.pkeyBytes, h2), t, 'the stamp does not change it');
+  assert.notEqual(await snapshotTag(b.pkeyBytes, h1), t, "another child's key");
+  assert.notEqual(await snapshotTag(a.pkeyBytes, await snapshotHash({ name: 'علي' })), t);
+  const k = await crypto.subtle.importKey('raw', a.pkeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(h1)));
+  assert.equal(t, Buffer.from(mac.subarray(0, 16)).toString('base64url'));
 });
 
 const GOLDEN = { pid: '9LTdECb6FHwj_DXlMhZ2jA', pkey: 'qkA6OpJq_2E3gFPdzOjbmw' };

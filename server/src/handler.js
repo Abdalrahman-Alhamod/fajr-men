@@ -25,6 +25,7 @@ export const DEVICE_WINDOW = 10 * 60_000;
 export const DEVICE_ROWS = 5000; // rows written per device per hour, in memory per isolate (best effort)
 export const PARENT_MAX_ITEMS = 100;
 export const PARENT_MAX_DATA = 20000; // chars of base64url: a 12 KB plaintext encrypts to about 16.5 KB
+export const PARENT_MAX_ROWS = 5000; // parent snapshots per group (one per student)
 export const PARENT_GET_PER_MINUTE = 60; // per client IP, in memory per isolate (best effort)
 export const DEFAULT_POW_BITS = 18;
 export const CHALLENGE_TTL = 10 * 60_000;
@@ -267,7 +268,7 @@ const hasCap = (caps, cap) => String(caps || '').split(',').includes(cap);
 
 /**
  * @typedef {{id: string, group_id: string, role: string, removed: number, last_seen: number, seq: number|null,
- *   bytes: number|null, nrecords: number|null, gid: string|null, caps: string}} Me
+ *   bytes: number|null, nrecords: number|null, gid: string|null, caps: string, has_data: number|null}} Me
  */
 
 /** @param {Request} req @param {any} env @param {number} now @returns {Promise<Me>} */
@@ -275,7 +276,7 @@ async function auth(req, env, now) {
   const m = /^Bearer\s+(\S+)$/.exec(req.headers.get('Authorization') || '');
   if (!m || !secretStr(m[1])) throw new HttpError(401, 'unauthorized');
   const me = await env.DB.prepare(
-    `SELECT d.id, d.group_id, d.role, d.removed, d.last_seen, d.caps, g.id AS gid, g.seq, g.bytes, g.nrecords
+    `SELECT d.id, d.group_id, d.role, d.removed, d.last_seen, d.caps, g.id AS gid, g.seq, g.bytes, g.nrecords, g.has_data
      FROM devices d LEFT JOIN groups g ON g.id = d.group_id WHERE d.token_hash = ?`,
   )
     .bind(await sha256Hex(m[1]))
@@ -598,30 +599,34 @@ async function pushRoute(req, env, me, now) {
 }
 
 /**
- * PUT /v1/parent: upsert encrypted snapshots, newer wins. A pid that belongs to another group is refused and listed.
+ * PUT /v1/parent: store encrypted snapshots, stamped with the server's time (a client clock never decides). Each item
+ * carries `tag`, a keyed digest of the snapshot's content: an item whose tag equals the stored one writes nothing (two
+ * supervisors publishing the same content cost one write). A pid that belongs to another group is refused and listed.
+ * A group that never pushed data may not publish (409 no_data), and holds at most PARENT_MAX_ROWS snapshots
+ * (507 group_full for a call that would add past it).
  * @param {Request} req @param {any} env @param {Me} me @param {number} now
  */
 async function parentPutRoute(req, env, me, now) {
   const b = await readJson(req);
   const items = b?.items;
   if (!Array.isArray(items) || items.length > PARENT_MAX_ITEMS) throw bad();
-  /** @type {Map<string, {pid: string, data: string, updatedAt: number}>} */
+  /** @type {Map<string, {pid: string, data: string, tag: string}>} */
   const byPid = new Map();
   for (const it of items) {
-    const { pid, data, updatedAt } = it ?? {};
+    const { pid, data, tag } = it ?? {};
     if (typeof pid !== 'string' || pid.length !== 22 || !B64URL.test(pid)) throw bad();
     if (typeof data !== 'string' || !data.length || data.length > PARENT_MAX_DATA) throw bad();
-    if (!Number.isSafeInteger(updatedAt) || updatedAt <= 0 || updatedAt > now + MAX_FUTURE) throw bad();
-    const prev = byPid.get(pid);
-    if (!prev || updatedAt > prev.updatedAt) byPid.set(pid, { pid, data, updatedAt });
+    if (typeof tag !== 'string' || tag.length !== 22 || !B64URL.test(tag)) throw bad();
+    byPid.set(pid, { pid, data, tag }); // a duplicate pid: the last one
   }
+  if (!me.has_data) throw new HttpError(409, 'no_data');
   const list = [...byPid.values()];
-  /** @type {Map<string, {group_id: string, updated_at: number}>} */
+  /** @type {Map<string, {group_id: string, tag: string|null}>} */
   const stored = new Map();
   for (let i = 0; i < list.length; i += D1_MAX_PARAMS) {
     const part = list.slice(i, i + D1_MAX_PARAMS);
     const { results } = await env.DB.prepare(
-      `SELECT pid, group_id, updated_at FROM parent WHERE pid IN (${part.map(() => '?').join(',')})`,
+      `SELECT pid, group_id, tag FROM parent WHERE pid IN (${part.map(() => '?').join(',')})`,
     )
       .bind(...part.map((r) => r.pid))
       .all();
@@ -630,25 +635,31 @@ async function parentPutRoute(req, env, me, now) {
   const refused = list.filter((r) => stored.get(r.pid) && stored.get(r.pid).group_id !== me.group_id).map((r) => r.pid);
   const fresh = list.filter((r) => {
     const old = stored.get(r.pid);
-    return !old || (old.group_id === me.group_id && r.updatedAt > old.updated_at);
+    return !old || (old.group_id === me.group_id && old.tag !== r.tag);
   });
   if (!fresh.length) return json({ accepted: 0, refused });
+  const added = fresh.filter((r) => !stored.has(r.pid)).length;
+  if (added) {
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM parent WHERE group_id = ?').bind(me.group_id).first('n');
+    if (Number(n) + added > PARENT_MAX_ROWS) throw new HttpError(507, 'group_full');
+  }
   const budget = deviceRowsLeft(me.id, now);
   if (fresh.length > budget.left) throw new HttpError(429, 'rate_limited', budget.retryAfter);
 
-  // The conflict guard repeats the ownership and age checks, so a racing upload still cannot take another group's row.
-  const guard = ` ON CONFLICT (pid) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
-     WHERE parent.group_id = excluded.group_id AND excluded.updated_at > parent.updated_at`;
-  const per = 29; // 1 shared + 3 per row = 88 parameters
+  // The conflict guard repeats the ownership and content checks, so a racing upload still cannot take another
+  // group's row, and an identical one still writes nothing.
+  const guard = ` ON CONFLICT (pid) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, tag = excluded.tag
+     WHERE parent.group_id = excluded.group_id AND parent.tag IS NOT excluded.tag`;
+  const per = 29; // 2 shared + 3 per row = 89 parameters
   const stmts = [];
   for (let i = 0; i < fresh.length; i += per) {
     const part = fresh.slice(i, i + per);
-    const args = [me.group_id];
+    const args = [me.group_id, now];
     const values = part.map((r, j) => {
-      args.push(r.pid, r.data, r.updatedAt);
-      return `(?${2 + j * 3}, ?1, ?${3 + j * 3}, ?${4 + j * 3})`;
+      args.push(r.pid, r.data, r.tag);
+      return `(?${3 + j * 3}, ?1, ?${4 + j * 3}, ?2, ?${5 + j * 3})`;
     });
-    stmts.push(env.DB.prepare(`INSERT INTO parent (pid, group_id, data, updated_at) VALUES ${values.join(', ')}${guard}`).bind(...args));
+    stmts.push(env.DB.prepare(`INSERT INTO parent (pid, group_id, data, updated_at, tag) VALUES ${values.join(', ')}${guard}`).bind(...args));
   }
   const out = await env.DB.batch(stmts);
   let accepted = 0;

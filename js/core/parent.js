@@ -207,3 +207,16 @@ export function snapshotHash(obj) {
   const { at, ...rest } = /** @type {any} */ (obj);
   return sha256Hex(JSON.stringify(rest));
 }
+
+/**
+ * The content tag the server compares (its `parent.tag`): base64url of the first 16 bytes of
+ * HMAC-SHA256(pkey, snapshotHash). Equal content gives an equal tag on every supervisor's device, so an identical
+ * upload writes nothing; keyed by the child's key, it tells the server nothing about the content.
+ * @param {Uint8Array} pkeyBytes @param {string} hash snapshotHash of the snapshot @returns {Promise<string>}
+ */
+export async function snapshotTag(pkeyBytes, hash) {
+  const subtle = globalThis.crypto.subtle;
+  const k = await subtle.importKey('raw', pkeyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await subtle.sign('HMAC', k, enc.encode(hash)));
+  return b64urlEncode(mac.subarray(0, 16));
+}

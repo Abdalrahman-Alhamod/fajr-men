@@ -258,7 +258,7 @@ async function boot() {
   });
   await route();
   // Sync (opt-in): installs its triggers and runs once; with no group stored it does nothing. A successful run also
-  // publishes the parent pages (a main device, at most every 30 minutes).
+  // publishes the parent pages (a supervisor's device, not a «ماسح» scanner; at most every 30 minutes).
   startSync({ publish: true });
 }
 

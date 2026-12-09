@@ -159,9 +159,12 @@ export const pull = (o, since) => call(o, 'GET', `/v1/pull?since=${Math.max(0, M
 export const MAX_PARENT_ITEMS = 100;
 
 /**
- * Upload encrypted parent-page snapshots (any role). A pid listed in `refused` belongs to another group: never retry it.
+ * Upload encrypted parent-page snapshots (the app publishes from every role but «ماسح»). The server stamps the time and
+ * writes nothing for an item whose `tag` (core/parent snapshotTag) equals the stored one. A pid listed in `refused`
+ * belongs to another group: never retry it. 409 no_data: the group never pushed data; 507 group_full: past the
+ * group's snapshot cap.
  * @param {ApiOpts} o
- * @param {{pid: string, data: string, updatedAt: number}[]} items  at most MAX_PARENT_ITEMS
+ * @param {{pid: string, data: string, tag: string}[]} items  at most MAX_PARENT_ITEMS
  * @returns {Promise<{accepted: number, refused: string[]}>}
  */
 export const putParent = (o, items) => call(o, 'PUT', '/v1/parent', { items });

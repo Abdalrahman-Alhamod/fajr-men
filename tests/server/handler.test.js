@@ -724,13 +724,22 @@ test('caps: PATCH to scanner needs the target to have said roles; caps follow th
 // ---- v1.6.0 parent snapshots ----
 
 const pidOf = (n) => String(n).padStart(22, 'p').replace(/[^A-Za-z0-9_-]/g, 'q');
-const pitem = (n, updatedAt, data = 'AAAA') => ({ pid: pidOf(n), data, updatedAt });
+/** A content tag (the client's: 22 base64url chars); equal data gets an equal tag unless one is given. */
+const tagOf = (data) => String(data).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 22).padEnd(22, 't');
+const pitem = (n, data = 'AAAA', tag = tagOf(data)) => ({ pid: pidOf(n), data, tag });
+/** A group that has pushed data (a group with none may not publish). */
+async function dataGroup(env) {
+  const g = await createGroup(env);
+  await env.DB.prepare('UPDATE groups SET has_data = 1 WHERE id = ?').bind(g.group).run();
+  return g;
+}
+const parentRow = (env, n) => env.DB.prepare('SELECT group_id, data, tag, updated_at FROM parent WHERE pid = ?').bind(pidOf(n)).first();
 
 test('parent: PUT needs a device token; any role may publish; GET needs none', { skip }, async () => {
   const env = await setup();
-  const g = await createGroup(env);
+  const g = await dataGroup(env);
   const m = await member(env, g);
-  const body = { items: [pitem(1, 10)] };
+  const body = { items: [pitem(1)] };
   assert.equal((await call(env, 'PUT', '/v1/parent', { body })).status, 401);
   assert.equal((await call(env, 'PUT', '/v1/parent', { body, token: 'nope' })).status, 401);
   const r = await call(env, 'PUT', '/v1/parent', { body, token: m.token });
@@ -738,59 +747,130 @@ test('parent: PUT needs a device token; any role may publish; GET needs none', {
   assert.deepEqual(r.json, { accepted: 1, refused: [] });
   const sc = await join(env, g.group, (await call(env, 'POST', '/v1/invites', { token: g.token, body: { role: 'scanner' } })).json.secret);
   assert.equal(sc.status, 200);
-  assert.equal((await call(env, 'PUT', '/v1/parent', { body: { items: [pitem(2, 10)] }, token: sc.json.token })).status, 200);
+  assert.equal((await call(env, 'PUT', '/v1/parent', { body: { items: [pitem(2)] }, token: sc.json.token })).status, 200);
   const got = await call(env, 'GET', `/v1/parent/${pidOf(1)}`, { ip: '10.7.7.7' });
   assert.equal(got.status, 200);
-  assert.deepEqual(got.json, { data: 'AAAA', updatedAt: 10 });
+  assert.deepEqual(got.json, { data: 'AAAA', updatedAt: T0 });
   assert.equal(got.headers.get('cache-control'), 'no-store');
   assert.equal(got.headers.get('access-control-allow-origin'), '*');
 });
 
-test('parent: validation and the 100-item cap', { skip }, async () => {
+test('parent: a group that never pushed data may not publish; its first push opens it', { skip }, async () => {
   const env = await setup();
   const g = await createGroup(env);
-  const put = (items) => call(env, 'PUT', '/v1/parent', { token: g.token, body: { items } });
-  assert.equal((await put(Array.from({ length: 101 }, (_, i) => pitem(i, 10)))).status, 422);
-  assert.equal((await put(Array.from({ length: 100 }, (_, i) => pitem(i, 10)))).json.accepted, 100);
-  assert.equal((await call(env, 'PUT', '/v1/parent', { token: g.token, body: [] })).status, 422);
-  assert.equal((await put([{ pid: 'short', data: 'x', updatedAt: 10 }])).status, 422);
-  assert.equal((await put([{ pid: pidOf(1) + '!', data: 'x', updatedAt: 10 }])).status, 422);
-  assert.equal((await put([{ pid: pidOf(1), data: 5, updatedAt: 10 }])).status, 422);
-  assert.equal((await put([{ pid: pidOf(1), data: '', updatedAt: 10 }])).status, 422);
-  assert.equal((await put([{ pid: pidOf(1), data: 'x'.repeat(20001), updatedAt: 10 }])).status, 422);
-  assert.equal((await put([{ pid: pidOf(1), data: 'x'.repeat(20000), updatedAt: 11 }])).status, 200);
-  assert.equal((await put([{ pid: pidOf(1), data: 'x', updatedAt: 1.5 }])).status, 422);
-  assert.equal((await put([{ pid: pidOf(1), data: 'x', updatedAt: 0 }])).status, 422);
-  assert.equal((await put([{ pid: pidOf(1), data: 'x', updatedAt: T0 + 400 * DAY }])).status, 422);
+  const r = await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: [pitem(1)] } });
+  assert.deepEqual([r.status, r.json], [409, { error: 'no_data' }]);
+  assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM parent').first('n'), 0);
+  assert.equal((await call(env, 'POST', '/v1/push', { token: g.token, body: { rows: [row('s1', 10)] } })).status, 200);
+  assert.equal((await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: [pitem(1)] } })).status, 200);
 });
 
-test('parent: newer wins, an older or equal upload is ignored', { skip }, async () => {
+test('parent: validation and the 100-item cap', { skip }, async () => {
   const env = await setup();
-  const g = await createGroup(env);
+  const g = await dataGroup(env);
   const put = (items) => call(env, 'PUT', '/v1/parent', { token: g.token, body: { items } });
+  assert.equal((await put(Array.from({ length: 101 }, (_, i) => pitem(i)))).status, 422);
+  assert.equal((await put(Array.from({ length: 100 }, (_, i) => pitem(i)))).json.accepted, 100);
+  assert.equal((await call(env, 'PUT', '/v1/parent', { token: g.token, body: [] })).status, 422);
+  const tag = tagOf('x');
+  assert.equal((await put([{ pid: 'short', data: 'x', tag }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1) + '!', data: 'x', tag }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 5, tag }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: '', tag }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 'x'.repeat(20001), tag }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 'x'.repeat(20000), tag }])).status, 200);
+  assert.equal((await put([{ pid: pidOf(1), data: 'y' }])).status, 422, 'no tag');
+  assert.equal((await put([{ pid: pidOf(1), data: 'y', tag: 'short' }])).status, 422);
+  assert.equal((await put([{ pid: pidOf(1), data: 'y', tag: tag.slice(1) + '!' }])).status, 422);
+  // A client's updatedAt is ignored, whatever it says.
+  assert.equal((await put([{ pid: pidOf(2), data: 'y', tag: tagOf('y'), updatedAt: 'later' }])).status, 200);
+});
+
+test('parent: the server stamps the time; a far-future client clock cannot lock others out', { skip }, async () => {
+  const env = await setup();
+  const g = await dataGroup(env);
+  const m = await member(env, g);
   const get = async () => (await call(env, 'GET', `/v1/parent/${pidOf(1)}`)).json;
-  await put([pitem(1, 10, 'one')]);
-  assert.equal((await put([pitem(1, 10, 'same')])).json.accepted, 0);
-  assert.equal((await put([pitem(1, 5, 'old')])).json.accepted, 0);
-  assert.deepEqual(await get(), { data: 'one', updatedAt: 10 });
-  assert.equal((await put([pitem(1, 20, 'two')])).json.accepted, 1);
-  assert.deepEqual(await get(), { data: 'two', updatedAt: 20 });
-  // a duplicate pid in one call keeps the newest
-  assert.equal((await put([pitem(1, 30, 'a'), pitem(1, 40, 'b')])).json.accepted, 1);
-  assert.deepEqual(await get(), { data: 'b', updatedAt: 40 });
+  const r = await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: [{ ...pitem(1, 'one'), updatedAt: T0 + 300 * DAY }] } });
+  assert.equal(r.json.accepted, 1);
+  assert.deepEqual(await get(), { data: 'one', updatedAt: T0 });
+  env.NOW = T0 + MIN;
+  const r2 = await call(env, 'PUT', '/v1/parent', { token: m.token, body: { items: [{ ...pitem(1, 'two'), updatedAt: 5 }] } });
+  assert.equal(r2.json.accepted, 1, 'a later upload replaces it, whatever the clocks said');
+  assert.deepEqual(await get(), { data: 'two', updatedAt: T0 + MIN });
+  // a duplicate pid in one call keeps the last
+  env.NOW = T0 + 2 * MIN;
+  assert.equal((await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: [pitem(1, 'a'), pitem(1, 'b')] } })).json.accepted, 1);
+  assert.deepEqual(await get(), { data: 'b', updatedAt: T0 + 2 * MIN });
+});
+
+test('parent: an upload with the stored tag writes nothing (two supervisors, one write)', { skip }, async () => {
+  const env = await setup();
+  const g = await dataGroup(env);
+  const m = await member(env, g);
+  // Same content from two devices: different ciphertexts (random IVs), the same tag.
+  const tag = tagOf('content');
+  assert.equal((await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: [pitem(1, 'cipherA', tag)] } })).json.accepted, 1);
+  env.NOW = T0 + MIN;
+  const r = await call(env, 'PUT', '/v1/parent', { token: m.token, body: { items: [pitem(1, 'cipherB', tag), pitem(2, 'new')] } });
+  assert.deepEqual([r.status, r.json], [200, { accepted: 1, refused: [] }], 'only the new pid is written');
+  assert.deepEqual(await parentRow(env, 1), { group_id: g.group, data: 'cipherA', tag, updated_at: T0 });
+  // The conflict guard itself: an upload racing a write of the same tag (the pre-read saw no row) changes no row.
+  const real = env.DB;
+  env.DB = { ...real, prepare: (sql) => {
+    const st = real.prepare(sql);
+    return /^SELECT pid, group_id/.test(sql) ? { bind: () => ({ all: async () => ({ results: [] }) }) } : st;
+  }, batch: (s) => real.batch(s) };
+  const raced = await call(env, 'PUT', '/v1/parent', { token: m.token, body: { items: [pitem(1, 'cipherC', tag)] } });
+  env.DB = real;
+  assert.deepEqual([raced.status, raced.json.accepted], [200, 0], 'sqlite reports no change');
+  assert.deepEqual(await parentRow(env, 1), { group_id: g.group, data: 'cipherA', tag, updated_at: T0 });
+  // A different tag replaces it.
+  assert.equal((await call(env, 'PUT', '/v1/parent', { token: m.token, body: { items: [pitem(1, 'cipherD')] } })).json.accepted, 1);
+  assert.equal((await parentRow(env, 1)).data, 'cipherD');
 });
 
 test('parent: another group\'s pid is refused and never overwritten', { skip }, async () => {
   const env = await setup();
-  const a = await createGroup(env);
-  const b = await createGroup(env);
-  await call(env, 'PUT', '/v1/parent', { token: a.token, body: { items: [pitem(1, 10, 'mine')] } });
-  const r = await call(env, 'PUT', '/v1/parent', { token: b.token, body: { items: [pitem(1, 99, 'theirs'), pitem(2, 99, 'ok')] } });
+  const a = await dataGroup(env);
+  const b = await dataGroup(env);
+  await call(env, 'PUT', '/v1/parent', { token: a.token, body: { items: [pitem(1, 'mine')] } });
+  env.NOW = T0 + MIN;
+  const r = await call(env, 'PUT', '/v1/parent', { token: b.token, body: { items: [pitem(1, 'theirs'), pitem(2, 'ok')] } });
   assert.equal(r.status, 200);
   assert.deepEqual(r.json, { accepted: 1, refused: [pidOf(1)] });
-  assert.deepEqual((await call(env, 'GET', `/v1/parent/${pidOf(1)}`)).json, { data: 'mine', updatedAt: 10 });
-  assert.equal((await env.DB.prepare('SELECT group_id FROM parent WHERE pid = ?').bind(pidOf(1)).first('group_id')), a.group);
-  assert.deepEqual((await call(env, 'GET', `/v1/parent/${pidOf(2)}`)).json, { data: 'ok', updatedAt: 99 });
+  assert.deepEqual((await call(env, 'GET', `/v1/parent/${pidOf(1)}`)).json, { data: 'mine', updatedAt: T0 });
+  assert.equal((await parentRow(env, 1)).group_id, a.group);
+  assert.deepEqual((await call(env, 'GET', `/v1/parent/${pidOf(2)}`)).json, { data: 'ok', updatedAt: T0 + MIN });
+  // Even with the same tag, racing past the pre-read: the guard keeps ownership.
+  const real = env.DB;
+  env.DB = { ...real, prepare: (sql) => (/^SELECT pid, group_id/.test(sql) ? { bind: () => ({ all: async () => ({ results: [] }) }) } : real.prepare(sql)),
+    batch: (s) => real.batch(s) };
+  const raced = await call(env, 'PUT', '/v1/parent', { token: b.token, body: { items: [pitem(1, 'theirs2')] } });
+  env.DB = real;
+  assert.equal(raced.json.accepted, 0);
+  assert.equal((await parentRow(env, 1)).data, 'mine');
+});
+
+test('parent: a group holds at most 5000 parent rows (507 group_full), updates still go', { skip }, async () => {
+  const env = await setup();
+  const g = await dataGroup(env);
+  const other = await dataGroup(env);
+  // 4998 rows of this group stored directly (and some of another group, which do not count).
+  const ins = (gid, from, n) => {
+    const vals = Array.from({ length: n }, (_, i) => `('${gid === g.group ? 'g' : 'o'}${String(from + i).padStart(21, '0')}', '${gid}', 'AAAA', 1, NULL)`);
+    return env.DB.exec(`INSERT INTO parent (pid, group_id, data, updated_at, tag) VALUES ${vals.join(',')}`);
+  };
+  await ins(g.group, 0, 4998);
+  await ins(other.group, 0, 50);
+  const put = (items) => call(env, 'PUT', '/v1/parent', { token: g.token, body: { items } });
+  const r1 = await put([pitem(1), pitem(2), pitem(3)]);
+  assert.deepEqual([r1.status, r1.json], [507, { error: 'group_full' }], 'three new rows would pass 5000');
+  assert.equal((await put([pitem(1), pitem(2)])).json.accepted, 2, 'up to 5000');
+  assert.deepEqual((await put([pitem(3)])).json, { error: 'group_full' });
+  assert.equal((await put([pitem(1, 'changed')])).json.accepted, 1, 'a stored pid still updates');
+  assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM parent WHERE group_id = ?').bind(g.group).first('n'), 5000);
+  assert.equal((await call(env, 'PUT', '/v1/parent', { token: other.token, body: { items: [pitem(9)] } })).status, 200, 'other groups unaffected');
 });
 
 test('parent: GET 404 for unknown or malformed pid, no-store and CORS on it too', { skip }, async () => {
@@ -821,9 +901,9 @@ test('parent: GET is rate limited per IP in memory, with Retry-After; no D1 writ
 
 test('parent: PUT counts against the rows-written budget', { skip }, async () => {
   const env = await setup();
-  const g = await createGroup(env);
-  let n = 0;
-  const batch = () => Array.from({ length: 100 }, () => pitem(++n, 10));
+  const g = await dataGroup(env);
+  let v = 0;
+  const batch = () => { v++; return Array.from({ length: 100 }, (_, i) => pitem(i, `v${v}`)); };
   for (let i = 0; i < 50; i++) assert.equal((await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: batch() } })).status, 200);
   const r = await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: batch() } });
   assert.equal(r.status, 429);
@@ -832,10 +912,10 @@ test('parent: PUT counts against the rows-written budget', { skip }, async () =>
 
 test('parent: group deletion and cleanup remove the parent rows', { skip }, async () => {
   const env = await setup();
-  const g = await createGroup(env);
-  const keep = await createGroup(env);
-  await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: [pitem(1, 10), pitem(2, 10)] } });
-  await call(env, 'PUT', '/v1/parent', { token: keep.token, body: { items: [pitem(3, 10)] } });
+  const g = await dataGroup(env);
+  const keep = await dataGroup(env);
+  await call(env, 'PUT', '/v1/parent', { token: g.token, body: { items: [pitem(1), pitem(2)] } });
+  await call(env, 'PUT', '/v1/parent', { token: keep.token, body: { items: [pitem(3)] } });
   assert.equal((await call(env, 'DELETE', '/v1/groups/me', { token: g.token })).status, 200);
   assert.equal((await call(env, 'GET', `/v1/parent/${pidOf(1)}`)).status, 404);
   assert.equal(await env.DB.prepare('SELECT COUNT(*) AS n FROM parent').first('n'), 1);
@@ -850,4 +930,9 @@ test('parent: the migration file creates the same table', { skip }, async () => 
   await DB.exec(readFileSync(new URL('../../server/migrations/0003_parent.sql', import.meta.url), 'utf8'));
   await DB.exec(readFileSync(new URL('../../server/migrations/0003_parent.sql', import.meta.url), 'utf8'));
   assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM parent').first('n'), 0);
+  const cols = (db) => db.prepare('PRAGMA table_info(parent)').all().then((r) => r.results.map((c) => `${c.name} ${c.type} ${c.notnull}`));
+  const S = createD1();
+  await S.exec(SCHEMA);
+  assert.deepEqual(await cols(DB), await cols(S));
+  assert.ok((await cols(DB)).includes('tag TEXT 0'));
 });
