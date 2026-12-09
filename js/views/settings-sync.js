@@ -290,11 +290,13 @@ const btn = (label, value, kind, onClick, extra = {}) =>
  */
 /**
  * The «المزامنة» tab.
- * @param {{onRole?: (role: 'main'|'member'|'scanner'|null) => void}} [opts] onRole: called after every draw with this device's
- *   role (null: sync off), so the rest of the settings can follow a join, a leave or a promotion without a reload
+ * @param {{onRole?: (role: 'main'|'member'|'scanner'|null) => void, startJoin?: boolean}} [opts] onRole: called after every draw with this device's
+ *   role (null: sync off), so the rest of the settings can follow a join, a leave or a promotion without a reload;
+ *   startJoin: open the join scanner after the first draw when sync is off (#/setup's join link)
  * @returns {HTMLElement}
  */
-export function syncPanel({ onRole } = {}) {
+export function syncPanel({ onRole, startJoin = false } = {}) {
+  let joinPending = !!startJoin; // opened from #/setup «انضم بمسح رمز الجوال الرئيسي»: the join scanner, once
   const host = h('div', { class: 'sync-panel', 'data-sync-panel': '' });
   let status = api.syncStatus();
   let st = null;          // the stored sync state (null: off)
@@ -321,6 +323,10 @@ export function syncPanel({ onRole } = {}) {
       const nodes = await offView();
       if (seq !== drawSeq) return;
       mount(host, ...nodes);
+    }
+    if (joinPending) {
+      joinPending = false;
+      if (!st) joinFlow('scan');
     }
     host.dataset.state = st ? st.role : 'off';
     try { onRole?.(st?.role ?? null); } catch (err) { console.error(err); }

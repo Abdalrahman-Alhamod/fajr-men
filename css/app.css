@@ -1893,3 +1893,5 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .scan-empty[hidden] { display: none; }
 .scan-empty-text { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .scan-empty-text .icon { color: var(--c-accent); flex: none; }
+.setup-join { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-block-start: 10px; border-block-start: 1px solid var(--c-border); }
+.setup-join-text { font-weight: 600; font-size: .9375rem; }

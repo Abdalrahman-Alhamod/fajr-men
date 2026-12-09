@@ -10,6 +10,7 @@ import { render as renderScan, _resetScanGate } from '../../js/views/scan.js';
 import { setSyncRole } from '../../js/ui/sync-gate.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
+import { _setSyncApi } from '../../js/views/settings-sync.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, what = 'condition', ms = 4000) {
@@ -34,6 +35,7 @@ async function withDb(fn) {
     for (const f of takeCleanups().reverse()) await f();
     root.remove();
     setSyncRole(null);
+    _setSyncApi(null);
     if (await repo.getSyncState()) await repo.setSyncState(null);
     repo.closeRepo();
     await new Promise((res) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => res(); });
@@ -68,14 +70,17 @@ test('setup: an empty install shows the six items, none done, «٠ من ٤», wi
     assert(item(root, 'cards').querySelector('a[href="#/cards"]').textContent.includes('طباعة البطاقات'));
     assert(hrefs('sync').includes('#/settings?tab=sync'));
     assert(hrefs('install').includes('#/install'));
-    for (const id of ['photos', 'sync', 'install']) assert(item(root, id).textContent.includes('اختياري'), `${id} optional`);
+    for (const id of ['sync', 'install']) assert(item(root, id).textContent.includes('اختياري'), `${id} optional`);
+    for (const id of ['name', 'students', 'photos', 'cards']) assert(!item(root, id).textContent.includes('اختياري'), `${id} required`);
+    assert(item(root, 'photos').textContent.includes('أضف الصور، أو اختر ألّا تستخدمها'), 'photos are a choice');
+    assert(root.querySelector('ol.setup-list').getAttribute('role') === 'list', 'role=list on the styled list');
     const start = root.querySelector('a[data-act="setup-start"]');
     assert(start && start.getAttribute('href') === '#/scan' && start.textContent.includes('ابدأ المسح'));
     assert(root.querySelector('button[data-act="setup-dismiss"]').textContent.includes('إخفاء قائمة التجهيز'));
     const tools = root.querySelector('[data-setup-tools]');
     assert(tools.textContent.includes('أدوات التجهيز'));
     assertEqual([...tools.querySelectorAll('a')].map((a) => a.getAttribute('href')), ['#/students/import', '#/students/photos',
-      '#/settings?tab=general', '#/settings?tab=cards', '#/cards', '#/settings?tab=posts', '#/settings?tab=sync', '#/install']);
+      '#/settings?tab=general&focus=halaqat', '#/settings?tab=cards&focus=social', '#/cards', '#/settings?tab=posts', '#/settings?tab=sync', '#/install']);
   });
 });
 
@@ -173,6 +178,96 @@ test('setup: «إخفاء قائمة التجهيز» sets setupDismissed and go
     await redraw(root);
     assert(!root.querySelector('button[data-act="setup-dismiss"]'), 'already hidden');
     assert(root.querySelector('[data-setup-item="name"]'), 'the checklist is still there from settings');
+  });
+});
+
+const SYNC_ON = { server: 'https://sync.example/', group: 'g1', deviceId: 'd1', token: 't', role: 'main', deviceName: 'جوال', dataKey: new Uint8Array(32).fill(7), lastSeq: 0 };
+
+test('setup (join): a new phone with no students and sync off is offered to join the mosque, in two taps to the camera', async () => {
+  await withDb(async (root) => {
+    await renderSetup(root, {});
+    const join = root.querySelector('[data-setup-join]');
+    assert(join, 'offered');
+    assert(join.closest('.setup-hero'), 'in the hero, above the checklist');
+    assert(join.textContent.includes('المسجد يستخدم التطبيق على جوال آخر؟'), join.textContent);
+    const a = join.querySelector('a');
+    assert(a.textContent.includes('انضم بمسح رمز الجوال الرئيسي'), a.textContent);
+    assertEqual(a.getAttribute('href'), '#/settings?tab=sync&join=scan');
+    // tap 1 lands on the sync tab with the scanner already open (tap 2 is the scan itself)
+    let started = 0;
+    _setSyncApi({ startScanner: async () => { started++; return { stop() {} }; } });
+    const before = location.hash;
+    history.replaceState(null, '', location.pathname + location.search + '#/settings?tab=sync&join=scan');
+    try {
+      await redraw(root, renderSettings, { tab: 'sync', join: 'scan' });
+      const dlg = await until(() => document.querySelector('.modal-overlay:not(.is-leaving) .modal'), 'the join scanner');
+      assert(dlg.querySelector('video'), 'a camera view');
+      await until(() => started === 1, 'the camera started');
+      assertEqual(location.hash, '#/settings?tab=sync', 'the join flag is dropped (a reload does not open it again)');
+      assert(root.querySelector('[data-settings-tab="sync"][aria-selected="true"]'), 'on the sync tab');
+    } finally { history.replaceState(null, '', location.pathname + location.search + before); }
+  });
+});
+
+test('setup (join): not offered once students exist, with sync on, or without the flag in settings', async () => {
+  await withDb(async (root) => {
+    await repo.createStudent({ name: 'أحمد' });
+    await renderSetup(root, {});
+    assert(!root.querySelector('[data-setup-join]'), 'students');
+  });
+  await withDb(async (root) => {
+    await repo.setSyncState(SYNC_ON);
+    await renderSetup(root, {});
+    assert(!root.querySelector('[data-setup-join]'), 'sync on');
+  });
+  await withDb(async (root) => {
+    await renderSettings(root, { tab: 'sync' });
+    await sleep(200);
+    assert(!document.querySelector('.modal-overlay .modal'), 'no scanner without join=scan');
+  });
+});
+
+test('setup: the declined line says every device of the mosque only when sync is on', async () => {
+  await withDb(async (root) => {
+    await repo.saveSettings({ photoDisplay: { scan: false, cards: false, boards: false, lists: false } });
+    await renderSetup(root, {});
+    assert(item(root, 'photos').textContent.includes('الصور مخفية في كل مكان'));
+    assert(!item(root, 'photos').textContent.includes('على كل أجهزة المسجد'), 'sync off');
+    await repo.setSyncState(SYNC_ON);
+    await redraw(root);
+    assert(item(root, 'photos').textContent.includes('الصور مخفية في كل مكان (على كل أجهزة المسجد)'), item(root, 'photos').textContent);
+  });
+});
+
+test('settings: the photos card has no quick-photo nag once photos are declined', async () => {
+  await withDb(async (root) => {
+    await repo.createStudent({ name: 'أحمد' });
+    await renderSettings(root, { tab: 'cards' });
+    assert(root.querySelector('[data-card="photos"] a[href="#/students/photos"]'), 'nag while photos are used');
+    await repo.saveSettings({ photoDisplay: { scan: false, cards: false, boards: false, lists: false } });
+    await redraw(root, renderSettings, { tab: 'cards' });
+    assert(!root.querySelector('[data-card="photos"] a[href="#/students/photos"]'), 'no nag once declined');
+  });
+});
+
+test('settings: the halaqat and card-back tools scroll to their cards', async () => {
+  await withDb(async (root) => {
+    root.style.cssText = 'height:300px;overflow:auto';
+    await renderSetup(root, {});
+    const tools = [...root.querySelectorAll('[data-setup-tools] a')].map((a) => a.getAttribute('href'));
+    assert(tools.includes('#/settings?tab=general&focus=halaqat'), JSON.stringify(tools));
+    assert(tools.includes('#/settings?tab=cards&focus=social'), JSON.stringify(tools));
+    for (const [tab, focus, sel] of [['general', 'halaqat', '[data-card="halaqat"]'], ['cards', 'social', '[data-card="social"]']]) {
+      root.scrollTop = 0;
+      await redraw(root, renderSettings, { tab, focus });
+      const card = root.querySelector(sel);
+      assert(card, sel);
+      // scrolled down to it (the card's top inside the 300 px box; at the end of the page it may not reach the very top)
+      await until(() => {
+        const c = card.getBoundingClientRect(), r = root.getBoundingClientRect();
+        return root.scrollTop > 0 && c.top >= r.top - 1 && c.top < r.bottom - 40;
+      }, `${focus} scrolled into view`);
+    }
   });
 });
 

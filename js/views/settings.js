@@ -28,7 +28,7 @@ import { SOCIAL_KEYS, MAX_SOCIAL_CHARS, cleanSocialLinks } from '../core/social.
 import { syncPanel } from './settings-sync.js';
 import { isScanner, onScannerChange, scannerOnlyNotice } from '../ui/sync-gate.js';
 import { isStandalone } from '../ui/pwa.js';
-import { setupStatus } from '../core/setup.js';
+import { setupStatus, photosDeclined } from '../core/setup.js';
 
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 const RECORDS = { one: 'سجل حضور واحد', two: 'سجلا حضور', few: 'سجلات حضور', many: 'سجل حضور' };
@@ -131,8 +131,24 @@ let currentTab = 'general';
 // settings, the halaqat, restore and import are not drawn, and «الصور والبطاقات» (all synced) is not a tab.
 const SCANNER_HIDDEN_TABS = ['cards'];
 
+// `focus=` scrolls to one card on arrival (the «أدوات التجهيز» links on #/setup).
+const FOCUS_CARDS = { halaqat: '[data-card="halaqat"]', social: '[data-card="social"]' };
+
 export async function render(root, params = {}) {
   if (SETTINGS_TABS.some((t) => t.id === params.tab)) currentTab = params.tab;
+  // `join=scan` (#/setup «انضم بمسح رمز الجوال الرئيسي»): the sync tab opens on the join scanner. The flag is dropped
+  // from the address at once, so a reload or a way back does not open the camera again.
+  const startJoin = params.join === 'scan' && !isScanner();
+  if (params.join != null) {
+    if (startJoin) currentTab = 'sync';
+    const [path, query = ''] = location.hash.split('?');
+    const q = new URLSearchParams(query);
+    if (q.has('join')) {
+      q.delete('join');
+      const rest = q.toString();
+      history.replaceState(null, '', location.pathname + location.search + path + (rest ? '?' + rest : ''));
+    }
+  }
   const page = h('section', { class: 'page settings-page' });
   root.append(page);
   let busy = false; // one data operation (backup / restore / reset / rename) at a time
@@ -183,7 +199,7 @@ export async function render(root, params = {}) {
     scanner = isScanner();
     lastBackupNodes = [];
     paintPhoneWarning = () => {};
-    syncEl ||= syncPanel({ onRole });
+    syncEl ||= syncPanel({ onRole, startJoin });
     const tabs = SETTINGS_TABS.filter((t) => !scanner || !SCANNER_HIDDEN_TABS.includes(t.id));
     if (!tabs.some((t) => t.id === currentTab)) currentTab = 'general';
     // One kind of setting per tab (the open tab is remembered while the app runs).
@@ -343,7 +359,7 @@ export async function render(root, params = {}) {
       h('div', { class: 'photo-missing', 'data-photo-missing': String(missing) },
         h('span', null, !students.length ? 'لا يوجد طلاب بعد'
           : missing ? `بدون صورة: ${countLabel(missing, STUDENTS)} من ${num(students.length)}` : 'لكل الطلاب صور'),
-        missing ? h('a', { class: 'btn btn-sm', href: '#/students/photos' }, icon('camera', 18), 'إضافة الصور بسرعة') : null));
+        missing && !photosDeclined(pd) ? h('a', { class: 'btn btn-sm', href: '#/students/photos' }, icon('camera', 18), 'إضافة الصور بسرعة') : null));
   }
 
   // ---------- شعار المسجد ----------
@@ -746,7 +762,7 @@ export async function render(root, params = {}) {
   }
 
   // ---------- الحلقات ----------
-  function halaqatCard(students) {
+  function halaqatCard(students) { // [data-card="halaqat"]: `focus=halaqat` scrolls to it
     const names = listHalaqat(students);
     const countOf = (name) => students.filter((s) => (s.halaqa || '') === name).length;
     const none = countOf('');
@@ -768,7 +784,7 @@ export async function render(root, params = {}) {
           h('span', { class: 'list-title' }, 'بدون حلقة'),
           h('span', { class: 'list-sub' }, countLabel(none, STUDENTS))))));
     }
-    return h('div', { class: 'card' },
+    return h('div', { class: 'card', 'data-card': 'halaqat' },
       cardTitle('users', 'الحلقات'),
       names.length
         ? h('ul', { class: 'list halaqa-list' }, rows)
@@ -1073,4 +1089,7 @@ export async function render(root, params = {}) {
   // To or from «ماسح» (a pull, or this tab's own draw after a join): the tabs and cards follow without a reload.
   onCleanup(onScannerChange(() => { draw().catch((err) => console.error(err)); }, { el: page }));
   await draw();
+  const focusSel = FOCUS_CARDS[params.focus];
+  const focusEl = focusSel && page.querySelector(`[data-settings-panel]:not([hidden]) ${focusSel}`);
+  if (focusEl) requestAnimationFrame(() => focusEl.scrollIntoView({ block: 'start' }));
 }

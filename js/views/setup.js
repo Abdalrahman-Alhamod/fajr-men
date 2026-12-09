@@ -20,8 +20,8 @@ const num = (n) => toArabicDigits(n);
 const TOOLS = [
   ['#/students/import', 'sheet', 'استيراد من Excel'],
   ['#/students/photos', 'camera', 'إضافة الصور بسرعة'],
-  ['#/settings?tab=general', 'users', 'الحلقات'],
-  ['#/settings?tab=cards', 'qr', 'روابط ظهر البطاقة'],
+  ['#/settings?tab=general&focus=halaqat', 'users', 'الحلقات'],
+  ['#/settings?tab=cards&focus=social', 'qr', 'روابط ظهر البطاقة'],
   ['#/cards', 'print', 'مقاس البطاقة وخياراتها'],
   ['#/settings?tab=posts', 'share', 'المنشورات وواتساب'],
   ['#/settings?tab=sync', 'sync', 'أجهزة المسجد'],
@@ -72,7 +72,7 @@ export async function render(root) {
   nameInput.addEventListener('change', flushName);
 
   const hero = h('div', { class: 'card card-hero setup-hero' });
-  const list = h('ol', { class: 'card setup-list' });
+  const list = h('ol', { class: 'card setup-list', role: 'list' }); // list-style none: keep the list semantics (Safari)
   const actions = h('div', { class: 'setup-actions' });
   const tools = h('nav', { class: 'setup-tools', 'data-setup-tools': '', 'aria-labelledby': 'setup-tools-title' },
     h('h2', { class: 'section-title', id: 'setup-tools-title' }, 'أدوات التجهيز'),
@@ -108,7 +108,12 @@ export async function render(root) {
       }, h('span', { class: 'setup-bar-fill', style: `inline-size: ${(st.done / st.total) * 100}%` })),
       h('p', { class: 'muted setup-hero-text' }, ready
         ? 'اكتملت الخطوات الأساسية. ابدأ المسح عند صلاة الفجر.'
-        : 'كل خطوة تُعلَّم وحدها عند إتمامها.'));
+        : 'كل خطوة تُعلَّم وحدها عند إتمامها.'),
+      // A new phone of a mosque that already uses the app joins it instead of setting up again: straight to the
+      // join scanner (settings opens it on `join=scan`).
+      st.students || st.sync ? null : h('div', { class: 'setup-join', 'data-setup-join': '' },
+        h('span', { class: 'setup-join-text' }, 'المسجد يستخدم التطبيق على جوال آخر؟'),
+        h('a', { href: '#/settings?tab=sync&join=scan', class: 'btn btn-sm' }, icon('scan', 18), 'انضم بمسح رمز الجوال الرئيسي')));
 
     n = 0;
     const items = [
@@ -120,11 +125,11 @@ export async function render(root) {
         st.students ? countLabel(students.length, STUDENTS) : 'أضف طلاب المسجد من ملف Excel أو واحداً واحداً.', null,
         [link('#/students/import', 'استيراد من Excel', { primary: !st.students, iconName: 'sheet' }),
           link('#/students/new', 'إضافة طالب', { iconName: 'plus' })]),
-      item('photos', 'صور الطلاب', st.photos, true,
-        st.declined ? 'الصور مخفية في كل مكان، ولم تُحذف أي صورة.'
+      // A required decision: add the photos, or «لن نستخدم الصور».
+      item('photos', 'صور الطلاب', st.photos, false,
+        st.declined ? `الصور مخفية في كل مكان${st.sync ? ' (على كل أجهزة المسجد)' : ''}، ولم تُحذف أي صورة.`
           : st.photos ? 'لكل الطلاب صور.'
-            : st.missing ? `بدون صورة: ${countLabel(st.missing, STUDENTS)}`
-              : 'تظهر الصورة على البطاقة وعند المسح.', null,
+            : 'أضف الصور، أو اختر ألّا تستخدمها.' + (st.missing ? ` بدون صورة: ${countLabel(st.missing, STUDENTS)}.` : ''), null,
         st.declined
           ? [link('#/settings?tab=cards', 'إظهار الصور')]
           : [
