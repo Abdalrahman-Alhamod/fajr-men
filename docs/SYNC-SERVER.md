@@ -71,8 +71,9 @@ before its mosque uses the scanner role.
 
 The new Worker deletes a group's `parent` rows with the group, so it fails on group deletion and on the daily cleanup
 against a database without the table. A 1.6.0 app against an older Worker syncs as before: its uploads to
-`PUT /v1/parent` fail (the old Worker does not know the route), the publisher tries again 30 minutes later, and parents see «لم تُنشر بيانات بعد» until
-the Worker is updated. Older apps never call the new routes.
+`PUT /v1/parent` fail (the old Worker's CORS preflight does not allow `PUT`, so the browser reports the server as
+unreachable), quietly; the publisher tries again 30 minutes later, and parents see «لم تُنشر بيانات بعد» until the
+Worker is updated. Older apps never call the new routes.
 
 ## 1.1 What the server enforces: device roles
 
@@ -110,18 +111,24 @@ default server): a read-only page with one child's attendance and the honor boar
 
 - `pid` is derived from the student id and the group key (an HMAC), so the server cannot link it to a student;
   `pkey` is that student's own AES key (HKDF of the group key). The fragment never reaches any server.
-- `PUT /v1/parent` (a device token; any role may call it, but the app publishes only from `main` devices):
-  `{items: [{pid, data, updatedAt}]}`, at most 100 items, `data` ≤ 20,000 base64url characters. Each item is upserted
-  only when its `updatedAt` is newer. A `pid` that belongs to another group is not written and is listed in the
-  answer: `{accepted, refused: [pid…]}`. The rows count against the device's write budget like a push.
+- `PUT /v1/parent` (a device token; any role may call it; the app publishes from every supervisor's device, «رئيسي»
+  and «مشرف», never from a «ماسح»): `{items: [{pid, data, tag}]}`, at most 100 items, `data` ≤ 20,000 base64url
+  characters, `tag` 22 base64url characters (the first 16 bytes of `HMAC-SHA256(pkey, snapshotHash)`: equal content
+  gives an equal tag on every device, and it reveals nothing). The server stamps `updated_at` with its own time (a
+  client clock is never trusted) and writes nothing for an item whose tag equals the stored one. A `pid` that belongs
+  to another group is not written and is listed in the answer: `{accepted, refused: [pid…]}` (`accepted`: rows
+  written). The rows count against the device's write budget like a push. A group that never pushed data is refused
+  (409 `no_data`), and a group holds at most 5000 snapshots: a call that would add past it gets 507 `group_full`.
 - `GET /v1/parent/:pid`: **no auth**. `{data, updatedAt}` or 404 `not_found`; `Cache-Control: no-store`, CORS, and
   60 requests per minute per IP (in memory per Worker instance, best effort: no D1 write per read).
-- Deleting a group (and the daily cleanup of dead groups) deletes its `parent` rows.
+- Deleting a group (and the daily cleanup of dead groups) deletes its `parent` rows. Nothing else does: a deleted
+  student's page keeps its last snapshot until the group is deleted (there is no revocation; accepted).
 
-**Write budget.** One main device publishes, after a successful sync, at most once every 30 minutes, and uploads only
-the snapshots whose content changed. A scan on a new day changes every student's snapshot (the honor board is in
-each), so a busy morning costs about one or two uploads per student: 300 students ≈ 300–600 writes per mosque per
-day. Members and scanners never publish, so the cost does not grow with the number of phones.
+**Write budget.** Each supervisor's device publishes, after a successful sync, at most once every 30 minutes, and
+uploads only the snapshots whose content changed since its own last upload. A scan on a new day changes every
+student's snapshot (the honor board is in each), so a busy morning costs about one or two writes per student: 300
+students ≈ 300–600 writes per mosque per day. The same content from several supervisors costs one write (the tag),
+so the writes do not grow with the number of phones; the requests do (a few per phone per half hour).
 
 ## 2. Self-hosting (a mosque that wants its own server)
 

@@ -75,7 +75,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/sync-join.js` | The deterministic joins of two versions of a synced record (student, photo, day, setting, reset; attendance keeps the earliest live `time`; a card stub never beats a real student), canonical JSON tie-break, the reset rule while synced (`resetDrops`) and the hybrid clock. |
 | `core/sync-crypto.js` | Web Crypto only (runs in node, the browser and the Worker): data key, HKDF-derived AES-GCM and HMAC keys, `seal`/`open`, opaque `recordKey`, base64url. |
 | `core/sync-code.js` | Invite and recovery codes (`FAJRSYNC1|I|…`, `FAJRSYNC1|R|…`), the printable recovery groups, `isSyncServer` (https, or http on localhost), `DEFAULT_SYNC_SERVER` (here since 1.6.0 so parent.html can use it; `data/sync.js` re-exports it). |
-| `core/parent.js` | The parent page's data (§14): `makeSnapshotContext` (the group-wide work, once per publish) and `buildSnapshot` (one child: two months, streak, the honor board and the child's rank, ≤ 12 KB, the logo dropped first), `parentIds` (`pid`, `pkey`), `parentUrl` / `parseParentUrl`, `encryptSnapshot` / `decryptSnapshot` (AES-128-GCM), `snapshotHash` (ignores the `at` stamp). |
+| `core/parent.js` | The parent page's data (§14): `makeSnapshotContext` (the group-wide work, once per publish) and `buildSnapshot` (one child: two months, streak, the honor board and the child's rank, ≤ 12 KB, the logo dropped first), `parentIds` (`pid`, `pkey`), `parentUrl` / `parseParentUrl`, `encryptSnapshot` / `decryptSnapshot` (AES-128-GCM), `snapshotHash` (ignores the `at` stamp), `snapshotTag` (the content tag the server compares). |
 | `core/pow.js` | Proof-of-work for group creation (SHA-256 leading zero bits), shared by the client and the Worker. |
 | `core/format.js` | Arabic digits, plural phrases, percent, 12-hour time, avatar colours (WCAG contrast helper). |
 | **data** | |
@@ -83,7 +83,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `data/repo.js` | Settings, students (`updateStudent` stores nothing when no field changes after cleaning: no new `updatedAt`, no `photoAt`, no outbox entry; `importStudents` adds many in ONE transaction through the create path, re-checking unique names inside it, all or nothing), attendance, scan flow, bulk day edit (`setDayAttendance`), reset, export/import (+ `previewMerge` dry run), storage info, attendance read cache. Another tab's database upgrade drops the handle (writes fail with «تم تحديث قاعدة البيانات في نافذة أخرى — أعد تحميل التطبيق») and fires `fajr:db-closed` (app.js shows a sticky reload toast). |
 | `data/repo-sync.js` | Sync side of the repository (re-exported by repo.js): sync state, outbox (`listOutbox`, `ackOutbox` by stamp), `queueAll`, `readForPush` (plaintext student/photo/day/setting/reset records; day entries compact, without id/date/studentId), `getSyncEnded`/`clearSyncEnded` (marker left when the server removed the device) and `applyRemote` (joins pulled records in one transaction, writes back what differs, observes the hybrid clock). While a sync state is stored, every repo mutation takes its stamps from the hybrid clock and queues its keys. |
 | `data/sync-api.js` | One `fetch` wrapper per mailbox route (server/src/handler.js), `putParent` included; every failure is a `SyncError {code, status, retryAfter}` (`unreachable` when no answer arrived). Holds the push limits the engine batches by. |
-| `data/parent-publish.js` | The parent-page publisher (§14): `publishParents` after a successful sync run, on a `main` device only, at most every 30 minutes; uploads only the snapshots whose hash changed (bookkeeping in `meta` `parent-publish`, device-local). Never throws, never logs. |
+| `data/parent-publish.js` | The parent-page publisher (§14): `publishParents` after a successful sync run, on every device but a «ماسح» scanner, at most every 30 minutes; uploads only the snapshots whose hash changed (bookkeeping in `meta` `parent-publish`, device-local). Never throws, never logs. |
 | `data/sync.js` | The sync engine: `startSync`/`stopSync` (triggers: start, `online`, visible, 20 s after the last local write via repo's `fajr:outbox` event, every 5 min while visible), `syncNow` (push outbox in batches ≤ 200 rows / ~3 MB, ack after 200; pull pages, decrypt, `applyRemote`, then advance `lastSeq`; push again if anything is queued), one run per origin (Web Locks), backoff 30 s / 2 min / 10 min; a push refused for its content never stops the pull, a row over the server cap is dropped and noted (`too_large`), a member never pushes `reset:`; `syncStatus`/`onSyncStatus`, `dismissSyncEnded`, `needsSyncBeforeSend`. |
 | **ui** | |
 | `ui/dom.js` | `h()` element builder (no string handlers, unsafe URLs dropped), icons, toasts, accessible modals. |
@@ -385,7 +385,7 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
 | Offline | CDP | `node tests/offline-check.mjs` | every route works with the network cut, all responses from the SW. |
 | Update | CDP | `node tests/update-check.mjs` | update toast → one reload → new cache, data kept. |
 | Firefox print | WebDriver BiDi | `node tests/e2e/firefox-print.mjs` | every size × orientation, the stickers and a custom size print in Firefox too: ⌈25 / perPage⌉ pages, 25 unique QR codes decoded (turned cards turned back first), the smallest ≥ the layout's `minSymbolMm`; then the back side with sync on (std-p mixed, md-p, lg-p): every back's parent QR, read at the mirror of its front's slot, is the link of the student on that front (≥ 20 mm). |
-| Sync server | `node:test` + `node:sqlite` D1 stand-in | `npm test` (`tests/server/handler.test.js`) | every route of `server/src/handler.js`: auth, roles, single-use invites and challenges, proof-of-work, push upsert by `updatedAt`, paging by rows and bytes, quotas, rate limits, cleanup; the parent routes (PUT newer-wins and cross-group refusal, public GET, 404, rate limit, group deletion cascade). |
+| Sync server | `node:test` + `node:sqlite` D1 stand-in | `npm test` (`tests/server/handler.test.js`) | every route of `server/src/handler.js`: auth, roles, single-use invites and challenges, proof-of-work, push upsert by `updatedAt`, paging by rows and bytes, quotas, rate limits, cleanup; the parent routes (PUT stamped with server time, equal tag writes nothing, cross-group refusal, no data / 5000-row cap, public GET, 404, rate limit, group deletion cascade). |
 | Sync in the browser | in-page harness | `bash tests/run-browser.sh` (`outbox`, `sync`, `sync-ui`, `duplicates` `.btest.js`) | outbox and stamps, `applyRemote` joins, the engine against a fake server (batches, backoff, removal, refused pushes), lifecycle, the sync tab, status dot, pre-send check, duplicates dialog. |
 | Sync end-to-end | CDP, two browser profiles + `tests/server/dev-server.mjs` | `node tests/e2e/sync-e2e.mjs` | create, invite QR decoded from a screenshot, join by paste, offline scans on both phones, «مزامنة الآن», earliest arrival time kept, «طالبان بالاسم نفسه» → «دمج», device removal keeps data, «لم تكتمل المزامنة», a scanner phone, and the parent page (A publishes; one child's link opens on another browser and shows the attendance). |
 | Performance | CDP | `node tests/perf/perf.mjs` | render budgets with 1000 students × 365 days (below). |
@@ -635,12 +635,16 @@ migration: [`SYNC-SERVER.md`](SYNC-SERVER.md) §1 and §1.2. Only for a mosque w
   month and the child's rank. Plaintext ≤ 12 KB (the logo goes first, then honor rows from the end, keeping the
   child's own). Sealed with AES-128-GCM, random 96-bit IV, `iv || ciphertext` in base64url.
 - **Publisher** (`data/parent-publish.js`): `sync.js` fires `publishParents()` after a successful run and forgets it.
-  It runs only on a `main` device («رئيسي»; every group has one), at most once every 30 minutes (`at` is claimed
-  before the work, so a failed run waits too), builds every live student's snapshot from one shared context
-  (`makeSnapshotContext`: about 0.1 s for 300 students × a year on a laptop), and uploads in chunks of 100 only those
-  whose `snapshotHash` changed. Members and scanners never publish, so the server's writes do not grow with the
-  number of phones. A scan on a new day changes every snapshot (the honor board is in each), so a session costs
-  about one upload per student per window.
+  It runs on every supervisor's device («رئيسي» and «مشرف»; a «ماسح» never publishes), at most once every 30
+  minutes (`at` is claimed before the work, so a failed run waits too), builds every live student's snapshot from one
+  shared context (`makeSnapshotContext`: about 0.1 s for 300 students × a year on a laptop), and uploads in chunks of
+  100 only those whose `snapshotHash` changed, each with its `snapshotTag` (base64url of the first 16 bytes of
+  `HMAC-SHA256(pkey, snapshotHash)`). The server writes nothing for an item whose tag equals the stored one, so the
+  same content from several supervisors costs one write: the writes do not grow with the number of phones, only the
+  requests do. The server stamps the time. A scan on a new day changes every snapshot (the honor board is in each), so
+  a session costs about one write per student per window. Any failure (offline, 429, 507 `group_full`, 409 `no_data`,
+  a 422) is quiet and retried after the spacing; a chunk the server always refuses is thus retried every 30 minutes,
+  by design.
 - **The page** (`parent.html`, `js/parent/main.js`, `css/parent.css`): imports pure core modules only. It shows the
   cached copy at once (`localStorage` `fajr-parent:<pid>`, still encrypted), fetches with a 15 s timeout, and settles
   on one of: the snapshot; «لم تُنشر بيانات بعد — يظهر الحضور بعد أول مزامنة للمشرفين» (404, nothing cached); «الرابط
@@ -650,5 +654,7 @@ migration: [`SYNC-SERVER.md`](SYNC-SERVER.md) §1 and §1.2. Only for a mosque w
 - **Scanner guard**: the scan view checks `isParentQrText` before `recordScan` and says «هذا رمز ولي الأمر (ظهر
   البطاقة) — امسح الوجه الأمامي»; nothing is recorded.
 - **Limits**: anyone holding the card (or a photo of its back) sees the page; one link cannot be revoked without
-  reprinting the cards; a new group means new keys, so old backs stop working. The page is as fresh as the main
-  device's last sync plus up to 30 minutes.
+  reprinting the cards; a new group means new keys, so old backs stop working; a deleted student's page keeps its
+  last snapshot until the group is deleted (no revocation, accepted). The page is as fresh as any supervisor's last
+  sync plus up to 30 minutes. Cards printed from a plain-http local copy carry a link to that address: the cards
+  page warns («تنبيه: هذه النسخة تعمل من عنوان محلي…»).

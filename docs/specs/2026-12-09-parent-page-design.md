@@ -66,11 +66,12 @@ Every value below can be computed by any device in the group, from its data key:
 A new table:
 
 ```sql
-parent (pid TEXT PRIMARY KEY, group_id TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL)
+parent (pid TEXT PRIMARY KEY, group_id TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL, tag TEXT)
 ```
 
 Routes:
-- **`PUT /v1/parent`:** a device token is required, and any role may call it (a snapshot is derived data). The body is `{items:[{pid, data, updatedAt}]}`, at most 100 per call. Each item is upserted only when `updatedAt` is newer. A `pid` owned by another group is refused.
+- **`PUT /v1/parent`:** a device token is required, and any role may call it (a snapshot is derived data; the app publishes from every role but «ماسح»). The body is `{items:[{pid, data, tag}]}`, at most 100 per call. `tag` = base64url(first 16 bytes of `HMAC-SHA256(pkey, snapshotHash)`): equal content gives an equal tag on every device, and it tells the server nothing. An item whose tag equals the stored one writes nothing (it still counts as done for the client). The server stamps `updated_at` with its own time; a client clock is never trusted, so a phone with a wrong clock cannot lock others out. A `pid` owned by another group is refused and listed.
+- **Limits:** a group that never pushed data (`has_data = 0`) may not publish (409 `no_data`); a group holds at most 5000 snapshots (a call that would add past it: 507 `group_full`, like push's quota). Both, like any failure, are quiet on the client and retried after the 30-minute spacing.
 - **`GET /v1/parent/:pid`:** no auth. Returns `{data, updatedAt}`, or 404. It has CORS for the site origin, a per-IP rate limit and `Cache-Control: no-store`.
 - **Group deletion** also deletes its parent rows.
 
@@ -78,10 +79,10 @@ Deployment, as in the roles spec: migration, then Worker deploy, then docs.
 
 ## Client: publishing snapshots
 
-- The publisher (`js/data/parent-publish.js`) runs after a successful sync run, only on devices with sync on, and **only on a «رئيسي» (`main`) device** — every group has at least one (the `last_main` guard). Members («مشرف») and scanners («ماسح») never publish. It runs **at most once every 30 minutes** per device.
+- The publisher (`js/data/parent-publish.js`) runs after a successful sync run, only on devices with sync on, **on every supervisor's device: «رئيسي» (`main`) and «مشرف» (`member`)** (a device stored before roles, with no role, counts as one). A «ماسح» (`scanner`) never publishes. It runs **at most once every 30 minutes** per device.
 - It builds the snapshot of every live student whose card is printable, hashes each plaintext (ignoring the `at` stamp), and uploads only the snapshots whose hash changed since the last upload. Hashes are kept in device-local meta. An empty change set costs nothing. The group-wide work (session days, presence, the month's ranking) is computed once per run and shared by every student's snapshot.
-- **Write budget:** a scan on a new day changes every student's snapshot, because the honor board is inside each one. With one publishing device and a 30-minute spacing, a scanning morning costs about one or two uploads per student: 300 students gives about 300–600 writes a day per group, within the D1 free limits for many mosques. Letting every device publish every 10 minutes (the first draft) would have multiplied that by the number of phones and by three, for no gain: parents do not need minute freshness. The scale path, if limits get tight: batch the snapshots per group.
-- **Freshness:** the page is as recent as the main device's last sync, plus up to 30 minutes. A scan on a member or scanner phone shows once it has reached the main device. All devices compute the same snapshot from converged data, so newest-wins on the server stays safe if a group has several main devices.
+- **Write budget:** a scan on a new day changes every student's snapshot, because the honor board is inside each one. With a 30-minute spacing a scanning morning costs about one or two content changes per student: 300 students gives about 300–600 writes a day per group, within the D1 free limits for many mosques. Several supervisors publish, but the same content costs one write (the tag): a device whose data has not yet converged may add a few extra writes until it has. The uploads (requests) grow with the supervisors' phones; the writes do not. Publishing every 10 minutes (the first draft) would have tripled the writes for no gain: parents do not need minute freshness. The scale path, if limits get tight: batch the snapshots per group.
+- **Freshness:** the page is as recent as any supervisor's last sync, plus up to 30 minutes. A scan on a scanner phone shows once it has reached a supervisor's device. All devices compute the same snapshot from converged data, so the last write on the server (server time) is safe with several publishers; the snapshot's own `at` and `updatedAt` are those of the first upload of that content.
 
 ## Client: the card back
 
@@ -99,7 +100,7 @@ Deployment, as in the roles spec: migration, then Worker deploy, then docs.
   - the QR text format;
   - change detection by hash.
 - **Server tests:**
-  - PUT with auth, the newer-wins rule and the cross-group refusal;
+  - PUT with auth, the server-stamped time, the content-tag dedupe, the no-data and 5000-row limits and the cross-group refusal;
   - GET with no auth, 404 and the rate limit;
   - group deletion cascades.
 - **Browser tests:**

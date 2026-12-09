@@ -27,12 +27,16 @@ before; only the parent page stays empty («لم تُنشر بيانات بعد�
 - The page keeps the last copy on the parent's phone and shows it offline. Before the first upload it says «لم تُنشر
   بيانات بعد — يظهر الحضور بعد أول مزامنة للمشرفين»; a broken link, or a deleted group, says «الرابط غير صالح أو انتهت
   صلاحيته».
-- The «رئيسي» phone uploads the pages after it syncs, at most once every 30 minutes, and only those that changed.
-  «مشرف» and «ماسح» phones upload nothing for it, so the server's free limits do not shrink as phones are added.
+- The supervisors' phones («رئيسي» and «مشرف») upload the pages after they sync, at most once every 30 minutes, and
+  only those that changed; the same page from two phones is written once, so the server's free limits do not shrink
+  as phones are added. «ماسح» phones upload nothing for it.
+- Printing cards from a local http copy of the app shows «تنبيه: هذه النسخة تعمل من عنوان محلي، ورمز ولي الأمر المطبوع
+  منها لن يعمل خارج هذه الشبكة — اطبع من التطبيق المثبّت.»
 - A card switch, «رمز ولي الأمر على ظهر البطاقة» («من يحمل البطاقة يرى حضور الطالب»): on by default with sync, kept
   on this phone only, hidden without sync. «طباعة الوجه الخلفي» can be turned on with the parent QR alone.
 - The scanner ignores the parent QR: «هذا رمز ولي الأمر (ظهر البطاقة) — امسح الوجه الأمامي», nothing recorded.
-- Sync server: `PUT /v1/parent` (a device token; at most 100 snapshots, newer wins, another group's id refused) and
+- Sync server: `PUT /v1/parent` (a device token; at most 100 snapshots, stamped with the server's time, an unchanged
+  content tag writes nothing, another group's id refused, a group with no data refused, at most 5000 per group) and
   `GET /v1/parent/:pid` (no auth, `Cache-Control: no-store`, 60 per minute per IP); deleting a group deletes its
   snapshots. Migration `server/migrations/0003_parent.sql`.
 

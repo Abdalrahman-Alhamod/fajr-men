@@ -78,11 +78,12 @@ npx wrangler deploy                                                            #
 #   3. then publish the app (1.6.0)
 ```
 
-It creates the `parent` table (`pid`, `group_id`, `data`, `updated_at`) and its `group_id` index. It uses
+It creates the `parent` table (`pid`, `group_id`, `data`, `updated_at`, `tag`) and its `group_id` index. It uses
 `IF NOT EXISTS`, so running it twice is harmless. Why this order: the new Worker deletes a group's `parent` rows
 along with the group (on `DELETE /v1/groups/me` and in the daily cleanup), so those fail against a database without
 the table. The 1.6.0 app is safe against an older Worker: everything syncs as before, and only its parent uploads fail
-(the old Worker answers 404 for the route); parents see «لم تُنشر بيانات بعد» until the Worker is updated.
+(the old Worker's CORS preflight does not allow `PUT`, so the browser reports it unreachable), quietly, retried every
+30 minutes; parents see «لم تُنشر بيانات بعد» until the Worker is updated.
 
 ## Secrets: read this before you push
 
@@ -165,13 +166,17 @@ than `limit` rows are returned; follow `next` until `done`. A batch containing a
 main is refused whole with 403 `forbidden`. A scanner may push `day` rows only: a batch from a scanner with any other
 kind is refused whole with 403 `forbidden_kind`.
 
-Parent snapshots (v1.6): `PUT /v1/parent` upserts each item only when its `updatedAt` is newer than the stored one,
-and never writes over another group's `pid` (it is listed in `refused`, and retrying gets the same answer). Any role
-may call it; the app publishes from `main` devices only, at most every 30 minutes, and only the snapshots that
-changed. The rows count against the device's hourly write budget. `GET /v1/parent/:pid` needs no token (the parent's
+Parent snapshots (v1.6): `PUT /v1/parent` takes `{items: [{pid, data, tag}]}`, stamps each write with the server's
+own time (a client clock is never trusted), writes nothing for an item whose `tag` (a keyed digest of the content)
+equals the stored one, and never writes over another group's `pid` (it is listed in `refused`, and retrying gets the
+same answer). A group that never pushed data is refused (409 `no_data`); a group holds at most 5000 snapshots (507
+`group_full` past it). Any role may call it; the app publishes from every supervisor's device («رئيسي» and «مشرف»,
+never a «ماسح»), at most every 30 minutes, and only the snapshots that changed: the same content from several
+devices costs one write. The rows count against the device's hourly write budget. `GET /v1/parent/:pid` needs no token (the parent's
 phone has none); the answer is ciphertext only the card's QR can open, sent with `Cache-Control: no-store`. Its
 per-IP limit is kept in memory per Worker instance, so a read never costs a D1 write. Deleting a group deletes its
-`parent` rows.
+`parent` rows; nothing else does, so a deleted student's page keeps its last snapshot until the group is deleted (no
+revocation; accepted).
 
 Roles: `main` (everything, plus invites, recovery, the device list and role changes), `member` («مشرف»: pushes
 `student`, `photo`, `day`, `setting`) and `scanner` («ماسح»: pushes `day` only).
