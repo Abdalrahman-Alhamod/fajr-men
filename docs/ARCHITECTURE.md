@@ -477,10 +477,21 @@ With sync off (no `meta.sync` row) nothing below runs and the data stays as befo
   joins as **member** and uploads its own data too. A recovery code (`FAJRSYNC1|R|…`) joins as **main** and is
   rotated (the new one is shown). The invite's expiry is checked by the server only (the joining phone's clock may
   be wrong).
-- Main only: devices list (remove, promote), new recovery code, delete the group, reset attendance, resolving
+- Main only: devices list (remove, promote, role changes), new recovery code, delete the group, reset attendance, resolving
   same-name pairs. Anyone: leave (`leaveGroup`; when the server cannot be reached, `leaveLocally` after a
   confirmation, so a mosque can always move to another server). A group keeps at least one main (`last_main`).
 - Create and join refuse while live students share a name (`duplicates`), so a group never starts with a pair.
+- **Roles (v1.5.0)**: `main` («رئيسي»), `member` («مشرف») and `scanner` («ماسح»), stored and enforced by the server
+  (design: [`specs/2026-12-09-device-roles-design.md`](specs/2026-12-09-device-roles-design.md)). The invite dialog
+  asks «نوع الجهاز:» first («مشرف — كل شيء» by default, «ماسح — تسجيل الحضور فقط»); each choice creates its own invite
+  (`createInvite({role})`), and the QR is hidden while the new one is on its way. The device list shows a role badge
+  per device and «جعله ماسحاً» / «جعله مشرفاً» (`setDeviceRole`, PATCH; `last_main` guard). A scanner pushes `day`
+  records only; anything else is refused whole with 403 `forbidden_kind`.
+- **Capability handshake**: the client sends `X-Fajr-Caps: roles` on every authenticated call (`sync-api.js`) and
+  `caps: ['roles']` when it joins; the server refuses to make a device without it a scanner (409 `update_required`,
+  the invite stays unused): «حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً» on the main, «حدّث التطبيق
+  ثم امسح رمز الانضمام مرة أخرى» on the joining phone. The server must be migrated and deployed before this client is
+  published (an old Worker's CORS preflight refuses the header; [`SYNC-SERVER.md`](SYNC-SERVER.md) §1).
 - The scan view never records a sync code (it shows where to use it); a sync code is never parsed as a student card.
 
 ### 13.2 What travels
@@ -537,7 +548,12 @@ Local-only settings (theme, sound, card layout, share options, `syncServer`, …
 One run (Web Lock `fajr-sync`): push the outbox in batches (≤ 200 rows, ≤ ~3 MB), ack after each 200; pull pages
 from `lastSeq`, decrypt (rows that fail are skipped, never stop sync), `applyRemote`, advance `lastSeq`; learn this
 device's role from the device list (the first run after start, manual runs, every 6th run, and right after a push
-refused as `forbidden`); push again if the apply queued anything. Triggers: start, `online`, visible,
+refused as `forbidden`); every pull page also carries `role`, stored before the page is applied; push again if
+the apply queued anything. **Demotion to scanner** (a pull's `role`, the device list, or a push refused with
+`forbidden_kind`): `repo.dropRefusedEdits` drops the queued keys that are not `day:`; when it dropped edits the pull
+restarts from seq 0 so the group's versions replace them, the `day:` keys are pushed again in the same run, and
+`fajr:sync-demoted` shows «تغيّر دور هذا الجهاز إلى ماسح — أُلغيت تعديلاته غير المرسلة» once. A main made member or
+scanner drops its queued `reset:`. Triggers: start, `online`, visible,
 20 s after the last local write, every 5 min while visible, «مزامنة الآن». Offline waits for `online`; other failures
 back off 30 s / 2 min / 10 min. 401 / 403 `removed` / 404 turn sync off, keep the data and leave a marker: «أُزيل
 هذا الجهاز…» (removed) or «حُذفت مزامنة هذا المسجد» (404 `no_group`). A push refused for its content keeps its rows
@@ -549,6 +565,17 @@ reloads students and attendance before it builds the report, question or not), t
 (`ui/duplicates.js`, `ui/sync-gate.js`). Open views (today, honor, reports, students) redraw on `fajr:data`
 (`ui/shell.onDataChange`: grouped, not while a dialog is open or the day is being edited, removed with the view). While synced, restore «استبدال» is refused («أوقف المزامنة أولاً»)
 and a member cannot reset attendance.
+
+**Scanner UI** (`ui/sync-gate.js`: `isScanner`, `onScannerChange`, the `fajr:role` event). A scanner gets no add,
+import or quick-photo entry (students), no «تعديل»/«حذف» or photo buttons (student page), no «دمج» (duplicates), no
+synced settings (only theme, sound, vibration and post options; the «البطاقات» tab is hidden), no restore and no
+reset. Routes marked `edit: true` in `routes.js` (the student form, import, quick photos) show «هذا الجهاز للمسح فقط —
+اطلب من المشرف إجراء التعديل» and redraw when the role changes (`app.js`). An unknown card records nothing on a
+scanner (a card stub is a `student` record): «بطاقة غير معروفة على هذا الجهاز — زامن أو اطلب من المشرف إضافته». In
+«تعديل حضور هذا اليوم» a scanner never moves a registration (`planDayAttendance` `moveRegistration: false`): students
+before their registration are skipped and the diff line says «لن يُسجَّل …» (`repo.setDayAttendance` enforces it too).
+A scanner takes pulled `student`, `photo` and `setting` records as they are, without joining or queueing them back
+(it could not push them); days are joined as everywhere (`repo-sync.applyRemote`).
 
 ### 13.5 Known limitations
 
@@ -564,6 +591,8 @@ and a member cannot reset attendance.
 - A reset made during a session can drop that day's scans from a phone whose clock is behind and that had not
   pulled the reset yet; the guide says to reset outside a session.
 - A member could push a `reset:` key disguised as kind `setting` before any reset exists, blocking later resets of
-  the group (accepted: members are trusted supervisors; see SECURITY.md).
+  the group (accepted: members are trusted supervisors; see SECURITY.md). A scanner cannot (it pushes `day` only).
+- Role changes reach a phone at its next pull; until then it may queue edits, which are dropped then (the notice says
+  so). A removed or demoted phone keeps what it already had.
 - Device names are not encrypted (the server lists them); the UI suggests «جوال المشرف ١».
 - Sync runs only while the app is open; a removed device keeps what it already had (no key rotation).

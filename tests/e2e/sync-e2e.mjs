@@ -16,6 +16,10 @@
 //     نفسه»; B's review says «بانتظار قرار الجهاز الرئيسي»; A presses «دمج» and after a sync both lists hold one
 //     «عمر خالد»; A removes B, B's next sync shows the removed notice and B's data stays; the share on A with a
 //     change waiting shows «لم تكتمل المزامنة».
+//  6. (before B is removed) A opens «إضافة جهاز», picks «ماسح — تسجيل الحضور فقط», and phone C joins with that QR as a
+//     «ماسح»; C's scan reaches A and B; C has no «تعديل» on the student page, and the edit form shows «هذا الجهاز
+//     للمسح فقط — اطلب من المشرف إجراء التعديل»; A presses «جعله مشرفاً» in the device list, and after a sync C
+//     opens the edit form and its rename reaches A.
 // Prints PASS/FAIL per check and SYNC-E2E:PASS / SYNC-E2E:FAIL at the end.
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs';
@@ -226,17 +230,44 @@ async function addStudent(b, name) {
   return b.waitFor(`/^#\\/student\\//.test(location.hash)`, 5000);
 }
 
+/** Read the invite QR on screen from a screenshot (scale 2), as a phone camera would. */
+async function readInviteQr(b, file) {
+  const shot = await b.screenshot(file);
+  const rect = await b.evaluate(`(() => { const r = document.querySelector('.modal [data-invite-qr]').getBoundingClientRect();
+    return { x: r.left * 2 - 20, y: r.top * 2 - 20, w: r.width * 2 + 40, h: r.height * 2 + 40 }; })()`);
+  return decodeQr(decodePng(shot), rect)?.data || '';
+}
+
+/** Join a group through «إدخال الرمز يدوياً» with the code read from the QR. */
+async function joinWithCode(b, code, name) {
+  await b.goto(`${base}#/settings?tab=sync`);
+  await b.click('[data-sync-panel] [data-act="sync-paste"]');
+  await b.type('.modal [data-sync-paste]', code);
+  await b.click('.modal [data-action="next"]');
+  await b.type('.modal [data-sync-name]', name);
+  await b.click('.modal [data-action="join"]');
+}
+
+/** The device-list row of the device named `name` on a main (its data-device id). */
+async function deviceRow(b, name) {
+  const find = `[...document.querySelectorAll('[data-sync-devices] [data-device]')]
+    .find((li) => li.querySelector('.list-title')?.textContent.includes(${JSON.stringify(name)}))?.dataset.device || ''`;
+  await b.waitFor(find, 10000);
+  return b.evaluate(find);
+}
+
 const todayNames = (b) => b.evaluate(`[...document.querySelectorAll('#view .present-tile .tile-name')].map((e) => e.textContent.trim()).sort()`);
 const listCount = (b, name) => b.evaluate(`[...document.querySelectorAll('#view .list-title')].filter((e) => e.textContent.trim() === ${JSON.stringify(name)}).length`);
 const dupNotice = (b) => b.evaluate(`document.querySelector('#view [data-duplicates]')?.textContent.trim() || ''`);
 
 // ---------------------------------------------------------------- the scenario ------------------------------
 async function main() {
-  let server = null, A = null, B = null;
+  let server = null, A = null, B = null, C = null;
   try {
     server = await startSyncServer();
     A = await launch('a');
     B = await launch('b');
+    C = await launch('c');
     // ---- 1. A creates the group ----
     await A.goto(`${base}?seed=1#/settings?tab=sync`);
     const seeded = (await liveStudents(A)).length;
@@ -260,20 +291,11 @@ async function main() {
     await A.click('[data-sync-panel] [data-act="sync-invite"]');
     await A.waitFor(`!!document.querySelector('.modal [data-invite-qr] svg')`, 10000);
     await sleep(500); // dialog entry animation
-    const shot = await A.screenshot('02-a-invite.png');
-    const rect = await A.evaluate(`(() => { const r = document.querySelector('.modal [data-invite-qr]').getBoundingClientRect();
-      return { x: r.left * 2 - 20, y: r.top * 2 - 20, w: r.width * 2 + 40, h: r.height * 2 + 40 }; })()`);
-    const decoded = decodeQr(decodePng(shot), rect);
-    const invite = decoded?.data || '';
+    const invite = await readInviteQr(A, '02-a-invite.png');
     check('2. the invite QR decodes', invite.length > 20);
     await A.key('Escape');
 
-    await B.goto(`${base}#/settings?tab=sync`);
-    await B.click('[data-sync-panel] [data-act="sync-paste"]');
-    await B.type('.modal [data-sync-paste]', invite);
-    await B.click('.modal [data-action="next"]');
-    await B.type('.modal [data-sync-name]', 'جوال ب');
-    await B.click('.modal [data-action="join"]');
+    await joinWithCode(B, invite, 'جوال ب');
     const bMember = await B.waitFor(`document.querySelector('[data-sync-panel]')?.dataset.state === 'member'`, 30000);
     await B.waitFor(`!document.querySelector('.modal')`, 10000);
     await idle(B);
@@ -361,12 +383,85 @@ async function main() {
     await B.screenshot('07-b-after-merge.png');
     check('5. A presses «دمج»: after a sync both lists hold one «عمر خالد»', oA === 1 && oB === 1 && !ndA && !ndB, `A=${oA} B=${oB}`);
 
+    // ---- 6. phone C joins as «ماسح» ----
+    await A.hash('#/settings?tab=sync');
+    await A.click('[data-sync-panel] [data-act="sync-invite"]');
+    await A.waitFor(`!!document.querySelector('.modal [data-invite-qr] svg') && !!document.querySelector('.modal [data-invite-role] input[value="member"]:checked')`, 10000);
+    await sleep(500);
+    const memberCode = await readInviteQr(A, '10-a-invite-member.png');
+    await A.click('.modal [data-invite-role] input[value="scanner"]');
+    await A.waitFor(`(() => { const q = document.querySelector('.modal [data-invite-qr]'); return !!q && !q.hidden && !!q.querySelector('svg'); })()`, 10000);
+    await sleep(300);
+    const scannerCode = await readInviteQr(A, '11-a-invite-scanner.png');
+    check('6. A picks «ماسح — تسجيل الحضور فقط»: a new invite QR', scannerCode.length > 20 && scannerCode !== memberCode);
+    await A.key('Escape');
+
+    await joinWithCode(C, scannerCode, 'جوال ج');
+    const cScanner = await C.waitFor(`document.querySelector('[data-sync-panel]')?.dataset.state === 'scanner'`, 30000);
+    await C.waitFor(`!document.querySelector('.modal')`, 10000);
+    await idle(C);
+    await C.screenshot('12-c-joined-scanner.png');
+    const cStudents = (await liveStudents(C)).length;
+    check('6. C joins as «ماسح» and receives the students', cScanner && cStudents === 26 && (await syncState(C))?.role === 'scanner',
+      `scanner=${cScanner}, ${cStudents} students`);
+
+    // C's scan reaches A and B.
+    const presentNow = new Set((await todayRecords(A)).map((r) => r.studentId));
+    const W = (await liveStudents(C)).find((s) => !presentNow.has(s.id) && s.id !== Z.id);
+    if (!W) throw new Error('no student left absent today for C to scan');
+    const sW = await scan(C, W, Date.now());
+    await syncNowButton(C);
+    const cLeft = await pendingCount(C);
+    await syncNowButton(A);
+    await syncNowButton(B);
+    const wSeen = [await todayRecords(A), await todayRecords(B)].map((recs) => recs.some((r) => r.studentId === W.id));
+    check('6. C\'s scan reaches A and B', sW === 'added' && cLeft === 0 && wSeen.every(Boolean), `scan=${sW}, pending ${cLeft}, seen ${wSeen}`);
+
+    // C cannot edit a student.
+    await C.hash(`#/student/${encodeURIComponent(W.id)}`);
+    const noEdit = await C.evaluate(`!document.querySelector('#view a[href$="/edit"]') && !!document.querySelector('#view .action-grid')`);
+    await C.screenshot('13-c-student.png');
+    await C.hash(`#/student/${encodeURIComponent(W.id)}/edit`);
+    const notice = await C.evaluate(`!document.querySelector('#view form') && (document.querySelector('#view [data-scanner-only]')?.textContent || '')
+      .includes('هذا الجهاز للمسح فقط — اطلب من المشرف إجراء التعديل')`);
+    await C.screenshot('14-c-edit-notice.png');
+    check('6. C has no «تعديل», and the edit form shows the scanner notice', noEdit && notice, `noEdit=${noEdit} notice=${notice}`);
+
+    // A turns C back into «مشرف»; C edits again. (A is on the sync tab already: a fresh visit reloads its device list.)
+    await A.hash('#/today');
+    await A.hash('#/settings?tab=sync');
+    await A.waitFor(`document.querySelectorAll('[data-sync-devices] [data-device]').length === 3`, 10000);
+    const cId = await deviceRow(A, 'جوال ج');
+    const cBadge = await A.evaluate(`document.querySelector('[data-sync-devices] [data-device="${cId}"] [data-role]')?.dataset.role || ''`);
+    await A.screenshot('15-a-devices.png');
+    await A.click(`[data-sync-devices] [data-device="${cId}"] [data-act="make-member"]`);
+    await A.click('.modal [data-action="confirm"]');
+    const cMember = await A.waitFor(`document.querySelector('[data-sync-devices] [data-device="${cId}"] [data-role]')?.dataset.role === 'member'`, 10000);
+    check('6. A\'s device list shows C as «ماسح» and «جعله مشرفاً» makes it «مشرف»', cId && cBadge === 'scanner' && cMember, `badge ${cBadge} → member=${cMember}`);
+    await syncNowButton(C);
+    const cRole = (await syncState(C))?.role;
+    await C.hash(`#/student/${encodeURIComponent(W.id)}/edit`);
+    const formBack = await C.waitFor(`!!document.querySelector('#view form input[type="text"]') && !document.querySelector('#view [data-scanner-only]')`, 5000);
+    const renamed = `${W.name} الثاني`;
+    if (formBack) {
+      await C.type('#view form input[type="text"]', renamed);
+      await C.click('#view form button[type="submit"]');
+      await C.waitFor(`location.hash === ${JSON.stringify(`#/student/${encodeURIComponent(W.id)}`)}`, 5000);
+    }
+    await syncNowButton(C);
+    await syncNowButton(A);
+    const onA = (await liveStudents(A)).find((s) => s.id === W.id)?.name;
+    await C.screenshot('16-c-member-edited.png');
+    check('6. after a sync C is «مشرف»: it opens the edit form and its rename reaches A', cRole === 'member' && formBack && onA === renamed,
+      `role ${cRole}, form=${formBack}, A has «${onA}»`);
+
     // A removes B; B's next sync shows the removed status, its data stays.
     await A.hash('#/settings?tab=sync');
-    await A.waitFor(`!!document.querySelector('[data-sync-devices] [data-act="remove"]')`, 10000);
-    await A.click('[data-sync-devices] [data-act="remove"]');
+    await A.waitFor(`document.querySelectorAll('[data-sync-devices] [data-device]').length === 3`, 10000);
+    const bId = await deviceRow(A, 'جوال ب');
+    await A.click(`[data-sync-devices] [data-device="${bId}"] [data-act="remove"]`);
     await A.click('.modal [data-action="confirm"]');
-    await A.waitFor(`!document.querySelector('.modal') && document.querySelectorAll('[data-sync-devices] [data-device]').length === 1`, 10000);
+    await A.waitFor(`!document.querySelector('.modal') && document.querySelectorAll('[data-sync-devices] [data-device]').length === 2`, 10000);
     const before = { s: (await liveStudents(B)).length, a: (await todayRecords(B)).length };
     await syncNowButton(B);
     const removed = await B.waitFor(`document.querySelector('[data-sync-panel]')?.dataset.state === 'off' && !!document.querySelector('[data-sync-removed]')`, 10000);
@@ -387,14 +482,14 @@ async function main() {
     await A.key('Escape');
     await A.offline(false);
 
-    for (const b of [A, B]) {
+    for (const b of [A, B, C]) {
       const errs = b.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError/.test(e || ''));
       check(`${b.label.toUpperCase()}: no page errors`, !errs.length, errs.slice(0, 3).join(' | '));
     }
   } catch (err) {
     check('scenario ran to the end', false, err?.stack || String(err));
   } finally {
-    for (const b of [A, B]) { try { await b?.close(); } catch {} }
+    for (const b of [A, B, C]) { try { await b?.close(); } catch {} }
     try { server?.stop(); } catch {}
   }
   console.log(`screenshots in ${outDir}; ${((Date.now() - T0) / 1000).toFixed(1)} s`);

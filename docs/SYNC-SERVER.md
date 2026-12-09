@@ -42,8 +42,48 @@ The app's default is the project's own server, `https://fajr-sync.fajr-men.worke
 address in «خيارات متقدمة» ← «عنوان خادم المزامنة» before «إنشاء». Other phones never need it: the invite QR carries
 the server URL.
 
-**Updating the server.** Run `npx wrangler deploy` again from `server/`. The schema has no migrations yet; a future
-change to `schema.sql` must come with an `ALTER` script run through `wrangler d1 execute`.
+**Updating the server.** Run `npx wrangler deploy` again from `server/`. A change to `schema.sql` comes with an
+`ALTER` script in `server/migrations/`, run once on the existing database **before** the Worker that needs it is
+deployed ([`server/README.md` → Migrations](../server/README.md#migrations)).
+
+**Device roles (app 1.5.0).** The order matters. From `server/`:
+
+1. `npx wrangler d1 execute fajr-sync --remote --file=migrations/0002_roles.sql` (adds `invites.role` and
+   `devices.caps`; run it once: a second run fails on the duplicate column);
+2. `npx wrangler deploy`;
+3. then publish the app 1.5.0.
+
+The new Worker reads the new columns on every request, so it must not run before the migration. The 1.5.0 app sends
+an `X-Fajr-Caps` header that an older Worker does not allow in its CORS preflight, so the app must not be published
+before the Worker. Older apps keep working with the new Worker. A self-hosted server follows the same three steps
+before its mosque updates the app.
+
+## 1.1 What the server enforces: device roles
+
+Each device of a group has a role, stored on the server and enforced there, so a phone cannot get around it:
+
+| Role | In the app | May push | Main-only routes |
+|---|---|---|---|
+| `main` | «رئيسي» | every kind, and `reset` | yes |
+| `member` | «مشرف» | `student`, `photo`, `day`, `setting` | no |
+| `scanner` | «ماسح» | `day` only | no |
+
+API changes in 1.5.0 (the full table is in [`server/README.md` → API](../server/README.md#api-v1)):
+
+- `POST /v1/invites` takes `{role: 'member'|'scanner'}` (default `member`; old apps send no body). `POST /v1/join`
+  gives the device the invite's role; a recovery join is `main`.
+- `PATCH /v1/devices/:id` (main) takes `role` in `main|member|scanner`. Any change away from `main` keeps at least one
+  main (409 `last_main`).
+- `POST /v1/push` from a scanner with any kind other than `day` is refused whole: 403 `forbidden_kind`. The app then
+  drops its queued non-`day` edits, pulls again from the start and says «تغيّر دور هذا الجهاز إلى ماسح — أُلغيت تعديلاته
+  غير المرسلة».
+- `GET /v1/pull` answers with `role`, the caller's current role, so every phone learns a change at its next sync (the
+  device list stays main-only).
+- **Capability handshake.** Apps from 1.5.0 send `X-Fajr-Caps: roles` on every authenticated request and
+  `caps: ['roles']` in the join body; the server keeps it per device (`devices.caps`). A scanner invite joined by an
+  older app, or «جعله ماسحاً» on a device whose app has not sent `roles` yet, answers 409 `update_required` (the
+  invite is not used up). The main shows «حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً». An older
+  app made a scanner would keep pushing edits the server refuses, and would stop syncing.
 
 ## 2. Self-hosting (a mosque that wants its own server)
 
@@ -111,6 +151,9 @@ What protects a mosque's data:
 - **Device tokens.** 256-bit random bearer tokens; the server stores only their SHA-256. A removed device's token is
   refused from then on.
 
+- **Roles on the server.** What a device may push is decided by its role on the server (§1.1), not by the app: a
+  modified app on a «ماسح» phone still cannot change students, photos or the mosque's settings for the others.
+
 What the server (or a curious operator, or an attacker who breaches it) can see: group ids, the number, kinds,
 sizes and timestamps of records, device names (as typed, not encrypted) and roles, and the IP addresses of the
 phones (request headers and the platform's logs). **Not**
@@ -157,4 +200,8 @@ nothing new), and anyone who holds the recovery code (it controls the group; the
 - **A member can block later resets.** The server checks only a row's declared `kind`, not which record its opaque
   key stands for. A member device (it holds the group key) could push the reset's key declared as a `setting`, with
   a stamp up to a year ahead, before any reset exists; the group's later resets would then be ignored. Accepted:
-  members are supervisors the main device let in, in person, and can be removed.
+  members are supervisors the main device let in, in person, and can be removed. A scanner cannot: it may push
+  `day` rows only.
+- **A scanner's `day` rows are trusted like anyone's.** The server sees only the declared kind. A modified app on a
+  scanner phone holds the group key, so it could push a `day` row for any date. That is attendance only, which a
+  scanner may record anyway; remove the phone if it misbehaves.

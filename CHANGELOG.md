@@ -9,6 +9,35 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.5.0] — 2026-12-09
+
+**Before you update:** the sync server must be migrated and redeployed first (`server/migrations/0002_roles.sql`,
+then `wrangler deploy`; see docs/SYNC-SERVER.md §1). A 1.5.0 app against an older server cannot sync. And a phone
+must run 1.5.0 before it can become a «ماسح»: on an older app the main shows «حدّث التطبيق على ذلك الجهاز ثم افتحه
+مرة، وبعدها اجعله ماسحاً».
+
+### Added
+- **Device roles in sync: «مشرف» and «ماسح».** «إضافة جهاز» asks «نوع الجهاز:» before the QR: «مشرف — كل شيء» (the
+  default, as before) or «ماسح — تسجيل الحضور فقط»; each choice makes its own invite. The main's «الأجهزة» list shows
+  each phone's role («رئيسي», «مشرف», «ماسح») and turns a phone into one or the other («جعله ماسحاً» / «جعله مشرفاً»).
+- A «ماسح» phone scans, marks and cancels attendance by hand, views every list and report, sends reports and prints
+  cards. It cannot add, edit, delete or merge students, import, change photos, change the mosque's synced settings,
+  restore a backup or reset attendance; the screens only for editing say «هذا الجهاز للمسح فقط — اطلب من المشرف
+  إجراء التعديل». Its own device settings (theme, sound, vibration, post options) stay editable.
+- The sync server enforces the roles: a «ماسح» can send attendance only, whatever its app does.
+- A «ماسح» scanning a card it has not received yet records nothing and says «بطاقة غير معروفة على هذا الجهاز — زامن
+  أو اطلب من المشرف إضافته». In «تعديل حضور هذا اليوم» it never moves a student's registration date.
+- A phone made «ماسح» with unsent edits drops them (its attendance is kept and sent), takes the group's versions,
+  and says «تغيّر دور هذا الجهاز إلى ماسح — أُلغيت تعديلاته غير المرسلة».
+
+### Changed
+- The app tells the sync server which features it understands (`X-Fajr-Caps`), so a phone on an older app is never
+  made a «ماسح». Sync server API: invites take a role, `PATCH /v1/devices/:id` takes `scanner`, pulls return the
+  caller's role, and a scanner pushing anything but attendance gets 403 `forbidden_kind` (server/README.md → API).
+
+### Fixed
+- The icon above a notice card's title (e.g. «الطالب غير موجود») is now centred; it sat off to one side.
+
 ## [1.4.0] — 2026-12-09
 
 ### Added

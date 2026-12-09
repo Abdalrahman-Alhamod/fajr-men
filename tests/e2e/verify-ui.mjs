@@ -1,6 +1,6 @@
 // Dev tool: end-to-end UI verification of the running app in headless Chromium via CDP (no deps).
 // Usage: node tests/e2e/verify-ui.mjs [baseUrl=http://127.0.0.1:8765/] [outDir]
-//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import (subset
+//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles (subset
 //   of phases), MATRIX=calendars,boundaries,shapes,cards,layout (subset of the matrix phase),
 //   CHROME_BIN (browser binary; default chromium).
 // Needs a static server for the repo (e.g. python3 tests/serve.py 8765), `chromium` and `pdftoppm` (poppler) to
@@ -65,17 +65,25 @@
 //          kept after a reload) and the import page: step 1, then a generated xlsx set on the real file input
 //          (CDP DOM.setFileInputFiles) → the preview's summary and statuses, the mapping selects opened; the a11y
 //          audit on each state. Screenshots at 390/1280 × light/dark.
+//  roles — device roles against a local dev sync server (tests/server/dev-server.mjs, started here): a main phone
+//          (demo data) creates the group and a second phone joins with a «ماسح» invite. At 390/1280 × light/dark:
+//          the scanner's students page (no add/import/quick photos), student page (no «تعديل»/«حذف»), edit route
+//          (the notice «هذا الجهاز للمسح فقط…»), settings (the notice above what stays editable) and sync tab; the
+//          main's device list (the «ماسح» badge, «جعله مشرفاً») and its invite dialog with «ماسح» chosen. The a11y
+//          audit, overflow and Latin digits on each. Screenshots in roles/.
 // Prints a PASS/FAIL line per check and VERIFY:PASS / VERIFY:FAIL at the end.
 import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { writeFileSync, readFileSync, mkdtempSync, rmSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chooseLayout as pickLayout } from './picker.mjs';
 
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir(), 'verify-ui-'));
 mkdirSync(outDir, { recursive: true });
-const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import').split(',').map((s) => s.trim()));
+const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles').split(',').map((s) => s.trim()));
 const CHROME = process.env.CHROME_BIN || 'chromium';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -3058,6 +3066,158 @@ async function phaseImport() {
   console.log(`import: screenshots in ${dir}`);
 }
 
+// ---------------------------------------------------------------- phase: roles -----------------------------
+async function startDevSync() {
+  const port = await new Promise((resolve, reject) => {
+    const sv = createServer();
+    sv.once('error', reject);
+    sv.listen(0, '127.0.0.1', () => { const { port: p } = sv.address(); sv.close(() => resolve(p)); });
+  });
+  const proc = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '..', 'server', 'dev-server.mjs'), String(port)], {
+    stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, POW_BITS: process.env.POW_BITS || '8' },
+  });
+  const ready = await new Promise((resolve) => {
+    let out = '';
+    const t = setTimeout(() => resolve(false), 10000);
+    proc.stdout.on('data', (d) => { out += d; if (out.includes('SYNC-DEV listening')) { clearTimeout(t); resolve(true); } });
+    proc.once('exit', () => { clearTimeout(t); resolve(false); });
+  });
+  if (!ready) { proc.kill(); throw new Error('the dev sync server did not start'); }
+  process.once('exit', () => proc.kill());
+  return { url: `http://127.0.0.1:${port}`, stop: () => proc.kill() };
+}
+
+async function phaseRoles() {
+  const dir = join(outDir, 'roles');
+  mkdirSync(dir, { recursive: true });
+  let server = null, A = null, S = null;
+  const SYNC = `import('/js/data/sync.js')`;
+  const idle = (b) => b.evaluate(`${SYNC}.then((m) => m.syncIdle()).then(() => true)`);
+  try {
+    server = await startDevSync();
+    A = await launch();
+    S = await launch();
+    await A.viewport(390, 844);
+    await S.viewport(390, 844);
+    // The main phone creates the group (demo data).
+    await A.goto(SEED_ROUTE('#/settings?tab=sync'));
+    await A.settled();
+    await A.click('[data-sync-panel] .sync-advanced summary');
+    await A.type('[data-sync-panel] [data-sync-server]', server.url);
+    await A.click('[data-sync-panel] [data-act="sync-create"]');
+    await A.waitFor(`!!document.querySelector('.modal [data-sync-name]')`, 5000);
+    await A.type('.modal [data-sync-name]', 'جوال المشرف');
+    await A.click('.modal [data-action="create"]');
+    await A.waitFor(`!!document.querySelector('.modal [data-sync-progress].is-done')`, 30000);
+    await A.click('.modal [data-action="saved"]');
+    const aMain = await A.waitFor(`document.querySelector('[data-sync-panel]')?.dataset.state === 'main'`, 10000);
+    await idle(A);
+    // The second phone joins with a «ماسح» invite (the code as the QR carries it).
+    const code = await A.evaluate(`${SYNC}.then((m) => m.createInvite({ role: 'scanner' })).then((r) => r.code)`);
+    await S.goto(base + '#/settings?tab=sync');
+    await S.settled();
+    await S.click('[data-sync-panel] [data-act="sync-paste"]');
+    await S.waitFor(`!!document.querySelector('.modal [data-sync-paste]')`, 5000);
+    await S.type('.modal [data-sync-paste]', code);
+    await S.click('.modal [data-action="next"]');
+    await S.waitFor(`!!document.querySelector('.modal [data-sync-name]')`, 5000);
+    await S.type('.modal [data-sync-name]', 'جوال الباب');
+    await S.click('.modal [data-action="join"]');
+    const sScanner = await S.waitFor(`document.querySelector('[data-sync-panel]')?.dataset.state === 'scanner'`, 30000);
+    await S.waitFor(`!document.querySelector('.modal')`, 10000);
+    await idle(S);
+    const got = await S.evaluate(`import('/js/data/repo.js').then(async (m) => (await m.listStudents()).length)`);
+    if (!check('roles: a main creates the group and a phone joins as «ماسح» with the students', aMain && sScanner && got === 25, `main=${aMain} scanner=${sScanner} ${got} students`)) return;
+
+    const confs = [
+      { name: '390-light', w: 390, h: 844, dark: false },
+      { name: '390-dark', w: 390, h: 844, dark: true },
+      { name: '1280-light', w: 1280, h: 800, dark: false },
+      { name: '1280-dark', w: 1280, h: 800, dark: true },
+    ];
+    const audit = async (b, tag) => {
+      const p = a11yProblems(await b.evaluate(A11Y_AUDIT));
+      check(`a11y roles ${tag}`, !p.length, p.join('; '));
+      const a = await b.evaluate(AUDIT);
+      check(`roles ${tag}: no overflow and no Latin digits`, a.overflow <= 1 && !a.latin.length, `overflow ${a.overflow}; ${JSON.stringify(a.latin.slice(0, 5))}`);
+    };
+    const NOTICE = 'هذا الجهاز للمسح فقط — اطلب من المشرف إجراء التعديل';
+    for (const conf of confs) {
+      const tag = conf.name;
+      for (const b of [A, S]) await b.viewport(conf.w, conf.h, { dark: conf.dark });
+      // ---- the scanner phone ----
+      await S.hash('#/today');
+      await S.hash('#/students');
+      const list = await S.evaluate(`(() => ({ rows: document.querySelectorAll('#view .student-row').length,
+        edits: document.querySelectorAll('#view a[href="#/students/new"], #view a[href="#/students/import"], #view a[href="#/students/photos"]').length }))()`);
+      check(`roles ${tag}: the scanner's students list has no add, import or quick photos`, list.rows > 0 && list.edits === 0, JSON.stringify(list));
+      await S.screenshot(join(dir, `${tag}-scanner-students.png`));
+      await audit(S, `${tag} scanner students`);
+
+      await S.hash('#/student/FAJR22');
+      const page = await S.evaluate(`(() => ({ edit: !!document.querySelector('#view a[href$="/edit"]'), del: !!document.querySelector('#view .action-danger'),
+        tiles: document.querySelectorAll('#view .action-grid .action-tile').length }))()`);
+      check(`roles ${tag}: the scanner's student page has no «تعديل» or «حذف»`, !page.edit && !page.del && page.tiles > 0, JSON.stringify(page));
+      await S.screenshot(join(dir, `${tag}-scanner-student.png`), { full: true });
+      await audit(S, `${tag} scanner student page`);
+
+      await S.hash('#/student/FAJR22/edit');
+      check(`roles ${tag}: the scanner's edit route shows the notice`, await S.evaluate(`!document.querySelector('#view form')
+        && (document.querySelector('#view [data-scanner-only]')?.textContent || '').includes(${JSON.stringify(NOTICE)})`));
+      await S.screenshot(join(dir, `${tag}-scanner-edit-notice.png`));
+      await audit(S, `${tag} scanner edit notice`);
+
+      await S.hash('#/settings?tab=general');
+      check(`roles ${tag}: the scanner's settings show the notice`, await S.evaluate(`[...document.querySelectorAll('#view [data-scanner-only]')]
+        .some((e) => e.offsetParent && e.textContent.includes(${JSON.stringify(NOTICE)}))`));
+      await S.screenshot(join(dir, `${tag}-scanner-settings.png`), { full: true });
+      await audit(S, `${tag} scanner settings`);
+
+      await S.hash('#/settings?tab=sync');
+      check(`roles ${tag}: the scanner's sync tab has no device list or invite`, await S.evaluate(`document.querySelector('[data-sync-panel]')?.dataset.state === 'scanner'
+        && !document.querySelector('[data-sync-devices]') && !document.querySelector('[data-act="sync-invite"]')`));
+      await S.screenshot(join(dir, `${tag}-scanner-sync.png`), { full: true });
+      await audit(S, `${tag} scanner sync tab`);
+
+      // ---- the main phone: the device list and the invite dialog ----
+      await A.hash('#/today');
+      await A.hash('#/settings?tab=sync');
+      const row = await A.waitFor(`[...document.querySelectorAll('[data-sync-devices] [data-device]')].some((li) => li.querySelector('[data-role="scanner"]') && li.querySelector('[data-act="make-member"]'))`, 10000);
+      check(`roles ${tag}: the main's device list shows «ماسح» with «جعله مشرفاً»`, row);
+      await A.evaluate(`document.querySelector('[data-sync-devices]').scrollIntoView({ block: 'start' }); true`);
+      await sleep(200);
+      await A.screenshot(join(dir, `${tag}-main-devices.png`));
+      await audit(A, `${tag} main device list`);
+
+      await A.click('[data-sync-panel] [data-act="sync-invite"]');
+      await A.waitFor(`!!document.querySelector('.modal [data-invite-qr] svg')`, 10000);
+      await A.click('.modal [data-invite-role] input[value="scanner"]');
+      const shown = await A.waitFor(`(() => { const q = document.querySelector('.modal [data-invite-qr]');
+        return !!document.querySelector('.modal [data-invite-role] input[value="scanner"]:checked') && !!q && !q.hidden && !!q.querySelector('svg'); })()`, 10000);
+      await sleep(400);
+      check(`roles ${tag}: the invite dialog offers «مشرف — كل شيء» / «ماسح — تسجيل الحضور فقط» and shows a QR for «ماسح»`, shown
+        && await A.evaluate(`(document.querySelector('.modal [data-invite-role]')?.textContent || '').includes('مشرف — كل شيء')
+          && document.querySelector('.modal [data-invite-role]').textContent.includes('ماسح — تسجيل الحضور فقط')`));
+      await A.screenshot(join(dir, `${tag}-main-invite-scanner.png`));
+      await audit(A, `${tag} main invite dialog`);
+      await A.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`);
+      await A.waitFor(`!document.querySelector('.modal')`, 3000);
+    }
+    for (const [b, who] of [[A, 'main'], [S, 'scanner']]) {
+      const errs = b.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError/.test(e || ''));
+      check(`roles: no page JS errors on the ${who}`, !errs.length, errs.slice(0, 3).join(' | '));
+    }
+  } catch (err) {
+    check('roles: completed without exception', false, String(err?.stack || err));
+    await S?.screenshot(join(dir, 'zz-failure-scanner.png')).catch(() => {});
+    await A?.screenshot(join(dir, 'zz-failure-main.png')).catch(() => {});
+  } finally {
+    for (const b of [A, S]) { try { await b?.close(); } catch {} }
+    try { server?.stop(); } catch {}
+  }
+  console.log(`roles: screenshots in ${dir}`);
+}
+
 // ---------------------------------------------------------------- main -------------------------------------
 console.log(`verify-ui: ${base} → ${outDir}`);
 try {
@@ -3071,6 +3231,7 @@ try {
   if (only.has('backdate')) await phaseBackdate();
   if (only.has('pages')) await phasePages();
   if (only.has('import')) await phaseImport();
+  if (only.has('roles')) await phaseRoles();
 } catch (err) {
   check('verify-ui completed without exception', false, String(err?.stack || err));
 }

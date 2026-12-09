@@ -738,10 +738,10 @@ export function syncPanel({ onRole } = {}) {
     const choice = h('fieldset', { class: 'invite-role', 'data-invite-role': '' },
       h('legend', { class: 'field-label' }, TEXT.inviteRole),
       [['member', TEXT.inviteMember], ['scanner', TEXT.inviteScanner]].map(([value, text]) => {
-        const id = `invite-role-${value}-${++uid}`;
-        const input = h('input', { type: 'radio', name: 'invite-role', id, value, checked: value === role });
+        const input = h('input', { type: 'radio', name: 'invite-role', value, checked: value === role });
         input.addEventListener('change', () => { if (input.checked) choose(value); });
-        return h('div', { class: 'invite-role-option' }, input, h('label', { for: id }, text));
+        // The whole row is the label: a touch target of the row's size, not the 20 px radio.
+        return h('label', { class: 'invite-role-option' }, input, h('span', null, text));
       }));
     let seq = 0;
     async function choose(next) {

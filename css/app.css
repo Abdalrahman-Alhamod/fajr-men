@@ -509,6 +509,7 @@ textarea.input { min-height: 96px; resize: vertical; }
 .empty-art { width: 160px; margin-block-end: 6px; filter: drop-shadow(0 12px 24px rgba(240, 138, 107, .25)); }
 .empty-art svg { width: 100%; height: auto; }
 .empty-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: var(--c-gold-soft); color: var(--c-accent); }
+.empty-art:has(.empty-icon) { display: grid; justify-items: center; } /* the 64 px icon centred in the 160 px art box */
 .empty-title { font-size: 1.25rem; }
 .empty-text { color: var(--c-muted); max-width: 36ch; }
 .empty-action { margin-block-start: 10px; }
@@ -1829,8 +1830,8 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .badge-scanner { background: transparent; color: var(--c-info); border-color: currentColor; }
 .invite-role { display: grid; gap: 8px; inline-size: 100%; margin: 0; padding: 0; border: 0; text-align: start; }
 .invite-role legend { padding: 0; margin-block-end: 8px; }
-.invite-role-option { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: var(--r-control); background: var(--c-surface-2); }
+.invite-role-option { display: flex; align-items: center; gap: 10px; min-block-size: 48px; padding: 10px 12px; cursor: pointer; border: 1px solid var(--c-border); border-radius: var(--r-control); background: var(--c-surface-2); }
 .invite-role-option:has(input:checked) { border-color: var(--c-accent); background: var(--c-gold-soft); }
 .invite-role-option input { inline-size: 20px; block-size: 20px; margin: 0; accent-color: var(--c-accent); flex: none; }
-.invite-role-option label { flex: 1; font-weight: 600; cursor: pointer; }
+.invite-role-option span { flex: 1; font-weight: 600; }
 .scanner-notice { margin: 0; }

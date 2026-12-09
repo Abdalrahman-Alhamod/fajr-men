@@ -45,15 +45,23 @@ about 18 months, plus expired invites and old rate-limit rows.
 
 ## Migrations
 
-Fresh installs use `schema.sql` only. An existing database needs `migrations/0002_roles.sql` run once, BEFORE deploying the Worker:
+Fresh installs use `schema.sql` only. An existing database needs `migrations/0002_roles.sql` run once, BEFORE deploying the Worker.
+The order for the device roles release (app 1.5.0), from this `server/` folder:
 
 ```sh
-wrangler d1 execute <db> --remote --file=server/migrations/0002_roles.sql
+npx wrangler d1 execute fajr-sync --remote --file=migrations/0002_roles.sql   # 1. the database
+npx wrangler deploy                                                           # 2. the Worker
+#   3. then publish the app (1.5.0)
 ```
 
 It adds `invites.role` (the role an invite gives) and `devices.caps` (what each app says it understands; a device is
 made a scanner only once its app has sent `X-Fajr-Caps: roles`, i.e. it runs v1.5 or later). It is not idempotent:
 running it twice fails on the duplicate column.
+
+Why this order: the new Worker reads and writes the new columns, so it fails against an unmigrated database. And the
+1.5.0 app sends the `X-Fajr-Caps` header, which an old Worker does not allow in its CORS preflight: against an old
+Worker every authenticated call of a 1.5.0 app fails («تعذّرت المزامنة»). Old apps keep working with the new Worker
+(an invite without a role is a member invite; no header means no capabilities).
 
 ## Secrets: read this before you push
 
@@ -104,35 +112,43 @@ Per-IP counters use the full IPv4 address and the /64 prefix of an IPv6 address.
 ## API (`/v1`)
 
 All bodies are JSON. Errors are `{error: code}`. Authenticated routes take `Authorization: Bearer <device token>`.
-CORS allows any origin (`Retry-After` is exposed).
+CORS allows any origin and the headers `Authorization`, `Content-Type` and `X-Fajr-Caps` (`Retry-After` is exposed).
+
+Clients say what they understand: `X-Fajr-Caps: roles` on every authenticated request and `caps: ['roles']` in the
+join body (v1.5 and later). The server stores it per device (`devices.caps`) and never makes a device without
+`roles` a scanner: that join or role change answers 409 `update_required` (an invite is not used up by it).
 
 | Route | Body / query | Answer |
 |---|---|---|
 | `GET /v1/challenge` | | `{challenge, bits}` (valid 10 min, creates one group) |
 | `POST /v1/groups` | `{challenge, nonce, deviceName}` | `{group, token, deviceId, recovery}` |
-| `POST /v1/join` | `{group, secret, deviceName}` | `{token, deviceId, role: 'member'}`, or with the recovery secret `{token, deviceId, role: 'main', recovery}` (rotated) |
-| `POST /v1/invites` (main) | | `{secret, expiresAt}` (10 min, one join) |
+| `POST /v1/join` | `{group, secret, deviceName, caps?}` | `{token, deviceId, role}` with the invite's role (`'member'` or `'scanner'`), or with the recovery secret `{token, deviceId, role: 'main', recovery}` (rotated) |
+| `POST /v1/invites` (main) | `{role?: 'member'\|'scanner'}` (default `member`; no body is a member invite) | `{secret, expiresAt}` (10 min, one join) |
 | `POST /v1/recovery` (main) | | `{recovery}`; the old one stops working |
 | `GET /v1/devices` | | `{devices: [{id, name, role, joinedAt, lastSeen, me}]}` |
-| `PATCH /v1/devices/:id` (main) | `{role: 'main'\|'member'}` | `{ok: true}` |
+| `PATCH /v1/devices/:id` (main) | `{role: 'main'\|'member'\|'scanner'}` | `{ok: true}`; 409 `last_main` when it would leave no main, 409 `update_required` for `scanner` on an app without `roles` |
 | `DELETE /v1/devices/:id` (main), `DELETE /v1/devices/me` | | `{ok: true}` |
 | `DELETE /v1/groups/me` (main) | | `{ok: true}` |
 | `POST /v1/push` | `[{key, kind, updatedAt, data}]` | `{accepted, seq}` |
-| `GET /v1/pull?since=<seq>&limit=<n>` | | `{rows: [{key, kind, updatedAt, data, seq}], next, done}` |
+| `GET /v1/pull?since=<seq>&limit=<n>` | | `{rows: [{key, kind, updatedAt, data, seq}], next, done, role}` (`role`: the caller's current role) |
 
 Push stores a row only when its `updatedAt` is strictly greater than the stored one (ties keep the stored row).
 Duplicate keys in one batch keep the newest. A key never changes kind: a row whose kind differs from the stored
 one is not accepted. `data` must be standard base64, and `updatedAt` at most a year ahead of the server clock.
 Clients must split pushes by bytes too (3 MB per body). A pull page ends after about 2 MB of data even when fewer
-than `limit` rows are returned; follow `next` until `done`. A batch containing a `reset` row from a member is refused whole with
-403 `forbidden`.
+than `limit` rows are returned; follow `next` until `done`. A batch containing a `reset` row from a device that is not
+main is refused whole with 403 `forbidden`. A scanner may push `day` rows only: a batch from a scanner with any other
+kind is refused whole with 403 `forbidden_kind`.
+
+Roles: `main` (everything, plus invites, recovery, the device list and role changes), `member` («مشرف»: pushes
+`student`, `photo`, `day`, `setting`) and `scanner` («ماسح»: pushes `day` only).
 
 | Status | Code |
 |---|---|
 | 401 | `unauthorized` (missing/unknown token, wrong join secret) |
-| 403 | `removed`, `forbidden` (not main) |
+| 403 | `removed`, `forbidden` (not main), `forbidden_kind` (a scanner pushed a kind other than `day`) |
 | 404 | `no_group` (unknown group, or the group was deleted) |
-| 409 | `last_main` |
+| 409 | `last_main`, `update_required` (the device's app must be updated before it can be a scanner) |
 | 410 | `invite_used`, `invite_expired` |
 | 413 | `too_large` |
 | 422 | `bad_request` |
