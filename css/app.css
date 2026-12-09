@@ -1602,7 +1602,10 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
     overflow: visible !important; transform: none !important; contain: none !important;
   }
   .cards-page > :not(.card-sheets) { display: none !important; }
-  .sheet-frame > .card-sheet, .is-single .sheet-frame > .card-sheet { overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
+  /* Size containment: without it Firefox leaves out the top strip of every sheet after the first when that strip
+     holds turned cards taller than it (md-p, wide-p), and prints a blank page at the end; contain: layout alone
+     does not help (tests/e2e/firefox-print.mjs). */
+  .sheet-frame > .card-sheet, .is-single .sheet-frame > .card-sheet { overflow: hidden; contain: size; break-inside: avoid; page-break-inside: avoid; }
   .qr-card, .qr-card * { break-inside: auto; }
 }
 
