@@ -145,18 +145,59 @@ test('crop marks stay in the margins, only for strips in use, none where the mar
 });
 
 test('a partly filled sheet only marks the strips in use', () => {
-  const full = cropMarks('std-p');
-  const one = cropMarks('std-p', { count: 1 });
-  const [first] = cardSlots('std-p');
-  assert.ok(one.length < full.length);
-  assert.ok(Math.max(...one.map((m) => Math.max(m.y1, m.y2))) <= first.y + first.h + 1.5 + 5 + 1e-9, 'no marks below the first strip');
-  assert.deepEqual(cropMarks('std-p', { count: 10 }), full);
-  assert.deepEqual(cropMarks('std-p', { count: 99 }), full);
-  // the lower strip (turned cards) is used from the 7th card
-  assert.ok(cropMarks('std-p', { count: 7 }).length > one.length);
-  // a single strip fully used leaves no mark under it that continues a cut of another strip
-  const twoRows = cropMarks('lg-p', { count: 1 });
-  assert.ok(twoRows.length <= cropMarks('lg-p').length);
+  for (const v of ['std-p', 'lg-p', 'wide-l']) {
+    const full = cropMarks(v);
+    const [first] = cardSlots(v);
+    const one = cropMarks(v, { count: 1 });
+    assert.ok(one.length < full.length, v);
+    for (const m of one) {
+      assert.ok(Math.max(m.y1, m.y2) <= first.y + first.h + 1.5 + 5 + 1e-9, `${v}: mark beyond the first strip's reach`);
+      if (m.y1 === m.y2) assert.ok(m.y1 <= first.y + first.h + 1e-9, `${v}: cut line below the first strip`);
+    }
+    // a first strip with every card in it is the same sheet as a single card in it
+    const inFirst = cardSlots(v).filter((s) => s.y === first.y).length;
+    assert.deepEqual(cropMarks(v, { count: inFirst }), one, `${v}: count within the first strip`);
+    assert.deepEqual(cropMarks(v, { count: 99 }), full);
+  }
+  // marks below a strip only once a card sits in a lower strip
+  const std = cardSlots('std-p');
+  const lowerY = std[std.length - 1].y + std[std.length - 1].h;
+  assert.ok(cropMarks('std-p', { count: 10 }).some((m) => Math.max(m.y1, m.y2) > lowerY));
+  assert.ok(!cropMarks('std-p', { count: 6 }).some((m) => Math.max(m.y1, m.y2) > std[5].y + std[5].h + 1.5 + 5 + 1e-9));
+  assert.ok(cropMarks('std-p', { count: 7 }).length > cropMarks('std-p', { count: 6 }).length);
+});
+
+test('every page edge next to a strip in use gets marks of at least 3 mm inside the page', () => {
+  for (const v of ALL) {
+    const marks = cropMarks(v);
+    for (const m of marks) {
+      assert.ok(Math.hypot(m.x2 - m.x1, m.y2 - m.y1) >= 3 - 1e-9, `${v}: mark length`);
+      assert.ok(Math.min(m.x1, m.x2, m.y1, m.y2) >= 0 && Math.max(m.x1, m.x2) <= 210 && Math.max(m.y1, m.y2) <= 297, `${v}: on page`);
+    }
+    const slots = cardSlots(v);
+    const top = Math.min(...slots.map((s) => s.y)), bottom = Math.max(...slots.map((s) => s.y + s.h));
+    const left = Math.min(...slots.map((s) => s.x)), right = Math.max(...slots.map((s) => s.x + s.w));
+    assert.ok(marks.some((m) => m.x1 === m.x2 && m.y2 < top), `${v}: marks above`);
+    assert.ok(marks.some((m) => m.x1 === m.x2 && m.y1 > bottom), `${v}: marks below`);
+    assert.ok(marks.some((m) => m.y1 === m.y2 && m.x2 < left), `${v}: marks on the left`);
+    assert.ok(marks.some((m) => m.y1 === m.y2 && m.x1 > right), `${v}: marks on the right`);
+  }
+});
+
+test('inherited property names are not layouts or legacy values', () => {
+  for (const v of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    assert.equal(legacyLayoutPatch(v), null, v);
+    assert.equal(layoutOf(v).key, 'std-p', v);
+  }
+  assert.deepEqual(legacyLayoutPatch(8), { cardLayout: 'wide-l', cardPunchMark: false });
+});
+
+test('layoutOf accepts exactly the printed sizes parseCustom can make', () => {
+  for (const [w, h] of [[25, 25], [42.9, 100], [100, 42.9], [189, 100], [100, 269]]) assert.equal(layoutOf(`custom:${w}x${h}`).key, 'std-p', `${w}x${h}`);
+  for (const [iw, ih] of [[45, 45], [190, 270], [92, 112], [190, 45]]) {
+    const r = parseCustom(iw, ih);
+    assert.equal(layoutOf(r.value).key, r.value, r.value);
+  }
 });
 
 test('printed QR symbol >= 25 mm in the 33-module version, and 30 / 40 mm in the std / md portrait badges', () => {

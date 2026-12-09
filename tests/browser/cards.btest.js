@@ -6,6 +6,7 @@ import { buildCardsZip, buildCardsZipPart, cardPngName, cardsZipName, renderStud
 import { renderCardPng } from '../../js/ui/board-canvas.js';
 import { qrMatrix } from '../../js/ui/qr.js';
 import { encodeStudentQr } from '../../js/core/qr-payload.js';
+import { layoutOf, cardSlots } from '../../js/core/card-layouts.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
 
@@ -256,4 +257,49 @@ test('cards: ZIP dialog cancel stops the export (no ready state, no error)', asy
 
 test('cardPngName / fileSafe drop bidi, zero-width and control characters', () => {
   assertEqual(cardPngName({ id: 'F7K3M9', name: '‮أحمد​ محمد⁦\u0007' }), 'أحمد-محمد-F7K3M9.png');
+});
+
+test('cards: turned slots — every card fills its slot footprint, unclipped, and each back sits behind its front', async () => {
+  await withDb(async (root) => {
+    const css = document.createElement('link'); // the runner page has no styles; positions come from the app's CSS
+    css.rel = 'stylesheet'; css.href = '../../css/app.css';
+    await new Promise((res) => { css.onload = css.onerror = res; document.head.append(css); });
+    try {
+    await seed(25);
+    await repo.saveSettings({ socialLinks: { telegram: 'fajr_men' }, cardBack: true });
+    for (const layout of ['std-p', 'md-p', 'cr80', '8']) {
+      await repo.saveSettings({ cardLayout: layout });
+      await view(root);
+      for (let i = 0; i < 50 && root.querySelector('.card-sheets[aria-busy]'); i++) await tick(10);
+      await tick(30);
+      const L = layoutOf(layout);
+      const slots = cardSlots(layout);
+      const sheets = [...root.querySelectorAll('.card-sheet:not(.is-back)')];
+      const backs = [...root.querySelectorAll('.card-sheet.is-back')];
+      assert(sheets.length && backs.length, `${layout} has fronts and backs`);
+      const mmOf = (sheet) => { const r = sheet.getBoundingClientRect(); return { k: r.width / 210, x: r.left, y: r.top }; };
+      const foot = (el, g) => { const r = el.getBoundingClientRect(); return { x: (r.left - g.x) / g.k, y: (r.top - g.y) / g.k, w: r.width / g.k, h: r.height / g.k }; };
+      const near = (a, b) => ['x', 'y', 'w', 'h'].every((p) => Math.abs(a[p] - b[p]) <= 0.5);
+      for (const [list, mirror] of [[sheets, false], [backs, true]]) {
+        for (const sheet of list) {
+          const g = mmOf(sheet);
+          [...sheet.querySelectorAll('.qr-card')].forEach((card, i) => {
+            const s = slots[i];
+            const want = { x: mirror ? 210 - s.x - s.w : s.x, y: s.y, w: s.w, h: s.h };
+            const got = foot(card, g);
+            assert(near(got, want), `${layout} ${mirror ? 'back' : 'front'} card ${i}: ${JSON.stringify(got)} vs ${JSON.stringify(want)}`);
+            if (!mirror) {
+              const q = card.querySelector('.qr-code, svg');
+              const qr = foot(q, g);
+              assert(qr.x >= got.x - 0.5 && qr.y >= got.y - 0.5 && qr.x + qr.w <= got.x + got.w + 0.5 && qr.y + qr.h <= got.y + got.h + 0.5, `${layout} card ${i}: QR clipped`);
+              const own = card.style.width;
+              assertEqual(own, `${L.cardW}mm`, `${layout} card laid out at its own width`);
+            }
+          });
+        }
+      }
+      if (layout === 'std-p') assert(slots.some((s) => s.rot === 90), 'std-p has turned slots');
+    }
+    } finally { css.remove(); }
+  });
 });

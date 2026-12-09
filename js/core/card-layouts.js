@@ -36,11 +36,13 @@ const LEGACY_BACK = Object.freeze({ 'std-p': 'badge', 'md-p': 'badge-lg', 'std-l
 const CUSTOM_RE = /^custom:(\d{1,3}(?:\.\d)?)x(\d{1,3}(?:\.\d)?)$/;
 const COUNT_UNITS = Object.freeze({ one: 'بطاقة واحدة', two: 'بطاقتان', few: 'بطاقات', many: 'بطاقة' });
 const STICKER = Object.freeze({ w: 48, h: 56 });
+/** The custom range, one for the value and for the form: the holder's inside opening in mm. */
+const inRange = (insideW, insideH) => insideW >= 45 && insideW <= 190 && insideH >= 45 && insideH <= 270;
 const R1 = (n) => Math.round(n * 10) / 10;
 const num = (n) => String(R1(n));
 
 /** Interim (old cards view): the old layout key a value stands for; sizes without one show as the standard badge. */
-export const compatKey = (value) => LEGACY_BACK[layoutOf(value).key] || 'badge';
+export const compatKey = (value) => (Object.hasOwn(LEGACY_BACK, layoutOf(value).key) && LEGACY_BACK[layoutOf(value).key]) || 'badge';
 
 /**
  * The layout of a value: a preset with an orientation, 'custom:WxH' or 'stickers'. Legacy values map to their
@@ -59,11 +61,11 @@ export function layoutOf(value) {
       qrVersion: 4, minSymbolMm: MIN_QR_MM, qrMm: 38, safeMm: 3, minQrVersion: 4,
     });
   }
-  const key = LEGACY[v] || v;
+  const key = Object.hasOwn(LEGACY, v) ? LEGACY[v] : v;
   const m = CUSTOM_RE.exec(key);
   if (m) {
     const w = Number(m[1]), h = Number(m[2]);
-    if (w >= 20 && h >= 20 && packSheet(w, h).length > 0) {
+    if (inRange(R1(w + 2), R1(h + 2)) && packSheet(w, h).length > 0) {
       return Object.freeze({
         key: `custom:${num(w)}x${num(h)}`, preset: 'custom', orient: w > h ? 'l' : 'p', cardW: w, cardH: h, kind: 'badge',
         label: 'مقاس مخصص', title: `مقاس مخصص — ${num(w)}×${num(h)} مم`, units: COUNT_UNITS,
@@ -92,9 +94,10 @@ export function layoutOf(value) {
  * @returns {{cardLayout: string, cardPunchMark?: false}|null}
  */
 export function legacyLayoutPatch(value) {
-  const to = LEGACY[String(value)];
-  if (!to) return null;
-  return value === 'cr80' || value === '8' ? { cardLayout: to, cardPunchMark: false } : { cardLayout: to };
+  const v = String(value);
+  if (!Object.hasOwn(LEGACY, v)) return null;
+  const to = LEGACY[v];
+  return v === 'cr80' || v === '8' ? { cardLayout: to, cardPunchMark: false } : { cardLayout: to };
 }
 
 /**
@@ -188,7 +191,6 @@ export function cardSlots(value, { single = false } = {}) {
 
 const GAP = 1.5; // crop mark distance from the cut line's end (mm)
 const LEN = 5; // crop mark length (mm)
-const MIN_MARK_MARGIN = 3; // no mark where the page edge is closer than this to the cut (mm)
 
 /** Strips (runs of slots sharing a y) of a slot list. */
 function stripsOf(slots) {
@@ -204,7 +206,7 @@ function stripsOf(slots) {
 /**
  * Short crop-mark lines in the page margins continuing the cut lines of the strips in use: the column cuts of
  * the first and last strip, and the strip boundaries. Marks keep 1.5 mm from the cut and are shortened to the
- * margin; none where the margin is under 3 mm. `count`: cards on this sheet (a partly filled last sheet only
+ * margin (cards stay 5 mm inside the page, so every mark is at least 3 mm long). `count`: cards on this sheet (a partly filled last sheet only
  * marks the strips in use).
  * @param {string} value layout value
  * @param {{single?: boolean, count?: number}} [opts]
@@ -219,13 +221,11 @@ export function cropMarks(value, { single = false, count = Infinity } = {}) {
   const out = [];
   const vert = (x, edgeY, dir) => { // dir -1: above the first strip, +1: below the last
     const room = dir < 0 ? edgeY : PAGE_MM.h - edgeY;
-    if (room < MIN_MARK_MARGIN) return;
     const a = edgeY + dir * GAP, b = edgeY + dir * (GAP + Math.min(LEN, room - GAP));
     out.push({ x1: x, y1: Math.min(a, b), x2: x, y2: Math.max(a, b) });
   };
   const horiz = (y, edgeX, dir) => {
     const room = dir < 0 ? edgeX : PAGE_MM.w - edgeX;
-    if (room < MIN_MARK_MARGIN) return;
     const a = edgeX + dir * GAP, b = edgeX + dir * (GAP + Math.min(LEN, room - GAP));
     out.push({ x1: Math.min(a, b), y1: y, x2: Math.max(a, b), y2: y });
   };

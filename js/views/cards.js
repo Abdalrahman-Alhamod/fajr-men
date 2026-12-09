@@ -29,13 +29,14 @@ const MARK_SRC = 'icons/icon.svg';
 const PX_PER_MM = 96 / 25.4;
 const SINGLE_PAD_MM = 8; // single-card preview: margin shown around the card (crop marks reach 6.5 mm out)
 const PAGES = { one: 'صفحة واحدة', two: 'صفحتان', few: 'صفحات', many: 'صفحة' };
-const SIZE_LABEL = {
-  badge: '١٠ بطاقات في الصفحة، كل بطاقة ٥٤×٨٥٫٦ مم — تناسب حاملات البطاقات القياسية',
-  'badge-lg': '٨ بطاقات في الصفحة، كل بطاقة ٧٠×١٠٠ مم — صورة ورمز أكبر',
-  8: 'كل بطاقة ٩٥×٦٩ مم',
-  cr80: 'مقاس البطاقة البنكية ٨٥٫٦×٥٤ مم — للتغليف وحاملات البطاقات',
-  stickers: 'كل ملصق ٤٨×٥٦ مم — الرمز والاسم فقط',
-};
+// The hint under the layout buttons: the packed count and the printed size, from the layout itself.
+const mmText = (n) => toArabicDigits(String(n).replace('.', '٫'));
+function sizeLabel(value) {
+  const L = layoutOf(value);
+  const size = `${mmText(L.cardW)}×${mmText(L.cardH)} مم`;
+  return L.kind === 'sticker' ? `${toArabicDigits(perPage(value))} ملصقاً في الصفحة، كل ملصق ${size} — الرمز والاسم فقط`
+    : `${toArabicDigits(perPage(value))} بطاقات في الصفحة، كل بطاقة ${size}`;
+}
 // Name fitting per layout (mm): available width, largest and smallest font size; 2 lines, then an ellipsis.
 const NAME_FIT = { 8: { w: 38.5, max: 5, min: 3.3 }, cr80: { w: 34, max: 4.3, min: 3 }, stickers: { w: 41, max: 3.8, min: 2.7 } };
 // Interim until the size picker: the view still works with the five old keys; a value without one shows as the
@@ -203,13 +204,25 @@ function marksSvg(layout, single, count) {
 }
 
 /** One A4 sheet (210×297 mm) with the cards at their exact slots and the crop marks. */
+/**
+ * Lay a card out at its own size, centred in its slot's footprint, turned about its centre when the slot is
+ * turned (`turn` degrees: 90 on a front, -90 on a back, because the long-edge flip mirrors the sheet).
+ */
+function placeCard(card, L, r, x, turn) {
+  Object.assign(card.style, {
+    left: `${x + (r.w - L.cardW) / 2}mm`, top: `${r.y + (r.h - L.cardH) / 2}mm`, width: `${L.cardW}mm`, height: `${L.cardH}mm`,
+    transform: r.rot ? `rotate(${turn}deg)` : '',
+  });
+}
+
 function sheet(students, { layout, single, mosqueName, logoSrc, opts }) {
+  const L = layoutOf(layout);
   const slots = cardSlots(layout, { single });
   const el = h('div', { class: ['card-sheet', `layout-${layout}`, `kind-${kindOf(layout)}`] });
   students.forEach((s, i) => {
     const card = qrCard(s, mosqueName, logoSrc, layout, opts);
     const r = slots[i];
-    Object.assign(card.style, { left: `${r.x}mm`, top: `${r.y}mm`, width: `${r.w}mm`, height: `${r.h}mm` });
+    placeCard(card, L, r, r.x, 90);
     el.append(card);
   });
   el.append(marksSvg(layout, single, students.length));
@@ -274,13 +287,14 @@ function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch }) {
  * double-sided and flipped on the long edge (columns mirrored).
  */
 function backSheet(count, { layout, single, mosqueName, logoSrc, opts, entries, svgs }) {
+  const L = layoutOf(layout);
   const slots = cardSlots(layout, { single });
   const el = h('div', { class: ['card-sheet', 'is-back', `layout-${layout}`, `kind-${kindOf(layout)}`] });
   for (let i = 0; i < count; i++) {
     const card = backCard(entries, svgs, { layout, mosqueName, logoSrc, punch: opts.punch });
     const r = slots[i];
     const x = PAGE_MM.w - r.x - r.w; // mirrored for the long-edge flip
-    Object.assign(card.style, { left: `${x}mm`, top: `${r.y}mm`, width: `${r.w}mm`, height: `${r.h}mm` });
+    placeCard(card, L, r, x, -90);
     el.append(card);
   }
   el.append(marksSvg(layout, single, count));
@@ -702,7 +716,7 @@ export async function render(root, params = {}) {
         : (state.halaqa === null ? 'بطاقات جميع الطلاب' : state.halaqa === '' ? 'بطاقات الطلاب بدون حلقة' : `بطاقات ${state.halaqa}`)
           + (state.photoFilter === 'none' ? ' — بدون صورة' : state.photoFilter === 'with' ? ' — بصورة' : '');
     sub.textContent = n ? `${countLabel(n, L.units)} — ${countLabel(pages, PAGES)}` : all.length ? 'لا يوجد طلاب في هذا الاختيار' : 'أضف طلاباً لتظهر بطاقاتهم هنا';
-    layoutHint.textContent = `${L.title} — ${SIZE_LABEL[state.layout]}`;
+    layoutHint.textContent = `${L.title} — ${sizeLabel(state.layout)}`;
     if (single) caption.textContent = `تُطبع في وسط صفحة A4 بحجمها الحقيقي${state.cuts ? ' مع علامات القص' : ''}.`;
     // the count is what is printed: picked students that are also in the current halaqa filter
     pickBtn.querySelector('.pick-label').textContent = !state.picked ? 'اختيار الطلاب'
