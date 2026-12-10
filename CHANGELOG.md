@@ -9,6 +9,13 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.9.1] — 2026-12-10
+
+### Fixed
+- **بوابة الأهل stuck on «جارٍ التحميل…»** on phones that had opened the supervisor app (or a 1.6 parent page) before
+  1.9: the app's older service worker answered the portal's shared files from its old cache. The portal now installs
+  its own worker and reloads once under it. New check: `tests/portal-old-worker.mjs` (also in CI).
+
 ## [1.9.0] — 2026-12-10
 
 ### Added

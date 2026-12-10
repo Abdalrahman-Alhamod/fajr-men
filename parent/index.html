@@ -21,6 +21,26 @@
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     })();
   </script>
+  <script>
+    // A phone that ran the supervisor app before 1.9 has the app's older worker answering this page too: it serves its
+    // cached copies of the shared files (js/core, css), which do not match this portal, and the page never loads. Install
+    // the portal's own worker (its scope is closer, so it takes over) and reload once under it.
+    (function () {
+      var sw = navigator.serviceWorker;
+      if (!sw || !sw.controller || window.top !== window.self || !/^https?:$/.test(location.protocol)) return;
+      var own = new URL('sw.js', location.href).href;
+      var mine = function () { return !!sw.controller && sw.controller.scriptURL === own; };
+      if (mine()) return;
+      try { if (sessionStorage.getItem('pp-own-worker')) return; sessionStorage.setItem('pp-own-worker', '1'); } catch (e) { return; }
+      sw.register('./sw.js', { scope: './' }).then(function () {
+        return new Promise(function (done) {
+          if (mine()) return done();
+          sw.addEventListener('controllerchange', function () { done(); }, { once: true });
+          setTimeout(done, 10000);
+        });
+      }).then(function () { if (mine()) location.reload(); }, function () { /* offline: the next visit tries again */ });
+    })();
+  </script>
   <link rel="stylesheet" href="../css/app.css">
   <link rel="stylesheet" href="../css/parent.css">
   <script type="module" src="../js/parent/main.js"></script>

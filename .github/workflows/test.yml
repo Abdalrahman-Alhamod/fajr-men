@@ -28,6 +28,9 @@ jobs:
       CHROME_BIN: google-chrome
     steps:
       - uses: actions/checkout@v4
+        with:
+          # the portal check serves an older release (git archive of its tag)
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -53,6 +56,9 @@ jobs:
 
       - name: Update flow check («يوجد تحديث» → one reload, data kept)
         run: node tests/update-check.mjs http://127.0.0.1:8765/
+
+      - name: Parent portal under an older app worker (a phone that ran 1.8 opens the 1.9+ portal)
+        run: node tests/portal-old-worker.mjs v1.8.1
 
       - name: Accessibility audit (names, targets, focus, both themes)
         run: ONLY=a11y node tests/e2e/verify-ui.mjs http://127.0.0.1:8765/ "$RUNNER_TEMP/verify-ui"
