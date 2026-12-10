@@ -54,7 +54,7 @@
 
 /**
  * App settings: one row `{key: 'app', ...}` in the IndexedDB store `settings` (repo.getSettings fills defaults).
- * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks, cardHalaqa,
+ * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks, cardHalaqaLine,
  * cardPunchMark, cardBack, cardBackMosque, shareTime, shareNames, waAllNames, syncServer, studentsSort, setupDismissed, cardsPrintedAt) never go into a backup file and survive a
  * replace-restore.
  * @typedef {object} Settings
@@ -76,7 +76,7 @@
  * @property {number} studentsPerImage           students per shared board/report image, 5–40 (shared; default 15)
  * @property {{whatsapp: string, telegram: string, facebook: string, phone: string}} socialLinks mosque contacts
  *   (shown on the mosque page whose QR the card back prints, cardBackMosque; '' when unset; shared)
- * @property {boolean} cardHalaqa                halaqa line on the printed cards (local; default false since 1.10.3)
+ * @property {boolean} cardHalaqaLine                halaqa line on the printed cards (local; default false; replaces `cardHalaqa` since 1.10.5)
  * @property {boolean} cardPunchMark             punch-hole guide on lanyard badges (local; default true)
  * @property {boolean} cardBack                  print the card back pages (local; default false): the mosque brand, the
  *   mosque page QR and, with sync, the portal line

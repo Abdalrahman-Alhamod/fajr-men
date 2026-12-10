@@ -9,6 +9,13 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.5] — 2026-12-10
+
+### Changed
+- **The card front as in 1.5 on every phone:** the halaqa line is off for everyone (the setting is now
+  `cardHalaqaLine`; a phone's stored «on» from before is dropped), so the side panel shows the larger logo, the mosque
+  name and «رجال الفجر». «إظهار الحلقة على البطاقة» in «خيارات الطباعة» turns it back on.
+
 ## [1.10.4] — 2026-12-10
 
 ### Changed

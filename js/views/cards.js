@@ -577,7 +577,7 @@ export async function render(root, params = {}) {
     link: null, // the `ids=…`/`sel=…` query the picked set came from (kept in the hash until the selection changes)
     selExpired: false, // a `?sel=` link whose list is gone (another tab, a closed tab)
     newOnly: !single && params.new === '1', // only the «جديدة» set
-    showHalaqa: settings.cardHalaqa === true, // off by default since 1.10.3: the panel says «رجال الفجر»
+    showHalaqa: settings.cardHalaqaLine === true, // off by default since 1.10.3: the panel says «رجال الفجر»
     punch: settings.cardPunchMark !== false,
     back: settings.cardBack === true,
     photoFilter: !single && ['none', 'with'].includes(params.photo) ? params.photo : 'all', // all | none (no photo) | with
@@ -759,7 +759,7 @@ export async function render(root, params = {}) {
   };
   const halaqaRow = optionRow('إظهار الحلقة على البطاقة', 'الطالب بلا حلقة لا يظهر له سطر حلقة أبداً', 'data-card-halaqa', state.showHalaqa, (v) => {
     state.showHalaqa = v;
-    saveSettings({ cardHalaqa: v }).catch(() => {});
+    saveSettings({ cardHalaqaLine: v }).catch(() => {});
     refresh();
   });
   const punchRow = optionRow('علامة ثقب الشريط', 'دليل صغير أعلى بطاقة التعليق لموضع ثقب الشريط', 'data-card-punch', state.punch, (v) => {

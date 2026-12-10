@@ -16,7 +16,7 @@ test('buildBackup shape and excludes device-local settings', () => {
   assert.deepEqual(Object.keys(b.settings).sort(), ['countryCode', 'hijriOffset', 'messageTemplates', 'mosqueLogo', 'mosqueName', 'photoDisplay', 'primaryCalendar', 'resetAt', 'socialLinks', 'studentsPerImage']);
   assert.deepEqual(b.settings.photoDisplay, { scan: true, cards: true, boards: true, lists: true });
   assert.equal(b.settings.studentsPerImage, 15);
-  assert.ok(!('cardLayout' in b.settings) && !('cardHalaqa' in b.settings) && !('cardPunchMark' in b.settings));
+  assert.ok(!('cardLayout' in b.settings) && !('cardHalaqaLine' in b.settings) && !('cardPunchMark' in b.settings));
   assert.equal(b.settings.countryCode, '');
   assert.deepEqual(b.settings.messageTemplates, {});
   assert.equal(b.settings.mosqueLogo, null);

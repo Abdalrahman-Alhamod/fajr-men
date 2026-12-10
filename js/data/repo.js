@@ -33,7 +33,7 @@ const DEFAULTS = Object.freeze({
   // QR cards page (device-local): print layout (new installs: the standard badge, portrait; a layout stored by an
   // older version moves to its new value once, see getSettings), crop marks, halaqa on the card, lanyard
   // punch-hole guide on badges.
-  cardLayout: DEFAULT_LAYOUT, cardCutMarks: true, cardHalaqa: false, cardPunchMark: true, cardBack: false,
+  cardLayout: DEFAULT_LAYOUT, cardCutMarks: true, cardHalaqaLine: false, cardPunchMark: true, cardBack: false,
   // the card back prints the QR of the mosque page (mosque/: the name and every link), on by default (device-local;
   // replaces the 1.9 `cardBackLink` choice, whose «بلا رمز» reads as off)
   cardBackMosque: true, shareTime: true, shareNames: 'full', waAllNames: false,
@@ -53,7 +53,7 @@ const DEFAULTS = Object.freeze({
   setupDismissed: false, cardsPrintedAt: null,
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'cardBackMosque', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort', 'setupDismissed', 'cardsPrintedAt'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqaLine', 'cardPunchMark', 'cardBack', 'cardBackMosque', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort', 'setupDismissed', 'cardsPrintedAt'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
 const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
 // Settings synced between the devices of a mosque, one `setting:<name>` record each (resetAt travels as `reset:`).
@@ -142,6 +142,7 @@ export function settingsOf(row) {
   s.studentsPerImage = cleanPerImage(s.studentsPerImage);
   s.socialLinks = cleanSocialLinks(s.socialLinks);
   delete s.cardParentQr; // the removed 1.9 pre-release setting
+  delete s.cardHalaqa; // before 1.10.5 (on by default): the halaqa line is now `cardHalaqaLine`, off until turned on
   // 1.9's «الرابط على ظهر البطاقة»: «بلا رمز» ('none') is the mosque page switch off; any link choice is on.
   if (!('cardBackMosque' in rest) && rest.cardBackLink === 'none') s.cardBackMosque = false;
   s.cardBackMosque = s.cardBackMosque !== false;

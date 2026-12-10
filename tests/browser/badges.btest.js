@@ -102,7 +102,7 @@ test('v1.0.0 database: new settings read with defaults, the remembered layout is
     assertEqual(s.photoDisplay, ALL_ON, 'photoDisplay default');
     assertEqual(s.studentsPerImage, 15, 'studentsPerImage default');
     // the old landscape layout '8' moves to wide-l, without the punch band it never had
-    assertEqual([s.cardLayout, s.cardHalaqa, s.cardPunchMark, s.deviceId], ['wide-l', false, false, 'v1-device']);
+    assertEqual([s.cardLayout, s.cardHalaqaLine, s.cardPunchMark, s.deviceId], ['wide-l', false, false, 'v1-device']);
     assertEqual((await repo.listStudents()).length, 6, 'students kept');
     // cards: the remembered landscape layout, then the badge layouts
     await view(root, renderCards);
@@ -167,7 +167,7 @@ test('badges: halaqa only when on and present (never «بدون حلقة»), pun
     await seed();
     await view(root, renderCards);
     assertEqual(root.querySelectorAll('.qr-card-halaqa').length, 0, 'off by default since 1.10.3: the panel says «رجال الفجر»');
-    await repo.saveSettings({ cardHalaqa: true });
+    await repo.saveSettings({ cardHalaqaLine: true });
     await view(root, renderCards);
     assert(root.querySelector('.card-sheet.layout-std-p'), 'standard badge is the default layout');
     const halaqaText = () => [...root.querySelectorAll('.qr-card-halaqa')].map((e) => e.textContent);
@@ -183,10 +183,10 @@ test('badges: halaqa only when on and present (never «بدون حلقة»), pun
     await tick(60);
     assertEqual(root.querySelectorAll('.badge-hole').length, 0, 'punch guide hidden');
     const s = await repo.getSettings();
-    assertEqual([s.cardHalaqa, s.cardPunchMark], [false, false]);
-    assert(!('cardHalaqa' in (await repo.exportBackup()).settings), 'device-local');
+    assertEqual([s.cardHalaqaLine, s.cardPunchMark], [false, false]);
+    assert(!('cardHalaqaLine' in (await repo.exportBackup()).settings), 'device-local');
     // landscape cards: no halaqa line for a student without one, even with the option on
-    await repo.saveSettings({ cardHalaqa: true, cardLayout: '8' });
+    await repo.saveSettings({ cardHalaqaLine: true, cardLayout: '8' });
     await view(root, renderCards);
     assertEqual(root.querySelectorAll('.qr-card-halaqa').length, 2);
     assert(!root.querySelector('.card-sheets').textContent.includes('بدون حلقة'));
