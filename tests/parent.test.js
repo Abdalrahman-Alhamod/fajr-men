@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { hkdfSync } from 'node:crypto';
+import { encodeStudentQr, parseStudentQr, cleanQrName } from '../js/core/qr-payload.js';
 import {
-  buildSnapshot, makeSnapshotContext, parentIds, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash, snapshotTag,
+  buildSnapshot, makeSnapshotContext, cardParentIds, parseCardQr, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash, snapshotTag,
 } from '../js/core/parent.js';
 
 const mk = (id, name, registeredOn = '2026-11-01') => ({ id, name, halaqa: 'النور', registeredOn, deleted: false });
 const rec = (s, d) => ({ id: `${s}_${d}`, studentId: s, date: d, time: '05:00', deleted: false });
 const settings = { mosqueName: 'مسجد التقوى', primaryCalendar: 'greg', hijriOffset: 0 };
-const KEY = Uint8Array.from({ length: 32 }, (_, i) => i);
 
 function fixture() {
   const students = [mk('A', 'أحمد'), mk('B', 'بلال'), mk('C', 'جابر')];
@@ -77,13 +78,52 @@ test('snapshot: the 12 KB cap drops the logo, a small logo stays', () => {
   assert.ok(new TextEncoder().encode(JSON.stringify(s)).length <= 12 * 1024);
 });
 
-test('golden vectors for pid and pkey (format is permanent)', async () => {
-  const r = await parentIds(KEY, 'student-1');
+test('cardParentIds: golden vectors (the format is permanent)', async () => {
+  const r = await cardParentIds('AB23CD', 'أحمد محمد');
   assert.deepEqual({ pid: r.pid, pkey: r.pkey }, GOLDEN);
   assert.equal(r.pkeyBytes.length, 16);
-  const other = await parentIds(KEY, 'student-2');
+  assert.equal(Buffer.from(r.pkeyBytes).toString('base64url'), r.pkey);
+  const other = await cardParentIds('AB23CE', 'أحمد محمد');
   assert.notEqual(other.pid, r.pid);
   assert.notEqual(other.pkey, r.pkey);
+});
+
+test('cardParentIds: HKDF-SHA256 over "fajr-parent-v2|id|cleanName", empty salt, info pid / key, 16 bytes each', async () => {
+  for (const [id, name] of [['AB23CD', 'أحمد محمد'], ['ZZ99ZZ', 'عبد الرحمن بن عبد الله آل سعود'], ['23456A', 'x|y']]) {
+    const r = await cardParentIds(id, name);
+    const material = Buffer.from(`fajr-parent-v2|${id}|${name}`, 'utf8');
+    const hk = (info) => Buffer.from(hkdfSync('sha256', material, Buffer.alloc(0), info, 16)).toString('base64url');
+    assert.equal(r.pid, hk('pid'), `${id} pid`);
+    assert.equal(r.pkey, hk('key'), `${id} pkey`);
+    assert.match(r.pid, /^[A-Za-z0-9_-]{22}$/);
+    assert.notEqual(r.pid, r.pkey);
+  }
+});
+
+test('cardParentIds: a rename gives a new pid and key', async () => {
+  const a = await cardParentIds('AB23CD', 'أحمد محمد');
+  const b = await cardParentIds('AB23CD', 'أحمد محمد علي');
+  assert.notEqual(b.pid, a.pid);
+  assert.notEqual(b.pkey, a.pkey);
+});
+
+test('cardParentIds: the raw student name and the name the door scanner reads from the printed card give the same ids', async () => {
+  const names = ['أحمد محمد', '  بلال\n سعيد\u200f ', 'خالد\t\tعمر', 'يوسف\u200b \u202bالحسن\u202c', 'a'.repeat(120), 'ع'.repeat(79) + ' ب',
+    'سعد\u0000\u007f', '\ufeffمحمد  بن  علي', 'x|y|z'];
+  for (const name of names) {
+    const scanned = parseStudentQr(encodeStudentQr({ id: 'AB23CD', name }));
+    assert.ok(scanned, JSON.stringify(name));
+    assert.equal(scanned.name, cleanQrName(name), 'the scanner cleans with cleanQrName');
+    assert.deepEqual(parseCardQr(encodeStudentQr({ id: 'AB23CD', name })), scanned, 'parseCardQr is the scanner decoder');
+    assert.equal(cleanQrName(scanned.name), scanned.name, `cleaning is idempotent: ${JSON.stringify(name)}`);
+    const fromApp = await cardParentIds('AB23CD', name);
+    const fromCard = await cardParentIds(scanned.id, scanned.name);
+    assert.deepEqual([fromCard.pid, fromCard.pkey], [fromApp.pid, fromApp.pkey], JSON.stringify(name));
+  }
+  // Whitespace changes the scanner does not see do not change the ids; a real change does.
+  assert.equal((await cardParentIds('AB23CD', ' أحمد   محمد ')).pid, (await cardParentIds('AB23CD', 'أحمد محمد')).pid);
+  assert.equal(parseCardQr('https://x.example/parent/'), null);
+  assert.equal(parseCardQr('FAJR1|bad|أحمد'), null);
 });
 
 test('URL round trip with and without the server', () => {
@@ -105,7 +145,7 @@ test('isParentUrl refuses everything else', () => {
 });
 
 test('encrypt/decrypt round trip; a wrong key or tampering throws', async () => {
-  const a = await parentIds(KEY, 'x'), b = await parentIds(KEY, 'y');
+  const a = await cardParentIds('AB23CD', 'x'), b = await cardParentIds('AB23CD', 'y');
   const obj = { name: 'محمد', n: [1, 2] };
   const c = await encryptSnapshot(a.pkey, obj);
   assert.match(c, /^[A-Za-z0-9_-]+$/);
@@ -127,7 +167,7 @@ test('snapshotHash is stable for equal snapshots and ignores the stamp', async (
 });
 
 test('snapshotTag: 22 base64url chars, HMAC of the content hash under the child key, equal for equal content', async () => {
-  const a = await parentIds(KEY, 'x'), b = await parentIds(KEY, 'y');
+  const a = await cardParentIds('AB23CD', 'x'), b = await cardParentIds('AB23CD', 'y');
   const h1 = await snapshotHash({ at: 1, name: 'محمد' });
   const h2 = await snapshotHash({ at: 2, name: 'محمد' });
   const t = await snapshotTag(a.pkeyBytes, h1);
@@ -140,7 +180,7 @@ test('snapshotTag: 22 base64url chars, HMAC of the content hash under the child 
   assert.equal(t, Buffer.from(mac.subarray(0, 16)).toString('base64url'));
 });
 
-const GOLDEN = { pid: '9LTdECb6FHwj_DXlMhZ2jA', pkey: 'qkA6OpJq_2E3gFPdzOjbmw' };
+const GOLDEN = { pid: 'acCcbb9qCp2BB4xQNTMWtQ', pkey: 'gvkJ-cCCmBgMnpgLP7vJqA' };
 
 test('snapshot: a huge tie on the honor board is trimmed to fit 12 KB, keeping the child row', () => {
   const many = Array.from({ length: 400 }, (_, i) => mk(`T${i}`, `طالب بإسم طويل جدا رقم ${i} `.repeat(3)));

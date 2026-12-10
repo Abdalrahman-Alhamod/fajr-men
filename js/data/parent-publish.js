@@ -1,4 +1,5 @@
-// The parent-page publisher (docs/specs/2026-12-09-parent-page-design.md): after a successful sync run, at most once
+// The parent-page publisher (docs/specs/2026-12-09-parent-page-design.md; ids from the card text since 1.9,
+// docs/specs/2026-12-10-parent-portal-design.md): after a successful sync run, at most once
 // every 30 minutes, every supervisor's device (role «رئيسي» main or «مشرف» member; a «ماسح» scanner skips, it holds
 // no student edits of its own) builds the snapshot of each live student (not deleted: the students of the app's honor
 // board, every one of them has a printable card), hashes it (core/parent snapshotHash, which ignores the `at` stamp)
@@ -20,7 +21,7 @@
 
 import * as repo from './repo.js';
 import * as api from './sync-api.js';
-import { buildSnapshot, makeSnapshotContext, parentIds, encryptSnapshot, snapshotHash, snapshotTag } from '../core/parent.js';
+import { buildSnapshot, makeSnapshotContext, cardParentIds, encryptSnapshot, snapshotHash, snapshotTag } from '../core/parent.js';
 import { todayYmd } from '../core/dates.js';
 
 /** Least time between two publisher runs on one device. */
@@ -90,7 +91,7 @@ async function publish(o) {
     if (i && i % YIELD_EVERY === 0) await new Promise((r) => setTimeout(r, 0));
     const student = students[i];
     const snap = buildSnapshot({ student, now: t }, ctx);
-    const [hash, ids] = await Promise.all([snapshotHash(snap), parentIds(state.dataKey, student.id)]);
+    const [hash, ids] = await Promise.all([snapshotHash(snap), cardParentIds(student.id, student.name)]);
     live[ids.pid] = old[ids.pid];
     if (old[ids.pid] !== hash) changed.push({ pid: ids.pid, pkey: ids.pkeyBytes, hash, snap });
   }

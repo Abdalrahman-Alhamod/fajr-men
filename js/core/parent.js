@@ -1,6 +1,7 @@
-// Parent page core: the read-only snapshot of one child, its scoped ids/keys, the QR link and its encryption.
-// Pure (Web Crypto only), shared by the app (publisher, card back, scanner) and parent.html.
-import { b64urlEncode, b64urlDecode, importKeys, sha256Hex } from './sync-crypto.js';
+// Parent portal core: the read-only snapshot of one child, its ids/key derived from the child's card text, and its
+// encryption. Pure (Web Crypto only), shared by the app (publisher) and the parent portal (parent/).
+import { b64urlEncode, b64urlDecode, sha256Hex } from './sync-crypto.js';
+import { parseStudentQr, cleanQrName } from './qr-payload.js';
 import { sessionDays, presenceIndex, studentStats, dayStatus } from './attendance.js';
 import { topAttendees } from './honor.js';
 import { monthOf, monthRange, shiftMonth, monthLabel, datesInRange } from './dates.js';
@@ -108,29 +109,34 @@ export function buildSnapshot({ student, students, records, settings, today, now
   return snap;
 }
 
-const keyCache = new WeakMap();
-function groupKeys(dataKey) {
-  let p = keyCache.get(dataKey);
-  if (!p) { p = importKeys(dataKey); keyCache.set(dataKey, p); }
-  return p;
+/** Prefix of the card key material (a new prefix would give every child new ids). */
+const CARD_MATERIAL = 'fajr-parent-v2|';
+
+/**
+ * Server id and AES-128 key of one child's snapshot, from the text of the child's card QR alone (`FAJR1|<id>|<name>`):
+ * HKDF-SHA256 over the UTF-8 of `'fajr-parent-v2|' + id + '|' + cleanName`, empty salt, info 'pid' and info 'key',
+ * 16 bytes each. `cleanName` is the name exactly as the door scanner reads it from the printed card (cleanQrName), so
+ * the publisher (raw student name) and the portal (name scanned from the card) get the same ids. The name is in it on
+ * purpose: the 6-character id alone could be enumerated against the public GET. A rename gives new ids.
+ * @param {string} id the student id
+ * @param {string} name the student name (raw or already cleaned: cleaning is idempotent)
+ * @returns {Promise<{pid: string, pkey: string, pkeyBytes: Uint8Array}>} pid / pkey are base64url (22 chars)
+ */
+export async function cardParentIds(id, name) {
+  const subtle = globalThis.crypto.subtle;
+  const material = enc.encode(`${CARD_MATERIAL}${id}|${cleanQrName(String(name ?? ''))}`);
+  const base = await subtle.importKey('raw', material, 'HKDF', false, ['deriveBits']);
+  const derive = async (info) => new Uint8Array(await subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: enc.encode(info) }, base, 128));
+  const [pidBytes, pkeyBytes] = await Promise.all([derive('pid'), derive('key')]);
+  return { pid: b64urlEncode(pidBytes), pkey: b64urlEncode(pkeyBytes), pkeyBytes };
 }
 
 /**
- * Server id and AES-128 key of one student's parent page, from the group's raw 32-byte data key.
- * @param {Uint8Array} dataKey
- * @param {string} studentId
- * @returns {Promise<{pid: string, pkey: string, pkeyBytes: Uint8Array}>} pid / pkey are base64url
+ * The student card QR text (`FAJR1|<id>|<name>`) as the door scanner reads it: `{id, name}` with the cleaned name,
+ * or null for anything else.
  */
-export async function parentIds(dataKey, studentId) {
-  const subtle = globalThis.crypto.subtle;
-  const { hmac } = await groupKeys(dataKey);
-  const sig = new Uint8Array(await subtle.sign('HMAC', hmac, enc.encode(`parent:${studentId}`)));
-  const base = await subtle.importKey('raw', dataKey, 'HKDF', false, ['deriveBits']);
-  const bits = await subtle.deriveBits(
-    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: enc.encode(`fajr-parent ${studentId}`) }, base, 128);
-  const pkeyBytes = new Uint8Array(bits);
-  return { pid: b64urlEncode(sig.subarray(0, 16)), pkey: b64urlEncode(pkeyBytes), pkeyBytes };
-}
+export const parseCardQr = parseStudentQr;
 
 /**
  * QR text of a parent page. Pass `serverUrl` only when the group's server is not the default one.

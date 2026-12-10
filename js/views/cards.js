@@ -25,7 +25,7 @@ import { logoUrl, plateClass, APP_NAME } from '../ui/brand.js';
 import { listStudents, getStudent, getSettings, saveSettings, getSyncState } from '../data/repo.js';
 import { filterStudents } from '../core/search.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
-import { parentIds, parentUrl } from '../core/parent.js';
+import { cardParentIds, parentUrl } from '../core/parent.js';
 import { DEFAULT_SYNC_SERVER } from '../core/sync-code.js';
 import { countLabel, toArabicDigits, toLatinDigits } from '../core/format.js';
 import { newCardStudents, nextPrintedAt, parseIdList, readSelection, tabStore } from '../core/cards-new.js';
@@ -375,7 +375,7 @@ export function appSite() {
 }
 
 /**
- * The parent-page QR (SVG) of each student, from the group's data key (core/parent parentIds): the same on every
+ * The parent-page QR (SVG) of each student (core/parent cardParentIds): the same on every
  * device of the group. The server goes in the link only when it is not the default one.
  * @param {import('../types.js').Student[]} students
  * @param {{dataKey: Uint8Array, server?: string}} sync the sync state
@@ -387,7 +387,7 @@ export async function parentSvgsFor(students, sync, cache = new Map()) {
   const server = sync.server && norm(sync.server) !== norm(DEFAULT_SYNC_SERVER) ? sync.server : undefined;
   const site = appSite();
   await Promise.all(students.filter((s) => !cache.has(s.id)).map(async (s) => {
-    const { pid, pkey } = await parentIds(sync.dataKey, s.id);
+    const { pid, pkey } = await cardParentIds(s.id, s.name);
     cache.set(s.id, qrSvg(parentUrl(site, pid, pkey, server), 4));
   }));
   return cache;
@@ -607,7 +607,9 @@ export async function render(root, params = {}) {
   const backEntries = socialEntries(settings.socialLinks, settings.countryCode);
   const backSvgs = backEntries.map((e) => qrSvg(e.url, 4));
   const syncState = await getSyncState().catch(() => null);
-  const canParent = !!syncState?.dataKey;
+  // TODO(1.9 card back): the per-student parent QR is gone (parents use the portal); the back is rebuilt with the
+  // portal line and one mosque QR. Until then no parent QR is printed and its option stays hidden.
+  const canParent = false;
   const parentOn = () => canParent && state.parentQr;
   const parentCache = new Map(); // id → the student's parent QR (SVG)
 

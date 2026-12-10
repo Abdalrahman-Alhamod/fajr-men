@@ -20,7 +20,7 @@ export const MAX_QR_NAME = 80;
  * @param {string} raw
  * @returns {string}
  */
-function cleanQrName(raw) {
+export function cleanQrName(raw) {
   const s = raw
     .replace(/\s+/g, ' ')
     .replace(/[\u0000-\u001f\u007f\u200b-\u202e\u2066-\u2069]/g, '')

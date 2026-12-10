@@ -12,7 +12,7 @@ import { render as renderQuickPhotos } from '../../js/views/quick-photos.js';
 import { render as renderSetup } from '../../js/views/setup.js';
 import { syncPanel, _setSyncApi, TEXT } from '../../js/views/settings-sync.js';
 import { handleScanText, _resetScanGate, describeScan, UNKNOWN_CARD_TEXT, PARENT_CODE_TEXT, render as renderScan } from '../../js/views/scan.js';
-import { parentIds, parentUrl } from '../../js/core/parent.js';
+import { cardParentIds, parentUrl } from '../../js/core/parent.js';
 import { setSyncRole, isScanner, setResolveGate, SCANNER_ONLY_TEXT } from '../../js/ui/sync-gate.js';
 import { resolveDuplicates } from '../../js/ui/duplicates.js';
 import { takeCleanups } from '../../js/ui/shell.js';
@@ -137,7 +137,7 @@ test('roles (scan): a parent QR (card back) records nothing and creates no stub 
       if (role) { await repo.setSyncState(stored({ ...MAIN, role })); setSyncRole(role); }
       await renderScan(root, {});
       const before = await repo.listOutbox();
-      const { pid, pkey } = await parentIds(KEY, known.id);
+      const { pid, pkey } = await cardParentIds(known.id, known.name);
       const t0 = Date.now();
       const urls = [
         parentUrl('https://abdalrahman-alhamod.github.io/fajr-men/', pid, pkey),
