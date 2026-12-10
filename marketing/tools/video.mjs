@@ -604,12 +604,14 @@ VIDEOS['05'] = {
     } },
     4: { prep: async (b) => goRoute(b, '#/settings?tab=cards&focus=social'),
       app: async (c) => {
-        await c.at(1.5); await c.glide(260, 2400);
+        await c.at(1.5); await c.glide(260, 2400); // the mosque links …
+        await c.at(5); await c.scroll('[data-field="card-back-link"]', { offset: 300, wait: 900 }).catch(() => {}); // … and «الرابط على ظهر البطاقة»
         await c.at(8); await c.b.evaluate(`location.hash = '#/cards'; true`);
         await c.waitFor(`!!document.querySelector('#view .sheet-frame')`, 6000);
         await c.at(11); if (await c.has('details.cards-options-box:not([open]) summary')) await c.tap('details.cards-options-box summary');
         await c.at(13.5); await c.tap({ sel: 'label', text: 'طباعة الوجه الخلفي' });
-        await c.at(16.5); await c.scroll('#view .sheet-frame', { offset: 76, wait: 900 });
+        // the back sheet (1.9: one shared back), else the first sheet
+        await c.at(16.5); await c.scroll((await c.has('#view .is-back-frame')) ? '#view .is-back-frame' : '#view .sheet-frame', { offset: 76, wait: 900 });
       } },
     5: { card: true }, // the browser's print dialog: A4, 100%, no headers, both sides
     6: { card: true }, // real footage: scanning a printed card, cutting, the holder
