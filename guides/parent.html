@@ -24,6 +24,7 @@
     .portal-link p { margin: 0 0 4px; }
     .portal-link > div { min-width: 0; }
     .portal-link .ltr { overflow-wrap: anywhere; font-weight: 700; }
+    @media screen and (max-width: 440px) { .portal-link { flex-direction: column; text-align: center; } }
     .parent-shots { display: flex; flex-wrap: wrap; gap: 18px; justify-content: center; align-items: flex-start; margin: 16px 0 4px; }
     .parent-shots figure { margin: 0; text-align: center; }
     .parent-shots .page-shot img { width: 150px; height: auto; aspect-ratio: 1170 / 1700; object-fit: cover; object-position: top; border-radius: 14px; border: 1px solid var(--border); }
