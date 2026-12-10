@@ -101,7 +101,7 @@
 /* kit */
 .kit-page { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: clamp(20px, 4vw, 40px); box-shadow: var(--shadow); margin-bottom: 28px; }
 .kit-label { color: var(--muted); font-size: .9rem; margin-bottom: 14px; }
-.kit-top { display: flex; justify-content: space-between; gap: 16px; align-items: center; margin-bottom: 18px; }
+.kit-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; align-items: center; margin-bottom: 18px; }
 .kit-top .brandline { display: flex; gap: 12px; align-items: center; }
 .kit-top img { width: 56px; height: 56px; border-radius: 14px; }
 .logo-slot { width: 120px; height: 64px; border: 2px dashed var(--border); border-radius: 12px; display: grid; place-items: center; color: var(--muted); font-size: .85rem; text-align: center; padding: 4px; }
@@ -117,6 +117,9 @@
 .kit-bottom { display: flex; gap: 18px; align-items: center; border-top: 1px solid var(--border); padding-top: 16px; margin-top: 12px; }
 .kit-bottom .qr { width: 120px; height: 120px; flex: none; background: #FFFFFF; padding: 4px; border-radius: 8px; }
 .kit-bottom p { margin: 0 0 4px; }
+.kit-bottom > div { min-width: 0; }
+.table-scroll { overflow-x: auto; } /* the template table scrolls sideways on the narrowest phones */
+.kit-bottom .ltr { overflow-wrap: anywhere; } /* the long links must not widen the page on a phone */
 .small-print { font-size: .82rem; color: var(--muted); margin-top: 10px; }
 
 .poster { text-align: center; background: var(--g-sky); color: #FFFFFF; border: 0; position: relative; overflow: hidden; }

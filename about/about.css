@@ -199,7 +199,8 @@ small, .muted { color: var(--muted); }
 .hero-phone { justify-self: center; align-self: end; }
 
 .phone {
-  width: min(280px, 72vw); aspect-ratio: 360 / 780; position: relative;
+  /* content-box: the 360/780 ratio is the screen inside the 12px bezel, so the 360×778 clip fills it uncropped */
+  box-sizing: content-box; width: min(256px, calc(72vw - 24px)); aspect-ratio: 360 / 780; position: relative;
   border-radius: 40px 40px 0 0; padding: 12px 12px 0; background: #081426;
   box-shadow: 0 0 0 2px rgb(255 255 255 / .08), 0 30px 60px rgb(0 0 0 / .45);
 }

@@ -144,6 +144,7 @@ After regenerating the marketing images (`all.mjs`), refresh the site in three c
 node marketing/tools/site-images.mjs     # images → about/img, guides/img (WebP); template xlsx; app QR; version stamp
 node marketing/tools/print-guides.mjs    # guides → marketing/print/{mosque,scanner,parent,kit,mosque-kit}.pdf
 node marketing/tools/check-site.mjs      # every local link, image and anchor resolves; <img> sizes and alt
+node marketing/tools/site-layout.mjs     # every site page at 320/360/390 px: nothing spills past the screen edge → SITE:PASS
 ```
 
 | Script | Output | Notes |
@@ -151,6 +152,7 @@ node marketing/tools/check-site.mjs      # every local link, image and anchor re
 | `site-images.mjs` | `about/img/`: `og.png`, `scan-demo.mp4` + poster `scan-demo.webp`, the four «يوم في البرنامج» screens. `guides/img/`: `{name}-{light,dark}.webp` by the `shots.mjs` names, `cards-sheet-{front,back}.webp`, `card-back.webp` (one card cut from the back sheet), `app-qr.svg`. `guides/files/students-template.xlsx` | ImageMagick + ffmpeg. The template and QR are built with the app's own code (`js/ui/excel.js`, `js/ui/qr.js`); the version comes from `js/version.js` and is written into every `[data-app-version]` and the JSON-LD. `--root <checkout>` takes those from another checkout. Screens not generated yet are listed as «pending»: their slots stay hidden (the `<img>` hides its figure on error) until a later run |
 | `print-guides.mjs` | `marketing/print/*.pdf` | Chromium `printToPDF` with each page's CSS `@page` (A4; the parent sheet A5). `mosque-kit.pdf` joins the kit in the order its intro lists (poppler `pdfseparate`/`pdfunite`). Static server on **8791**, DevTools on **9791** (`--base`, `--cdp-port`) |
 | `check-site.mjs` | report | offline; external links are listed, not fetched; the site's own absolute URLs (canonical, `og:image`) are checked as files |
+| `site-layout.mjs` | report | needs a static server on the checkout root (default `http://127.0.0.1:8765/`) and Chromium; run it after every change to `about/`, `guides/` or `privacy.html` |
 
 **For the owner:** the one-minute video and the Facebook / WhatsApp channel links go in the `SITE` object at the top
 of `about/index.html` (marked `TODO(owner)`). An empty value hides its button or link.
