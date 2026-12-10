@@ -1220,7 +1220,7 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 /* ---------- view: QR cards (real-size A4 sheets: scaled preview on screen, exact mm in print) ----------
    Sheets are 210×297 mm with cards absolutely placed at the mm slots of js/core/card-layouts.js; the screen
    scales each sheet into a .sheet-frame (--k set by the view). Cards always use print colours. */
-.cards-toolbar { display: grid; gap: 16px; }
+.cards-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .cards-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px 14px; align-items: center; }
 .cards-icon { display: grid; place-items: center; inline-size: 48px; block-size: 48px; border-radius: 14px; background: var(--g-sky); color: var(--c-gold); box-shadow: 0 6px 16px -8px rgba(240, 138, 107, .7); }
 .cards-head-text { min-width: 0; display: grid; gap: 2px; }
@@ -1228,7 +1228,7 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .cards-sub { font-size: .9375rem; font-weight: 600; color: var(--c-accent); }
 .cards-back { grid-column: 1 / -1; justify-self: start; }
 .is-single-page .cards-actions { grid-template-columns: minmax(0, 1fr); }
-.cards-controls { display: grid; gap: 14px; }
+.cards-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 /* size picker: the recommended size, its orientation, then «مقاسات أخرى» (a grid of choices + the custom size) */
 .cards-sizes { display: grid; gap: 8px; }
 .cards-sizes [hidden] { display: none; }
