@@ -18,7 +18,8 @@ All notable changes to «رجال الفجر» are documented here. The format f
 - **Print only what changed.** The cards screen has «الجديدة منذ آخر طباعة (ن)»: students added, or whose photo changed,
   since the last print (a name or halaqa edit alone does not count). The phone remembers when you last printed or saved
   the cards as ZIP; a cancelled ZIP, an empty print and a half-drawn preview are not counted, and printing one student
-  or one halaqa leaves the other new students new. «تم» in «تجهيز البرنامج» empties «الجديدة» too. A phone that has not
+  or one halaqa leaves the other new students new. In Chrome and the installed app a cancelled print dialog still counts
+  as a print. «تم» in «تجهيز البرنامج» empties «الجديدة» too. A phone that has not
   printed yet (new, or upgraded) shows every student as new until the first print, ZIP or «تم».
 - **«طباعة بطاقته»** after adding a student, next to the existing «طباعة بطاقاتهم» after an import: they stay until used or
   until you leave the page, and open only those cards. The end of «إضافة الصور بسرعة» prints only the students

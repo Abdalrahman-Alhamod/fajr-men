@@ -7,7 +7,7 @@
 يحتاج التشغيل خادماً يقدّم المستودع، وChromium، و`pdftoppm`؛ غيابه يُفشل التشغيل إلا مع `SKIP_PDF=1`:
 
 ```
-node tests/e2e/verify-ui.mjs [http://127.0.0.1:8765/] [outDir]   # ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,tools,roles,parent لتشغيل جزء
+node tests/e2e/verify-ui.mjs [http://127.0.0.1:8765/] [outDir]   # ONLY=sweep,flows,qr,logo,wa,a11y,setup,matrix,backdate,pages,import,tools,roles,parent لتشغيل جزء
 # MATRIX=calendars,boundaries,shapes,cards,layout لتشغيل جزء من مرحلة matrix
 ```
 

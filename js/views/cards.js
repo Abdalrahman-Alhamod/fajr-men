@@ -899,7 +899,8 @@ export async function render(root, params = {}) {
     h('span', null, 'للطباعة أو الحفظ PDF: اختر ورق A4 والمقياس ١٠٠٪ (الحجم الفعلي)، وألغِ «الرؤوس والتذييلات». ',
       h('span', { class: 'cards-tip-extra' }, 'قصّ على علامات القص، وتأكد بعد الطباعة أن جوال الماسح يقرأ الرمز.')));
   // The set-once options in one box: open until cards were printed on this device, then one summary line.
-  const optionsSummary = h('summary', { class: 'cards-options-summary' });
+  const optionsText = h('span', { class: 'cards-options-text' });
+  const optionsSummary = h('summary', { class: 'cards-options-summary' }, optionsText);
   const optionsBox = h('details', { class: 'cards-options-box' }, optionsSummary,
     h('div', { class: 'cards-options-body' }, layoutField,
       h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, parentRow, localNote, backNote, cutsRow)));
@@ -910,7 +911,7 @@ export async function render(root, params = {}) {
     const size = L.kind === 'sticker' ? 'ملصقات' : L.preset === 'custom' ? 'مقاس مخصص' : L.label.replace(/\s*\(.*\)\s*$/, '');
     const parts = [size, L.kind === 'badge' && L.preset !== 'custom' ? (L.orient === 'l' ? 'أفقي' : 'عمودي') : null,
       state.cuts ? 'علامات القص' : null, backsOn ? 'الوجه الخلفي' : null].filter(Boolean);
-    optionsSummary.textContent = `خيارات الطباعة: ${parts.join(' · ')}`;
+    optionsText.textContent = optionsSummary.title = `خيارات الطباعة: ${parts.join(' · ')}`;
   }
   const backLink = single ? h('a', { href: '#/cards', class: 'btn btn-sm btn-ghost cards-back' }, icon('back', 18), 'كل البطاقات') : null;
 
@@ -1029,7 +1030,7 @@ export async function render(root, params = {}) {
           : state.photoFilter === 'none' ? 'لكل الطلاب هنا صور' : state.photoFilter === 'with' ? 'لا يوجد طلاب بصور هنا' : 'لا يوجد طلاب في هذه الحلقة',
         text: state.selExpired && all.length ? 'رابط الاختيار يعمل في النافذة التي فُتح منها فقط. اختر الطلاب من جديد، أو اعرض كل البطاقات.' : undefined,
         action: !all.length ? (isScanner() ? syncLink() : h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'))
-          : state.picked ? h('button', { type: 'button', class: 'btn', onClick: () => { state.picked = null; dropLink(); refresh(); } }, 'إلغاء الاختيار')
+          : state.picked ? h('button', { type: 'button', class: 'btn', onClick: () => { state.picked = null; dropLink(); refresh(); } }, state.selExpired ? 'كل البطاقات' : 'إلغاء الاختيار')
             : h('a', { href: '#/cards', class: 'btn' }, 'كل البطاقات'),
       })));
       return;

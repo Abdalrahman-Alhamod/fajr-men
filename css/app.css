@@ -1257,7 +1257,8 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .cards-options-box { border-radius: var(--r-control); border: 1px solid var(--c-border); background: var(--c-surface); }
 .cards-options-summary { display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 8px 14px; font-weight: 600; font-size: .9375rem; cursor: pointer; list-style: none; border-radius: var(--r-control); }
 .cards-options-summary::-webkit-details-marker { display: none; }
-.cards-options-summary::after { content: ''; flex: none; margin-inline-start: auto; inline-size: 8px; block-size: 8px; border-inline-end: 2px solid var(--c-muted); border-block-end: 2px solid var(--c-muted); transform: rotate(45deg); transition: transform var(--dur) var(--ease); }
+.cards-options-text { flex: 1 1 auto; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cards-options-summary::after { content: ''; flex: none; margin-inline-start: auto; inline-size: 8px; block-size: 8px; border-right: 2px solid var(--c-muted); border-bottom: 2px solid var(--c-muted); transform: rotate(45deg); transition: transform var(--dur) var(--ease); }
 .cards-options-box[open] > .cards-options-summary::after { transform: rotate(-135deg); }
 .cards-options-summary:focus-visible { outline: 2px solid var(--c-gold); outline-offset: 2px; }
 .cards-options-body { display: grid; gap: 14px; padding: 4px 12px 12px; }

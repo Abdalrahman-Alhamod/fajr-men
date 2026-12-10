@@ -48,7 +48,7 @@ const DEFAULTS = Object.freeze({
   // Order of the students list: name | added | edited | most | least (device-local; unknown reads as name).
   studentsSort: 'name',
   // «تجهيز البرنامج» (device-local): the setup list was hidden (no first-run landing), and when the cards were last
-  // printed (1.7.0: the «تم» on the list).
+  // printed (the «تم» on the list since 1.7.0; a print and a ZIP also write it since 1.8.0).
   setupDismissed: false, cardsPrintedAt: null,
 });
 // Device-local settings kept on "replace" import (never written to backup files).
