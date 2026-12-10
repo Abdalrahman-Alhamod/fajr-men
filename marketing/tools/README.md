@@ -19,7 +19,8 @@ point `--root` at that checkout, or serve it yourself and pass `--base`.
   in `--root` and stop it at the end; if you already serve the app there, they use your server. Each Chromium run
   uses a fresh temporary profile and is closed (and the profile deleted) at the end.
 - Demo data comes from the app's `?seed=1`, which only works on `localhost`/`127.0.0.1`.
-- Nothing goes to the internet: the fake sync group and the parent page's snapshot are answered inside the browser.
+- Nothing goes to the internet: the fake sync group (on the default sync server's address) and the portal's snapshots
+  are answered inside the browser (`lib/portal.mjs`).
 
 ## The scripts
 
@@ -40,9 +41,10 @@ calendars are full (the demo data is built relative to the app's today). `--cloc
 
 `scan` (a real scan, see below), `today`, `honor-participants`, `honor-top`, `student` (Hijri calendar), `cards`,
 `share` (the «مشاركة» dialog of today's report), `import` (preview of a generated demo xlsx), `cards-sheets` (the A4
-front and back; with a fake sync group, so from 1.6 the backs carry the parent-page QR), `parent` (parent.html, 1.6+,
-with an encrypted snapshot of a demo student built by the app's own `js/core/parent.js` and served from inside the
-browser), `desktop-honor`.
+front and back; with a fake sync group, so from 1.9 the back has the chosen mosque QR and «تابع حضور ابنك: بوابة
+الأهل»), `portal` and `parent` («بوابة الأهل», 1.9+: the home with two saved children, and one child's page; the
+snapshots are built and encrypted by the app's own `js/core/parent.js` from the card text and answered from inside the
+browser), `settings-portal` (Settings → «المزامنة» → «بوابة الأهل»), `desktop-honor`.
 
 Daily-first UX (1.7/1.8), each skipped when the served app does not have it: `setup` (`setup-empty`, `setup-half`,
 `setup-done`), `scanner` (a «ماسح» phone: `scanner-today` with the 3-tab nav), `today-more` (the «المزيد» row),
@@ -70,8 +72,11 @@ and «آخر المسجَّلين» are the real result. No app code is changed 
   (plain HTML/CSS with the app's font from `fonts/`, rendered from `file://`).
 - Colours and logos: `marketing/brand/` (values from `css/app.css`).
 
-The parent QR on the printed backs in `cards-sheet-back.png` points at the local server used for the run (as the app
-does on a local copy); it is a picture of the layout, not a working link.
+**The live portal link.** The app derives the portal's link from where it runs, so on a local server Settings and
+the card back would show `127.0.0.1…/parent/`. The shots and videos answer `js/core/parent.js` with `portalUrl()` set
+to the public site (`https://abdalrahman-alhamod.github.io/fajr-men/parent/`), and the fake sync group sits on the
+default sync server's address, so the link has no `#s=` (`lib/portal.mjs`; it stops with a clear error if that code
+moves). Nothing is sent to that server: its requests are answered or failed inside the browser.
 
 ## Videos (`video.mjs`)
 
@@ -114,11 +119,16 @@ How it works:
   and are skipped. A row that needs a screen the served version lacks (e.g. 1.8 «أدوات» on 1.7) makes the video
   skip with the reason.
 - A row whose actions take longer than its time span is cut at the end of the span (logged with `!`).
-- **Coverage.** Driven now (rendered from 1.8.1): 01 (overview), 03 (zero to first Fajr: the 1.7 «تجهيز البرنامج»
-  flow; the print dialog and real-footage rows are text cards), 04 (Excel import), 05 (printing, with «أدوات» and
-  «طباعة الجديدة»; the print dialog and cutting rows are text cards), 06 (scan at the door), 07 (today report and
-  honor board to WhatsApp), 09 (parent page), 10 (backup/restore; the «second phone» is the same app restoring the
-  file it just made; the share sheet is a text card). Phone-only, skipped: 02 (install), 08 (two phones, sync).
+- **Coverage.** Driven now (rendered from 1.8.1; 01, 05 and 09 from 1.9.0): 01 (overview; its parent scene is the
+  child's page in the portal), 03 (zero to first Fajr: the 1.7 «تجهيز البرنامج» flow; the print dialog and
+  real-footage rows are text cards), 04 (Excel import), 05 (printing, with «أدوات», the 1.9 card back and «طباعة
+  الجديدة»; the print dialog and cutting rows are text cards), 06 (scan at the door), 07 (today report and honor
+  board to WhatsApp), 09 (the parent portal: «إضافة ابن», the demo card read by the portal's own camera, the child's
+  page, back to the list), 10 (backup/restore; the «second phone» is the same app restoring the file it just made;
+  the share sheet is a text card). Phone-only, skipped: 02 (install), 08 (two phones, sync).
+- The portal's camera in video 09 is the same fake camera (`portalFeed`: one card on a 640 px feed, the size the
+  portal decodes). When the camera closes, the headless screencast sends no frame until the page scrolls, so the shot
+  nudges the page by 3 px and back after the scan.
 - Slow by design: about 3–4 min per 60 s video (recording in real time, then two encodes). Not part of `all.mjs`.
 
 ### What the owner adds
@@ -149,7 +159,7 @@ node marketing/tools/site-layout.mjs     # every site page at 320/360/390 px: no
 
 | Script | Output | Notes |
 |---|---|---|
-| `site-images.mjs` | `about/img/`: `og.png`, `scan-demo.mp4` + poster `scan-demo.webp`, the four «يوم في البرنامج» screens. `guides/img/`: `{name}-{light,dark}.webp` by the `shots.mjs` names, `cards-sheet-{front,back}.webp`, `card-back.webp` (one card cut from the back sheet), `app-qr.svg`. `guides/files/students-template.xlsx` | ImageMagick + ffmpeg. The template and QR are built with the app's own code (`js/ui/excel.js`, `js/ui/qr.js`); the version comes from `js/version.js` and is written into every `[data-app-version]` and the JSON-LD. `--root <checkout>` takes those from another checkout. Screens not generated yet are listed as «pending»: their slots stay hidden (the `<img>` hides its figure on error) until a later run |
+| `site-images.mjs` | `about/img/`: `og.png`, `scan-demo.mp4` + poster `scan-demo.webp`, the «يوم في البرنامج» screens and the portal. `guides/img/`: `{name}-{light,dark}.webp` by the `shots.mjs` names, `cards-sheet-{front,back}.webp`, `card-back.webp` (one card cut from the back sheet), `app-qr.svg`, `portal-qr.svg` (the portal link, for the parent guide and the kit poster). `guides/files/students-template.xlsx` | ImageMagick + ffmpeg. The template and QR are built with the app's own code (`js/ui/excel.js`, `js/ui/qr.js`); the version comes from `js/version.js` and is written into every `[data-app-version]` and the JSON-LD. `--root <checkout>` takes those from another checkout. Screens not generated yet are listed as «pending»: their slots stay hidden (the `<img>` hides its figure on error) until a later run |
 | `print-guides.mjs` | `marketing/print/*.pdf` | Chromium `printToPDF` with each page's CSS `@page` (A4; the parent sheet A5). `mosque-kit.pdf` joins the kit in the order its intro lists (poppler `pdfseparate`/`pdfunite`). Static server on **8791**, DevTools on **9791** (`--base`, `--cdp-port`) |
 | `check-site.mjs` | report | offline; external links are listed, not fetched; the site's own absolute URLs (canonical, `og:image`) are checked as files |
 | `site-layout.mjs` | report | needs a static server on the checkout root (default `http://127.0.0.1:8765/`) and Chromium; run it after every change to `about/`, `guides/` or `privacy.html` |

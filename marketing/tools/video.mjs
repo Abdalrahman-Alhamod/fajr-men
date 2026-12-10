@@ -32,6 +32,7 @@ import { pathToFileURL } from 'node:url';
 import { options, ensureServer, launch, fakeClock, demoDay, sleep, injectCss, CLEAN_CSS, MKT } from './lib/browser.mjs';
 import { CARD_PNG_JS, FOREIGN_QR_PNG_JS, buildCameraTimeline, writeB64 } from './lib/camera.mjs';
 import { renderer, pixel } from './lib/render.mjs';
+import { liveLinks, KIDS_JS, SAVE_KIDS_JS } from './lib/portal.mjs';
 
 const opt = options();
 const OUT = join(MKT, 'assets', 'video');
@@ -92,6 +93,10 @@ const TOUCH_CSS = `
 async function session({ seed = true, hash = '#/today', prep = null, flags = [], dark = false } = {}) {
   const b = await launch({ chrome: opt.chrome, port: opt.cdpPort, flags });
   try {
+    // the default sync server and the portal's snapshots are answered inside the browser (lib/portal.mjs)
+    const live = await liveLinks(b, opt.root);
+    b.server = live.server;
+    b.serve = live.serve;
     await fakeClock(b, opt.clock, demoDay(opt.date));
     await b.viewport(PHONE.w, PHONE.h, { scale: PHONE.scale, dark });
     await b.goto(opt.base + (seed ? '?seed=1' : '') + hash);
@@ -185,37 +190,52 @@ function actions(b, t0) {
         box.scrollTop = y0 + ${px} * e; if (k < 1) requestAnimationFrame(f); else res(true); }; requestAnimationFrame(f); })`);
   }
   const waitFor = (expr, ms) => b.waitFor(expr, ms);
-  return { b, at, tap, type, scroll, glide, has, waitFor, sleep, find };
+  /** A fresh screencast frame (as recorder().poke: a static page sends none). */
+  const poke = () => b.evaluate(`(() => { let e = document.getElementById('mkt-poke'); if (!e) { e = document.createElement('div'); e.id = 'mkt-poke';
+    e.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:.01;pointer-events:none;z-index:2147483646'; document.documentElement.append(e); }
+    e.style.transform = e.style.transform ? '' : 'translateX(1px)'; return true; })()`).catch(() => {});
+  return { b, at, tap, type, scroll, glide, has, waitFor, sleep, find, poke };
 }
 
 // ---------------------------------------------------------------- shared scene pieces ----------------------------
 const nav = (id) => `#nav-items .nav-item[data-nav="${id}"]`;
 const bannerIs = (cls) => `document.querySelector('.scan-banner')?.classList.contains('${cls}')`;
-// The parent page snapshot (same technique as shots.mjs: built and encrypted with the app's own js/core/parent.js,
-// served from inside the browser at <origin>/__parent/…; nothing leaves the machine).
-const PARENT_SNAPSHOT_JS = (name) => `(async () => {
-  const [repo, P, { todayYmd }, { b64urlEncode }] = await Promise.all([import('/js/data/repo.js'), import('/js/core/parent.js'),
-    import('/js/core/dates.js'), import('/js/core/sync-crypto.js')]);
-  const [students, records, settings] = await Promise.all([repo.listStudents(), repo.listAttendance(), repo.getSettings()]);
-  const student = students.find((s) => s.name === ${JSON.stringify(name)}) || students[0];
-  const snap = P.buildSnapshot({ student, students, records, settings, today: todayYmd() });
-  const rnd = () => b64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
-  const pkey = rnd(); const pid = rnd();
-  const data = await P.encryptSnapshot(pkey, snap);
-  const site = location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '');
-  return { url: P.parentUrl(site, pid, pkey, location.origin + '/__parent'), body: JSON.stringify({ data, updatedAt: snap.at || Date.now() }) };
-})()`;
+// «بوابة الأهل» (parent/): demo children's snapshots built and encrypted with the app's own js/core/parent.js and
+// answered inside the browser as the default sync server (lib/portal.mjs; nothing leaves the machine).
+const hasPortal = () => fetch(opt.base + 'parent/').then((r) => r.ok).catch(() => false);
+/** Register the snapshots of the named demo students (run on the app page); returns their [{id, name, pid, …}]. */
+async function portalKids(b, names) {
+  const kids = await b.evaluate(KIDS_JS(names));
+  if (kids.length !== names.length) throw new Error(`demo students not found: ${names.join(', ')}`);
+  b.serve(kids);
+  return kids;
+}
+const portalState = (state) => `document.getElementById('app')?.dataset.state === ${JSON.stringify(state)}`;
+/** One child's page in the portal, the child saved as if the card had been scanned. */
 async function openParentPage(b, name, { dark = false } = {}) {
-  const has = await fetch(opt.base + 'parent.html').then((r) => r.ok).catch(() => false);
-  if (!has) throw new Skip('parent.html is not in this version of the app');
-  const snap = await b.evaluate(PARENT_SNAPSHOT_JS(name));
-  await b.intercept(['*/__parent/v1/parent/*'], () => ({ status: 200, body: snap.body }));
+  if (!await hasPortal()) throw new Skip('the portal (parent/) is not in this version of the app');
+  const [kid] = await portalKids(b, [name]);
   await b.viewport(PHONE.w, PHONE.h, { scale: PHONE.scale, dark });
-  await b.goto(snap.url);
-  if (!await b.waitFor(`!!document.querySelector('.pp-name')`, 15000)) throw new Error('the parent page did not render the snapshot');
+  await b.goto(opt.base + 'parent/');
+  await b.evaluate(SAVE_KIDS_JS([kid], b.server));
+  await b.goto('about:blank');
+  await b.goto(opt.base + `parent/#c=${kid.pid}`);
+  if (!await b.waitFor(`${portalState('snapshot')} && !!document.querySelector('.pp-name')`, 15000)) throw new Error('the portal did not show the child');
   await b.evaluate('document.fonts.ready.then(() => true)');
   await clean(b);
   await sleep(400);
+}
+/** The portal's empty home, as a parent sees it on opening the link the first time. */
+async function openPortalHome(b) {
+  if (!await hasPortal()) throw new Skip('the portal (parent/) is not in this version of the app');
+  await b.goto(opt.base + 'parent/');
+  await b.evaluate(`localStorage.removeItem('fajr-portal:children'), true`);
+  await b.goto('about:blank');
+  await b.goto(opt.base + 'parent/');
+  if (!await b.waitFor(portalState('empty'), 15000)) throw new Error('the portal home did not open');
+  await b.evaluate('document.fonts.ready.then(() => true)');
+  await clean(b);
+  await sleep(300);
 }
 async function toDark(b, dark = true) {
   await b.viewport(PHONE.w, PHONE.h, { scale: PHONE.scale, dark });
@@ -252,6 +272,23 @@ async function scanFeed(plan, groupStart, groupEnd, names) {
     return { png: cards[p.who], at: LEAD - FEED_LAG + (p.at - groupStart), hold: p.hold ?? 1.6 };
   });
   const feed = buildCameraTimeline(TMP, events, { duration: LEAD + (groupEnd - groupStart) + 6 });
+  return { flags: [`--use-file-for-fake-video-capture=${feed.file}`] };
+}
+
+/**
+ * The portal's camera («إضافة ابن»): the named student's card slides in `at` s after the camera opens (the file
+ * starts then) and stays `hold` s; the room around it before and after. Returns { flags }.
+ */
+async function portalFeed({ who, at, hold }) {
+  const b = await session();
+  let png;
+  try {
+    const [s] = await b.evaluate(ABSENT_JS([who])); // the id; being absent today changes nothing in the portal
+    if (!s) throw new Error(`no demo student ${who}`);
+    png = writeB64(join(TMP, `card-${s.id}.png`), await b.evaluate(CARD_PNG_JS(s.id, DEMO_SETTINGS.mosqueName)));
+  } finally { await b.close(); }
+  // full camera size (640): the portal decodes the whole frame, so the QR gets more pixels than at the videos' 480
+  const feed = buildCameraTimeline(TMP, [{ png, at, hold }], { duration: at + hold + 30, size: 640 });
   return { flags: [`--use-file-for-fake-video-capture=${feed.file}`] };
 }
 
@@ -380,22 +417,36 @@ const VIDEOS = {
   },
   '09': {
     title: 'لولي الأمر: كيف أتابع ابني',
-    thumb: { title: 'لولي الأمر: تابِع حضور ابنك', at: 21 },
+    thumb: { title: 'لولي الأمر: تابِع حضور ابنك', at: 17 },
+    // the portal's camera («إضافة ابن») sees this demo card `at` s after it opens (portalFeed)
+    camera: { who: 'عبدالله محمد العتيبي', at: 2.2, hold: 3 },
     shots: {
-      0: { card: true }, // a hand flipping the card: real footage
-      1: { card: true }, // the phone's own camera app
-      2: { prep: async (b) => openParentPage(b, 'عبدالله محمد العتيبي'),
-        app: async (c) => {
-          await c.at(2.5); await c.scroll('.pp-attendance', { offset: 70, wait: 1000 });
-          await c.at(6.5); await c.glide(260, 1600);
-          await c.at(9.5); await c.tap('#pp-tab-1');
-          await c.at(12.5); await c.tap('#pp-tab-0');
-        } },
+      0: { prep: async (b) => { await portalKids(b, ['عبدالله محمد العتيبي']); await openPortalHome(b); },
+        app: async () => {} },
+      1: { app: async (c) => {
+        await c.at(0.8); await c.tap('[data-act="add"]');
+        await c.waitFor(`!!document.querySelector('.scan-stage.is-live')`, 6000);
+        await c.waitFor(`${portalState('snapshot')} && !!document.querySelector('.pp-name')`, 9000);
+        // the camera closed and the page changed: the screencast stalls until the page itself moves (a nudge of a
+        // hidden element is not enough), so a scroll of a few px and back
+        await c.glide(3, 250); await c.glide(-3, 250);
+      } },
+      2: { app: async (c) => {
+        await c.at(0.6); await c.scroll('.pp-attendance', { offset: 70, wait: 1000 });
+        await c.at(4.5); await c.glide(260, 1600);
+        await c.at(7.0); await c.tap('#pp-tab-1');
+        await c.at(9.8); await c.tap('#pp-tab-0');
+      } },
       3: { app: async (c) => {
         await c.at(0.4); await c.scroll('.pp-honor-card', { offset: 70, wait: 1000 });
-        await c.at(3.5); await c.scroll('.pp-updated', { offset: 520, wait: 1000 });
+        await c.at(3.2); await c.scroll('.pp-updated', { offset: 520, wait: 1000 });
       } },
-      4: { card: true },
+      4: { app: async (c) => {
+        await c.at(0.6); await c.tap('[data-act="back"]');
+        await c.waitFor(`document.querySelectorAll('.pp-kid .pp-kid-month').length === 1`, 5000);
+        await c.at(4.2); await c.tap('.pp-kid');
+      } },
+      5: { card: true },
     },
   },
 };
@@ -648,6 +699,7 @@ async function record(script, spec, tl, dir) {
     const gs = scanFirst.start - INTRO; const ge = scanLast.start - INTRO + scanLast.dur;
     ({ flags } = await scanFeed(spec.plan, gs, ge, spec.absent));
   }
+  else if (spec.camera) ({ flags } = await portalFeed(spec.camera));
   const b = await session({ flags, seed: spec.seed !== false, hash: spec.hash || '#/today', prep: (b) => b.evaluate(ABSENT_JS(spec.absent || [])) });
   const frames = join(dir, 'frames');
   mkdirSync(frames, { recursive: true });

@@ -160,7 +160,9 @@ export async function launch({ chrome = 'chromium', port = 9790, flags = [] } = 
     },
     /**
      * Answer requests matching `patterns` (CDP Fetch URL globs) in the browser itself: handler(url, method)
-     * returns { status, body } to fulfil, or null to fail the request as offline. Nothing reaches the network.
+     * returns { status, body, type?, headers? } to fulfil (type: the Content-Type, default JSON; headers: extra ones), or
+     * null to fail the request as
+     * offline. Nothing reaches the network.
      * Later calls add routes (the first matching route answers).
      */
     async intercept(patterns, handler) {
@@ -174,7 +176,8 @@ export async function launch({ chrome = 'chromium', port = 9790, flags = [] } = 
           try { r = route ? await route.handler(request.url, request.method) : null; } catch {}
           if (r) {
             await send('Fetch.fulfillRequest', { requestId, responseCode: r.status || 200,
-              responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Cache-Control', value: 'no-store' }, { name: 'Access-Control-Allow-Origin', value: '*' }],
+              responseHeaders: [{ name: 'Content-Type', value: r.type || 'application/json' }, { name: 'Cache-Control', value: 'no-store' }, { name: 'Access-Control-Allow-Origin', value: '*' },
+                ...Object.entries(r.headers || {}).map(([name, value]) => ({ name, value }))],
               body: Buffer.from(typeof r.body === 'string' ? r.body : JSON.stringify(r.body ?? {})).toString('base64') }).catch(() => {});
           } else {
             await send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }).catch(() => {});
@@ -247,6 +250,7 @@ export const CLEAN_CSS = `
   * { caret-color: transparent !important; scrollbar-width: none !important; }
   .toast, .toasts, #toasts, [data-toast] { display: none !important; }
   .sync-indicator { visibility: hidden !important; } /* the fake sync group is always «offline» */
+  [data-portal-local] { display: none !important; } /* «a local copy prints a local portal link»: the shots show the live one */
 `;
 export const injectCss = (b, css, id = 'mkt-clean') => b.evaluate(`(() => { let s = document.getElementById(${JSON.stringify(id)});
   if (!s) { s = document.createElement('style'); s.id = ${JSON.stringify(id)}; document.head.append(s); }

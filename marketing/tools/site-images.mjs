@@ -7,7 +7,8 @@
 //                assets/gif/scan-demo.gif, and the four «يوم في البرنامج» screens as WebP.
 //   guides/img/  every screenshot the guides use, by its shots.mjs name: {name}-{light,dark}.webp, plus
 //                cards-sheet-front.webp, cards-sheet-back.webp and card-back.webp (one card cut from the back sheet),
-//                and app-qr.svg (the app's address, drawn with the app's own QR code).
+//                app-qr.svg and portal-qr.svg (the app's and «بوابة الأهل»'s addresses, drawn with the app's own QR
+//                code).
 //   guides/files/students-template.xlsx  the app's own import template (js/ui/excel.js buildTemplateWorkbook).
 // And it stamps the app version (js/version.js) into the pages' [data-app-version] and the JSON-LD.
 //
@@ -51,7 +52,7 @@ function screen(name, dir, width = 540) {
 // ---- about/ ----
 copyFileSync(join(ASSETS, 'social', 'og-1200x630.png'), join(ABOUT_IMG, 'og.png'));
 written++;
-for (const name of ['scan', 'today', 'honor-top', 'parent']) screen(name, ABOUT_IMG, 520);
+for (const name of ['scan', 'today', 'honor-top', 'parent', 'portal']) screen(name, ABOUT_IMG, 520);
 
 const gif = join(ASSETS, 'gif', 'scan-demo.gif');
 if (existsSync(gif)) {
@@ -72,14 +73,14 @@ if (existsSync(gif)) {
 // ---- guides/ ----
 for (const name of ['scan', 'today', 'today-more', 'honor-top', 'honor-participants', 'share', 'student', 'import',
   'cards', 'cards-new', 'students-tools', 'setup-empty', 'setup-half', 'setup-done', 'scanner-today', 'sync-scanner',
-  'parent']) screen(name, GUIDE_IMG);
+  'parent', 'portal']) screen(name, GUIDE_IMG);
 
 for (const name of ['cards-sheet-front', 'cards-sheet-back']) {
   const src = join(ASSETS, 'screens', `${name}.png`);
   if (!existsSync(src)) { pending.push(name); continue; }
   webp(src, join(GUIDE_IMG, `${name}.webp`), 770);
 }
-// One card back (the top-right card of the A4 back sheet: standard size, 10 per sheet), for the parent sheet.
+// One card back (the top-right card of the A4 back sheet: standard size, 10 per sheet), for the guides.
 {
   const src = join(ASSETS, 'screens', 'cards-sheet-back.png');
   if (existsSync(src)) {
@@ -95,7 +96,8 @@ runVendor('qrcode.js');
 runVendor('xlsx.mini.min.js');
 const { qrSvg } = await import(pathToFileURL(join(APP, 'js', 'ui', 'qr.js')).href);
 writeFileSync(join(GUIDE_IMG, 'app-qr.svg'), qrSvg(APP_URL, 8));
-written++;
+writeFileSync(join(GUIDE_IMG, 'portal-qr.svg'), qrSvg(APP_URL + 'parent/', 8));
+written += 2;
 const excel = await import(pathToFileURL(join(APP, 'js', 'ui', 'excel.js')).href);
 writeFileSync(join(GUIDE_FILES, 'students-template.xlsx'),
   globalThis.XLSX.write(excel.buildTemplateWorkbook(), { type: 'buffer', bookType: 'xlsx' }));

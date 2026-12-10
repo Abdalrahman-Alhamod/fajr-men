@@ -27,6 +27,7 @@ export const MOCKUPS = [
   { name: 'student', shot: 'student-light', title: 'روزنامة لكل طالب', sub: 'بالهجري والميلادي' },
   { name: 'cards', shot: 'cards-light', title: 'بطاقات تُطبع على A4' },
   { name: 'parent', shot: 'parent-light', title: 'ولي الأمر يتابع بنفسه' },
+  { name: 'portal', shot: 'portal-light', title: 'بوابة الأهل', sub: 'يمسح بطاقة ابنه مرة واحدة' },
   { name: 'import', shot: 'import-light', title: 'طلابك من Excel في دقيقة' },
   { name: 'sync-scanner', shot: 'sync-scanner-light', title: 'جوال ثانٍ عند الباب', sub: 'جهاز «ماسح» للحضور فقط' },
   { name: 'scanner', shot: 'scanner-today-light', title: 'جوال ثانٍ عند الباب', sub: 'جهاز «ماسح» للحضور فقط' },

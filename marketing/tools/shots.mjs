@@ -11,8 +11,9 @@
 // A4 sheets alone, print-preview resolution). If nothing answers at --base (a local URL), a static server for --root
 // (default: this checkout) is started on that port for the run and stopped afterwards. Chromium runs headless with
 // a fresh profile on --cdp-port (one browser at a time) and is closed at the end. Demo data comes from the app's own
-// `?seed=1` (localhost only). Nothing is sent to the internet: the fake sync server and the parent page's snapshot
-// are answered inside the browser (CDP Fetch interception).
+// `?seed=1` (localhost only). Nothing is sent to the internet: the fake sync group (on the default sync server) and
+// the portal's snapshots are answered inside the browser (CDP Fetch interception, lib/portal.mjs). The app shows the
+// portal's public link (https://abdalrahman-alhamod.github.io/fajr-men/parent/) in Settings and on the card back.
 //
 // Every target that the served version of the app does not have is skipped with a note, so the same command works
 // on v1.5 and on the daily-first UX (1.7/1.8). Targets (names for --only):
@@ -23,10 +24,13 @@
 //   honor-participants, honor-top, student (Hijri calendar), cards, share (WhatsApp «مشاركة» dialog),
 //   import (Excel preview of a generated demo xlsx), students-tools (the «أدوات» menu open, 1.8+)
 //   cards-new            cards with «الجديدة منذ آخر طباعة (n)» and «خيارات الطباعة» folded (1.8+)
-//   cards-sheets         the A4 front and back sheets; with a (fake) sync group so the backs carry the parent QR (1.6+)
+//   cards-sheets         the A4 front and back sheets; with a (fake) sync group, so the back (1.9+) has the mosque's
+//                        chosen QR and «تابع حضور ابنك: بوابة الأهل» with the portal's short link
 //   setup                «تجهيز البرنامج»: setup-empty / setup-half / setup-done (1.7+)
 //   scanner              a «ماسح» phone (fake sync state, role scanner): scanner-today, with the 3-tab nav (1.7+)
-//   parent               the parent page (parent.html, 1.6+) with a snapshot of a demo student
+//   portal, parent       «بوابة الأهل» (parent/, 1.9+): `portal` the home with two saved children (this month at a
+//                        glance), `parent` one child's page (two months, calendar, honor board)
+//   settings-portal      Settings → «المزامنة» → the «بوابة الأهل» card with the live link (1.9+)
 //   desktop-honor        1440×900
 //   sync-scanner         «إضافة جهاز» with «ماسح» chosen; only with --sync (starts the checkout's local dev sync
 //                        server, tests/server/dev-server.mjs, on a free local port)
@@ -37,6 +41,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { options, ensureServer, launch, fakeClock, demoDay, sleep, injectCss, CLEAN_CSS, MKT } from './lib/browser.mjs';
 import { ABSENT_TODAY_JS, CARD_PNG_JS, buildCameraFeed, writeB64 } from './lib/camera.mjs';
+import { liveLinks, SYNC_STATE_JS, KIDS_JS, SAVE_KIDS_JS } from './lib/portal.mjs';
 
 const opt = options();
 const OUT = join(MKT, 'assets', 'screens');
@@ -51,12 +56,10 @@ const DEMO_SETTINGS = {
   socialLinks: { whatsapp: 'chat.whatsapp.com/DemoGroup', telegram: 'fajr_men', facebook: '', phone: '' },
 };
 const saveSettings = (patch) => `import('/js/data/repo.js').then((m) => m.saveSettings(${JSON.stringify(patch)})).then(() => true)`;
-// A sync group that only exists in this browser: every request to it fails as offline (intercepted, never sent).
-const FAKE_SYNC = '__fake-sync';
-const SYNC_STATE_JS = (role) => `import('/js/data/repo.js').then((m) => m.setSyncState({
-  server: location.origin + '/${FAKE_SYNC}/', group: 'demo-group', deviceId: 'demo-${role}', token: 'demo', role: ${JSON.stringify(role)},
-  deviceName: ${JSON.stringify(role === 'scanner' ? 'جوال الباب' : 'جوال المشرف')}, dataKey: new Uint8Array(32).fill(7),
-  lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 })).then(() => true)`;
+// A sync group on the default sync server that only exists in this browser: its requests are answered inside the
+// browser (lib/portal.mjs: the portal's snapshots; everything else fails as offline), never sent.
+let SERVER = null; // the default sync server, set by session()
+const syncState = (role) => SYNC_STATE_JS(role, SERVER);
 
 const PHONE = { w: 390, h: 844, scale: 3 };
 const THEMES = [['light', false], ['dark', true]];
@@ -73,7 +76,9 @@ const reload = async (b) => {
 async function session({ seed = true, hash = '#/today', prep = null, flags = [], w = PHONE.w, h = PHONE.h, scale = PHONE.scale, mobile } = {}) {
   const b = await launch({ chrome: opt.chrome, port: opt.cdpPort, flags });
   try {
-    await b.intercept([`*/${FAKE_SYNC}/*`], () => null);
+    const live = await liveLinks(b, opt.root);
+    SERVER = live.server;
+    b.serve = live.serve;
     await fakeClock(b, opt.clock, demoDay(opt.date));
     await b.viewport(w, h, { scale, mobile });
     await b.goto(opt.base + (seed ? '?seed=1' : '') + hash);
@@ -199,16 +204,16 @@ async function phoneScreens() {
 }
 
 // ---------------------------------------------------------------- cards ---------------------------------------
-/** The A4 sheets alone (front and back) at 820 px wide, DPR 2; a fake sync group so the backs get the parent QR. */
+/** The A4 sheets alone (front and back) at 820 px wide, DPR 2; a fake sync group so the back gets the portal line. */
 async function cardSheets() {
   if (!want('cards-sheets')) return;
   const b = await session({ w: 820, h: 1300, scale: 2, mobile: false,
-    prep: async (b) => { await b.evaluate(SYNC_STATE_JS('main')); await b.evaluate(saveSettings({ cardBack: true, cardParentQr: true, cardLayout: 'std-p' })); } });
+    prep: async (b) => { await b.evaluate(syncState('main')); await b.evaluate(saveSettings({ cardBack: true, cardBackLink: '', cardLayout: 'std-p' })); } });
   try {
     await b.hash('#/cards');
     await cardsReady(b);
     // 1.8 folds the options into «خيارات الطباعة»; the sheets render either way.
-    const parentQr = await b.evaluate(`!!document.querySelector('#view .qr-back.has-parent')`);
+    const portalLine = await b.evaluate(`!!document.querySelector('#view .qr-back .back-portal')`);
     for (const [sel, name] of [['#view .sheet-frame:not(.is-back-frame) .card-sheet', 'cards-sheet-front'], ['#view .is-back-frame .card-sheet', 'cards-sheet-back']]) {
       await b.evaluate(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: 'center' }), true`);
       await sleep(300);
@@ -220,7 +225,7 @@ async function cardSheets() {
       done.push(name);
       console.log('  ✓', `${name}.png`);
     }
-    if (!parentQr) skip('cards-sheet-back parent QR', 'this version prints no parent QR on the back (contact links only)');
+    if (!portalLine) skip('cards-sheet-back portal line', 'this version prints no «بوابة الأهل» line on the back (before 1.9)');
   } finally { await b.close(); }
 }
 
@@ -268,7 +273,7 @@ async function setupScreens() {
 // ---------------------------------------------------------------- a «ماسح» phone -------------------------------
 async function scannerScreens() {
   if (!want('scanner')) return;
-  const b = await session({ prep: (b) => b.evaluate(SYNC_STATE_JS('scanner')) });
+  const b = await session({ prep: (b) => b.evaluate(syncState('scanner')) });
   try {
     await b.hash('#/students'); await b.hash('#/today');
     const n = await b.evaluate(`[...document.querySelectorAll('#nav-items .nav-item')].filter((e) => e.offsetParent).length`);
@@ -277,42 +282,52 @@ async function scannerScreens() {
   } finally { await b.close(); }
 }
 
-// ---------------------------------------------------------------- parent page ---------------------------------
-// A snapshot of a demo student, built and encrypted in the app page with the app's own js/core/parent.js, served
-// by the browser itself at <origin>/__parent/v1/parent/<pid> (the technique of tests/browser/parent.btest.js).
-const PARENT_SNAPSHOT_JS = `(async () => {
-  const [repo, P, { todayYmd }, { b64urlEncode }] = await Promise.all([import('/js/data/repo.js'), import('/js/core/parent.js'),
-    import('/js/core/dates.js'), import('/js/core/sync-crypto.js')]);
-  const [students, records, settings] = await Promise.all([repo.listStudents(), repo.listAttendance(), repo.getSettings()]);
-  const student = students.find((s) => s.id === 'FAJR22') || students[0];
-  const snap = P.buildSnapshot({ student, students, records, settings, today: todayYmd() });
-  const rnd = () => b64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
-  const pkey = rnd(); const pid = rnd();
-  const data = await P.encryptSnapshot(pkey, snap);
-  const site = location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '');
-  return { url: P.parentUrl(site, pid, pkey, location.origin + '/__parent'), body: JSON.stringify({ data, updatedAt: snap.at || Date.now() }) };
-})()`;
+// ---------------------------------------------------------------- «بوابة الأهل» ---------------------------------
+// Two demo children saved in the portal (as if their cards had been scanned), their snapshots built and encrypted in
+// the app page with the app's own js/core/parent.js and answered by the browser as the default sync server
+// (lib/portal.mjs; the technique of tests/browser/parent.btest.js).
+const PORTAL_KIDS = ['FAJR22', 'عمر سعيد الغامدي'];
 
-async function parentScreen() {
-  if (!want('parent')) return;
-  const has = await fetch(opt.base + 'parent.html').then((r) => r.ok).catch(() => false);
-  if (!has) { skip('parent', 'parent.html is not in this version of the app'); return; }
+async function portalScreens() {
+  if (!want('portal') && !want('parent')) return;
+  const has = await fetch(opt.base + 'parent/').then((r) => r.ok).catch(() => false);
+  if (!has) { skip('portal', 'the portal (parent/) is not in this version of the app'); return; }
   const b = await session();
   try {
-    const snap = await b.evaluate(PARENT_SNAPSHOT_JS);
-    await b.intercept(['*/__parent/v1/parent/*'], () => ({ status: 200, body: snap.body }));
-    for (const [theme, dark] of THEMES) {
-      await b.viewport(PHONE.w, PHONE.h, { dark, scale: PHONE.scale });
-      await b.goto('about:blank');
-      await b.goto(snap.url);
-      if (!await b.waitFor(`!!document.querySelector('.pp-name')`, 15000)) {
-        const why = await b.evaluate(`document.body.innerText.trim().slice(0, 120)`).catch(() => '');
-        skip('parent', `the parent page did not render the snapshot (${why.replace(/\s+/g, ' ')})`); return;
+    const kids = await b.evaluate(KIDS_JS(PORTAL_KIDS));
+    if (kids.length < 2) throw new Error('demo students of the portal shots not found');
+    b.serve(kids);
+    await b.goto(opt.base + 'parent/');
+    await b.evaluate(SAVE_KIDS_JS(kids, SERVER));
+    const ready = `document.querySelectorAll('.pp-kid .pp-kid-month').length === ${kids.length}`;
+    for (const [name, hash, expr] of [['portal', '', ready], ['parent', `#c=${kids[0].pid}`, `document.getElementById('app')?.dataset.state === 'snapshot' && !!document.querySelector('.pp-name')`]]) {
+      if (!want(name)) continue;
+      for (const [theme, dark] of THEMES) {
+        await b.viewport(PHONE.w, PHONE.h, { dark, scale: PHONE.scale });
+        await b.goto('about:blank');
+        await b.goto(opt.base + 'parent/' + hash);
+        if (!await b.waitFor(expr, 15000)) {
+          const why = await b.evaluate(`document.body.innerText.trim().slice(0, 120)`).catch(() => '');
+          skip(name, `the portal did not show the saved children (${why.replace(/\s+/g, ' ')})`); break;
+        }
+        await b.evaluate('document.fonts.ready.then(() => true)');
+        await sleep(600);
+        await shot(b, name, theme);
       }
-      await b.evaluate('document.fonts.ready.then(() => true)');
-      await sleep(600);
-      await shot(b, 'parent', theme);
     }
+  } finally { await b.close(); }
+}
+
+/** Settings → «المزامنة» → «بوابة الأهل»: the live link and its three buttons. */
+async function settingsPortal() {
+  if (!want('settings-portal')) return;
+  const b = await session({ hash: '#/settings?tab=sync', prep: (b) => b.evaluate(syncState('main')) });
+  try {
+    await bothThemes(b, 'settings-portal', async () => {
+      await b.hash('#/today'); await b.hash('#/settings?tab=sync');
+      if (!await b.waitFor(`!!document.querySelector('[data-portal-card]')`, 8000)) { skip('settings-portal', 'no «بوابة الأهل» card in Settings in this version'); return false; }
+      await scrollTo(b, '[data-portal-card]', 150);
+    });
   } finally { await b.close(); }
 }
 
@@ -415,7 +430,7 @@ async function syncScreen() {
 const server = await ensureServer(opt.base, opt.root);
 try {
   console.log(`shots of ${opt.base} → ${OUT}`);
-  for (const step of [phoneScreens, cardSheets, cardsNew, setupScreens, scannerScreens, parentScreen, scanScreen, desktopHonor, syncScreen]) {
+  for (const step of [phoneScreens, cardSheets, cardsNew, setupScreens, scannerScreens, portalScreens, settingsPortal, scanScreen, desktopHonor, syncScreen]) {
     try { await step(); } catch (err) { skip(step.name, err.message); }
   }
 } finally {
