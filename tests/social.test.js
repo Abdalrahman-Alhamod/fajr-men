@@ -68,3 +68,9 @@ test('backLinkEntry: the chosen link, else the first set one; «بلا رمز» 
   assert.equal(backLinkEntry(e, BACK_LINK_NONE), null);
   assert.equal(backLinkEntry([], ''), null, 'no links');
 });
+
+test('a phone with no country code is not offered as the card-back link (it never prints)', () => {
+  assert.deepEqual(socialEntries({ phone: '0501234567' }, '').map((e) => e.key), []);
+  assert.deepEqual(socialEntries({ phone: '0501234567', telegram: '@m' }, '').map((e) => e.key), ['telegram']);
+  assert.deepEqual(socialEntries({ phone: '0501234567' }, '966').map((e) => e.key), ['phone']);
+});

@@ -596,3 +596,11 @@ test('backLayout: the header stays on every preset; portrait stacks, landscape s
     assert.ok(Math.abs(r.portal.x + r.portal.w / 2 - L.cardW / 2) < 0.05, `${v}: centred`);
   }
 });
+
+test('backLayout: the portal box is never null when requested (no silent fallback), on every size, punch and QR on and off', () => {
+  for (const value of backValues()) {
+    for (const punch of [true, false]) for (const qr of [true, false]) {
+      assert.ok(backLayout(value, { qr, portal: true, punch }).portal, `${value} punch=${punch} qr=${qr}`);
+    }
+  }
+});

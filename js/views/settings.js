@@ -24,7 +24,7 @@ import { toArabicDigits, countLabel, formatTime, nameInStyle } from '../core/for
 import { APP_VERSION } from '../version.js';
 import { PER_IMAGE } from '../core/pages.js';
 import { perImageControl } from '../ui/share-pages.js';
-import { SOCIAL_KEYS, SOCIAL_LABELS, MAX_SOCIAL_CHARS, BACK_LINK_NONE, cleanSocialLinks } from '../core/social.js';
+import { SOCIAL_KEYS, SOCIAL_LABELS, MAX_SOCIAL_CHARS, BACK_LINK_NONE, cleanSocialLinks, socialEntries } from '../core/social.js';
 import { syncPanel } from './settings-sync.js';
 import { isScanner, onScannerChange, scannerOnlyNotice } from '../ui/sync-gate.js';
 import { isStandalone } from '../ui/pwa.js';
@@ -548,7 +548,7 @@ export async function render(root, params = {}) {
     let timer = 0;
     const current = () => {
       const out = {};
-      for (const k of SOCIAL_KEYS) out[k] = inputs[k].value.trim().slice(0, MAX_SOCIAL_CHARS);
+      for (const k of SOCIAL_KEYS) out[k] = (inputs[k]?.value || '').trim().slice(0, MAX_SOCIAL_CHARS);
       return out;
     };
     const flush = () => {
@@ -571,7 +571,8 @@ export async function render(root, params = {}) {
       paintBackLink();
     });
     function paintBackLink() {
-      const set = SOCIAL_KEYS.filter((k) => inputs[k]?.value.trim());
+      // only what the card back prints: the same entries (a phone without a country code is not one)
+      const set = socialEntries(current(), settings.countryCode).map((e) => e.key);
       const stored = settings.cardBackLink || '';
       const value = stored === BACK_LINK_NONE ? BACK_LINK_NONE : set.includes(stored) ? stored : (set[0] || BACK_LINK_NONE);
       backSelect.replaceChildren(...set.map((k) => h('option', { value: k }, SOCIAL_LABELS[k])),

@@ -134,12 +134,13 @@ async function readSettingsIn(t) {
   return settingsOf(await req(t.objectStore('settings').get(SETTINGS_KEY)));
 }
 /** The settings of a stored row (or none), defaults filled in and values cleaned. */
-function settingsOf(row) {
+export function settingsOf(row) {
   const { key, ...rest } = row || {};
   const s = { ...DEFAULTS, ...rest };
   s.photoDisplay = cleanPhotoDisplay(s.photoDisplay);
   s.studentsPerImage = cleanPerImage(s.studentsPerImage);
   s.socialLinks = cleanSocialLinks(s.socialLinks);
+  delete s.cardParentQr; // the removed 1.9 pre-release setting
   // a layout stored by an older version reads as its new value (and the wallet cards' punch mark off) until
   // getSettings saves the move
   Object.assign(s, legacyLayoutPatch(s.cardLayout));
