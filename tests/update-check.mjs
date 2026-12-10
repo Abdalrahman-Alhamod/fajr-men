@@ -114,7 +114,9 @@ try {
   check(await waitFor(`[...document.querySelectorAll('.toast-action')].some((b) => b.textContent === 'تحديث')`, 15000), 'update toast with "تحديث" appears');
   const loadsBefore = loads;
   await evaluate(`document.querySelector('.toast-action').click()`);
-  await waitFor(`!!document.querySelector('#nav-items .nav-item') && !document.querySelector('.toast-action')`, 8000);
+  // Wait for the reload itself (a slow CI runner can take longer than a fixed delay), then for the app to boot again.
+  for (const t0 = Date.now(); loads === loadsBefore && Date.now() - t0 < 20000;) await sleep(150);
+  await waitFor(`!!document.querySelector('#nav-items .nav-item') && !document.querySelector('.toast-action')`, 15000);
   await sleep(1500);
   check(loads - loadsBefore === 1, `exactly one reload after tapping (got ${loads - loadsBefore})`);
   const keys = await evaluate(cacheKeys);
