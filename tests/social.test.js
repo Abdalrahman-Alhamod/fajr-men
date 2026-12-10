@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanSocialLinks, isSocialLinks, socialEntries, SOCIAL_KEYS, MAX_SOCIAL_CHARS } from '../js/core/social.js';
+import { cleanSocialLinks, isSocialLinks, socialEntries, backLinkEntry, BACK_LINK_NONE, SOCIAL_KEYS, MAX_SOCIAL_CHARS } from '../js/core/social.js';
 
 test('cleanSocialLinks: every key a trimmed, capped string', () => {
   const empty = { whatsapp: '', telegram: '', facebook: '', phone: '' };
@@ -57,4 +57,14 @@ test('socialEntries: a local 0-prefixed number needs the country code, else no p
   assert.equal(intl.length, 1);
   assert.equal(intl[0].url, 'https://wa.me/966501234567');
   assert.equal(intl[0].caption, '+966501234567');
+});
+
+test('backLinkEntry: the chosen link, else the first set one; «بلا رمز» none', () => {
+  const e = socialEntries({ telegram: '@mosque_fajr', facebook: 'facebook.com/mosque', phone: '+966501234567' });
+  assert.equal(backLinkEntry(e, '')?.key, 'telegram', 'default: the first');
+  assert.equal(backLinkEntry(e, undefined)?.key, 'telegram');
+  assert.equal(backLinkEntry(e, 'phone')?.key, 'phone');
+  assert.equal(backLinkEntry(e, 'whatsapp')?.key, 'telegram', 'a choice with no link: the first');
+  assert.equal(backLinkEntry(e, BACK_LINK_NONE), null);
+  assert.equal(backLinkEntry([], ''), null, 'no links');
 });

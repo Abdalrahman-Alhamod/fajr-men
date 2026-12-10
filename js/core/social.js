@@ -62,3 +62,18 @@ export function socialEntries(links, countryCode = '') {
   }
   return out;
 }
+
+/** The «الرابط على ظهر البطاقة» choice that prints no QR. */
+export const BACK_LINK_NONE = 'none';
+
+/**
+ * The one link printed as a QR on the card back (Settings → «الرابط على ظهر البطاقة»): the chosen one when it is set,
+ * else the first link; none for «بلا رمز».
+ * @param {ReturnType<typeof socialEntries>} entries
+ * @param {unknown} choice settings.cardBackLink: a SOCIAL_KEYS key, 'none', or '' (the first)
+ * @returns {ReturnType<typeof socialEntries>[number]|null}
+ */
+export function backLinkEntry(entries, choice) {
+  if (choice === BACK_LINK_NONE) return null;
+  return entries.find((e) => e.key === choice) || entries[0] || null;
+}

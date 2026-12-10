@@ -25,17 +25,17 @@ import { logoUrl, plateClass, APP_NAME } from '../ui/brand.js';
 import { listStudents, getStudent, getSettings, saveSettings, getSyncState } from '../data/repo.js';
 import { filterStudents } from '../core/search.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
-import { cardParentIds, parentUrl } from '../core/parent.js';
+import { portalUrl, portalShortText } from '../core/parent.js';
 import { DEFAULT_SYNC_SERVER } from '../core/sync-code.js';
 import { countLabel, toArabicDigits, toLatinDigits } from '../core/format.js';
 import { newCardStudents, nextPrintedAt, parseIdList, readSelection, tabStore } from '../core/cards-new.js';
-import { socialEntries } from '../core/social.js';
+import { socialEntries, backLinkEntry } from '../core/social.js';
 import { isScanner, syncLink } from '../ui/sync-gate.js';
 import { PRESETS, PAGE_MM, DEFAULT_LAYOUT, layoutOf, parseCustom, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
   BADGE_NAME_LH, backLayout } from '../core/card-layouts.js';
 
 // The back's geometry lives in core/card-layouts (pure); re-exported for the views' tests.
-export { backLayout, backGrid } from '../core/card-layouts.js';
+export { backLayout } from '../core/card-layouts.js';
 
 const MARK_SRC = 'icons/icon.svg';
 const PX_PER_MM = 96 / 25.4;
@@ -254,143 +254,126 @@ function sheet(students, { layout, single, mosqueName, logoSrc, opts }) {
   return el;
 }
 
-// ---------- back side: the mosque's contact QR codes (Settings → «الوجه الخلفي للبطاقات») and, with sync, the
-// student's own parent-page QR (core/parent.js) ----------
+// ---------- back side (1.9): one shared design — the mosque brand, at most one QR for the mosque's pages (Settings →
+// «الرابط على ظهر البطاقة») and, with sync, the line pointing parents to the portal (parent/) ----------
 
-export const PARENT_CAPTION = 'صفحة ولي الأمر';
-export const PARENT_HINT = 'امسحه بكاميرا الجوال لمتابعة حضور ابنك';
-const PARENT_LH = 1.25;
+export const PORTAL_LINE = 'تابع حضور ابنك: بوابة الأهل';
+const BACK_LH = 1.25;
+/** Font sizes (mm) of the portal block: the line (largest first, one line before two) and the short link (≤ 2 lines). */
+const PORTAL_FONT = { line: { max: 3, min: 2 }, url: { max: 2.6, min: 1.7 } };
 
-/** Smallest font size (mm) of the parent QR's caption and hint: below it the hint is left out (the caption stays). */
-export const PARENT_TEXT_MIN = 1.8;
+/** The short link's unbreakable parts: it breaks only after «/» and «.» (never at a hyphen, «fajr-» / «men»). */
+const urlParts = (url) => String(url).split(/(?<=[/.])/);
 
-/**
- * Font sizes (mm) of the parent QR's caption (one line) and hint, each the largest that fits its part of `box`;
- * `hint` is null when it cannot fit at PARENT_TEXT_MIN.
- * @param {{x: number, y: number, w: number, h: number}} box @param {'beside'|'below'} shape
- * @returns {{cap: number, hint: number|null}}
- */
-export function parentTextSizes(box, shape) {
-  const cap = fitNameSize(PARENT_CAPTION, { w: box.w - 0.4, max: shape === 'beside' ? 3.2 : 2.8, min: PARENT_TEXT_MIN, lh: PARENT_LH }, 1);
-  const hintH = box.h - cap * PARENT_LH - 0.5;
-  const hint = fitSize(PARENT_HINT, { w: box.w - 0.4, h: hintH, max: 2.4, min: PARENT_TEXT_MIN, lh: PARENT_LH }, shape === 'beside' ? 4 : 2);
-  return { cap, hint };
-}
-
-/** The parent QR's caption and, when it fits, its hint. */
-function parentText(box, shape) {
-  const { cap, hint } = parentTextSizes(box, shape);
-  const capEl = h('strong', { class: 'back-parent-caption' }, PARENT_CAPTION);
-  capEl.style.fontSize = `${cap}mm`;
-  let hintEl = null;
-  if (hint !== null) {
-    hintEl = h('span', { class: 'back-parent-hint' }, PARENT_HINT);
-    hintEl.style.fontSize = `${hint}mm`;
+/** Lines the short link takes at `size` in `w` mm (Infinity when one of its parts is wider than `w`). */
+function urlLines(url, w, size) {
+  let lines = 1, cur = '';
+  for (const part of urlParts(url)) {
+    const next = cur + part;
+    if (textWidthMm(next, size) <= w) { cur = next; continue; }
+    if (textWidthMm(part, size) > w) return Infinity;
+    lines++;
+    cur = part;
   }
-  return at(h('div', { class: ['back-parent-text', `is-${shape}`] }, capEl, hintEl), box);
+  return lines;
 }
 
 /**
- * One card back: the mosque brand, the student's parent QR (`parentSvg`, with sync and the option on), a title and
- * up to four contact QR codes with their label, the phone number bar. `studentId`: whose back this is (data-id).
+ * Font sizes (mm) of the portal block in `box`: the line's size and its line count (1 or 2) and the link's size and
+ * line count (1 or 2): the largest line size that leaves the link room, then the largest link size; at the floor
+ * sizes when nothing fits (the tests sweep every size).
+ * @param {{w: number, h: number}} box @param {string} url the short link
+ * @returns {{line: number, lineLines: number, url: number, urlLines: number, fits: boolean}}
  */
-function backCard(entries, svgs, { layout, mosqueName, logoSrc, punch, parentSvg = null, studentId = null }) {
-  const phone = entries.find((e) => e.key === 'phone');
-  const B = backLayout(layout, { count: entries.length, punch, phone: !!phone, parent: !!parentSvg });
-  let grid = null;
-  if (B.grid) {
-    grid = at(h('div', { class: 'back-grid' }), B.grid);
-    grid.style.gridTemplateColumns = `repeat(${B.cols}, minmax(0, 1fr))`;
-    // when the size holds fewer codes, the phone's goes first: its number stays in the bottom bar
-    const order = entries.map((e, i) => ({ e, svg: svgs[i] }));
-    const shown = [...order.filter((x) => x.e.key !== 'phone'), ...order.filter((x) => x.e.key === 'phone')].slice(0, B.count);
-    shown.forEach(({ e, svg }, i) => {
-      const code = h('div', { class: 'back-qr' });
-      code.innerHTML = svg;
-      Object.assign(code.style, { inlineSize: `${B.qr}mm`, blockSize: `${B.qr}mm` });
-      const item = h('div', { class: ['back-item', `back-${e.key}`] },
-        code,
-        h('span', { class: 'back-label' }, e.label)); // the QR only: no address text (the number is in the bottom bar)
-      // a lone last item in a row is centred across the row
-      if (B.cols > 1 && i === shown.length - 1 && shown.length % B.cols) item.style.gridColumn = `1 / -1`;
-      grid.append(item);
-    });
+export function portalTextSizes(box, url) {
+  const w = box.w - 1.6; // the divider and its padding (CSS .back-portal), and a little slack
+  for (let s1 = PORTAL_FONT.line.max; s1 >= PORTAL_FONT.line.min - 1e-9; s1 = Math.round((s1 - 0.1) * 10) / 10) {
+    for (const lineLines of [1, 2]) { // the largest size first, on two lines when one is too narrow
+      if (!fitsLines(PORTAL_LINE, w, s1, lineLines)) continue;
+      const room = box.h - lineLines * s1 * BACK_LH - 1.1; // the gap, the divider and its padding
+      for (let s2 = Math.min(PORTAL_FONT.url.max, s1); s2 >= PORTAL_FONT.url.min - 1e-9; s2 = Math.round((s2 - 0.1) * 10) / 10) {
+        const n = urlLines(url, w, s2);
+        if (n <= 2 && n * s2 * BACK_LH <= room + 1e-9) return { line: s1, lineLines, url: s2, urlLines: n, fits: true };
+      }
+    }
   }
-  let parentQr = null, parentTxt = null;
-  if (B.parent) {
-    parentQr = at(h('div', { class: 'back-parent-qr' }), B.parent.qr);
-    parentQr.innerHTML = parentSvg;
-    parentTxt = parentText(B.parent.text, B.parent.shape);
+  return { line: PORTAL_FONT.line.min, lineLines: 2, url: PORTAL_FONT.url.min, urlLines: 2, fits: false };
+}
+
+/** The short link as its unbreakable parts with a break opportunity after each «/» and «.». */
+function urlWithBreaks(url) {
+  const out = [];
+  for (const part of urlParts(url)) out.push(h('span', { class: 'back-url-part' }, part), h('wbr'));
+  out.pop();
+  return out;
+}
+
+/**
+ * The card back, the same for every student: the band (punch on), the brand header, the mosque's QR (`link`: a
+ * socialEntries entry, or null) with its label, and the portal block (`portal`: the portal's short link, or null).
+ */
+function backCard({ layout, mosqueName, logoSrc, punch, link, linkSvg, portal }) {
+  const B = backLayout(layout, { qr: !!link, portal: !!portal, punch });
+  let code = null, label = null;
+  if (B.code) {
+    code = at(h('div', { class: 'back-qr' }), B.code);
+    code.innerHTML = linkSvg;
+    label = at(h('span', { class: ['back-label', `back-${link.key}`] }, link.label), B.label);
+    label.style.fontSize = `${fitNameSize(link.label, { w: B.label.w - 0.4, max: 2.6, min: 1.8, lh: 1.2 }, 1)}mm`;
+  }
+  let block = null;
+  if (B.portal) {
+    const f = portalTextSizes(B.portal, portal);
+    const line = h('strong', { class: 'back-portal-line' }, PORTAL_LINE);
+    line.style.fontSize = `${f.line}mm`;
+    const url = h('span', { class: 'back-portal-url', dir: 'ltr' }, ...urlWithBreaks(portal));
+    url.style.fontSize = `${f.url}mm`;
+    block = at(h('div', { class: ['back-portal', `is-${B.arr || 'alone'}`] }, line, url), B.portal);
   }
   const L = layoutOf(layout);
-  return h('article', { class: ['qr-card', 'qr-back', L.orient === 'l' && 'is-landscape', B.parent && 'has-parent'], 'data-id': studentId ?? undefined },
+  return h('article', { class: ['qr-card', 'qr-back', L.orient === 'l' && 'is-landscape', B.arr && `arr-${B.arr}`] },
     B.band ? at(h('div', { class: 'badge-band back-band' }, at(h('span', { class: 'badge-hole', 'aria-hidden': 'true' }), B.hole)), B.band) : null,
     B.head ? at(h('header', { class: 'back-head' },
       h('img', { class: ['back-logo', logoSrc ? plateClass(logoSrc) : 'is-mark'], src: logoSrc || MARK_SRC, alt: '' }),
       h('span', { class: 'back-brand' }, mosqueName || APP_NAME)), B.head) : null,
-    parentQr,
-    parentTxt,
-    B.title ? at(h('p', { class: 'back-title' }, 'تواصلوا معنا'), B.title) : null,
-    grid,
-    B.bar ? at(h('div', { class: 'back-phone-bar' },
-      h('span', { class: 'back-phone-label' }, 'للتواصل'),
-      h('span', { class: 'back-phone-num', dir: 'ltr' }, phone.caption)), B.bar) : null);
+    code,
+    label,
+    block);
 }
 
 /**
- * The back of a front sheet: one back per student of the sheet, each behind that student's card when the page is
- * printed double-sided and flipped on the long edge (x mirrored, each slot keeps its turn, in the other direction):
- * back i sits at the mirror of slot i, where card i is. `parentSvgs`: the students' parent QR (by id), or null.
+ * The back of a front sheet: the shared back behind every card when the page is printed double-sided and flipped on
+ * the long edge (x mirrored, each slot keeps its turn, in the other direction): back i sits at the mirror of slot i.
  */
-function backSheet(students, { layout, single, mosqueName, logoSrc, opts, entries, svgs, parentSvgs = null }) {
+function backSheet(count, { layout, single, back }) {
   const L = layoutOf(layout);
   const slots = cardSlots(L.key, { single });
   const el = h('div', { class: ['card-sheet', 'is-back', `layout-${L.key}`, `kind-${L.kind}`, L.orient === 'l' && 'is-landscape'] });
-  students.forEach((s, i) => {
-    const card = backCard(entries, svgs, { layout: L.key, mosqueName, logoSrc, punch: opts.punch !== false,
-      parentSvg: parentSvgs?.get(s.id) ?? null, studentId: s.id });
+  for (let i = 0; i < count; i++) {
+    const card = /** @type {HTMLElement} */ (back.cloneNode(true));
     const r = slots[i];
     const x = PAGE_MM.w - r.x - r.w; // mirrored for the long-edge flip
     placeCard(card, L, r, x, -90);
     el.append(card);
-  });
-  el.append(marksSvg(L.key, single, students.length));
+  }
+  el.append(marksSvg(L.key, single, count));
   return el;
 }
 
-export const PARENT_LOCAL_NOTE = 'تنبيه: هذه النسخة تعمل من عنوان محلي، ورمز ولي الأمر المطبوع منها لن يعمل خارج هذه الشبكة — اطبع من التطبيق المثبّت.';
+export const PORTAL_LOCAL_NOTE = 'تنبيه: هذه النسخة تعمل من عنوان محلي، ورابط بوابة الأهل المطبوع منها لن يعمل خارج هذه الشبكة — اطبع من التطبيق المثبّت.';
 
 /**
- * True when the app runs from a plain-http address (a local copy on the network, not the installed https app): a
- * parent QR printed from it links to that address, which a parent's phone cannot open elsewhere.
+ * True when the app runs from a plain-http address (a local copy on the network, not the installed https app): the
+ * portal link printed from it points to that address, which a parent's phone cannot open elsewhere.
  * @param {{protocol: string}} [loc]
  */
 export function localAddress(loc = location) {
   return loc.protocol !== 'https:';
 }
 
-/** The app's own base URL (the folder of index.html and parent.html), for the parent QR. */
+/** The app's own base URL (the folder of index.html and parent/), for the portal link. */
 export function appSite() {
   return new URL('.', location.href).href;
-}
-
-/**
- * The parent-page QR (SVG) of each student (core/parent cardParentIds): the same on every
- * device of the group. The server goes in the link only when it is not the default one.
- * @param {import('../types.js').Student[]} students
- * @param {{dataKey: Uint8Array, server?: string}} sync the sync state
- * @param {Map<string, string>} [cache] id → SVG, filled in place
- * @returns {Promise<Map<string, string>>}
- */
-export async function parentSvgsFor(students, sync, cache = new Map()) {
-  const norm = (u) => String(u || '').replace(/\/+$/, '');
-  const server = sync.server && norm(sync.server) !== norm(DEFAULT_SYNC_SERVER) ? sync.server : undefined;
-  const site = appSite();
-  await Promise.all(students.filter((s) => !cache.has(s.id)).map(async (s) => {
-    const { pid, pkey } = await cardParentIds(s.id, s.name);
-    cache.set(s.id, qrSvg(parentUrl(site, pid, pkey, server), 4));
-  }));
-  return cache;
 }
 
 // ---------- hand-picked selection sheet ----------
@@ -597,21 +580,16 @@ export async function render(root, params = {}) {
     showHalaqa: settings.cardHalaqa !== false,
     punch: settings.cardPunchMark !== false,
     back: settings.cardBack === true,
-    // the parent QR on each back: with sync only (default on); never printed without sync, whatever is stored
-    parentQr: settings.cardParentQr !== false,
     photoFilter: !single && ['none', 'with'].includes(params.photo) ? params.photo : 'all', // all | none (no photo) | with
   };
   const photo = (settings.photoDisplay?.cards ?? photosShown('cards')) !== false;
   const cardOpts = () => ({ showHalaqa: state.showHalaqa, punch: state.punch, photo });
   const hasPhoto = (s) => s.photo instanceof Blob;
-  const backEntries = socialEntries(settings.socialLinks, settings.countryCode);
-  const backSvgs = backEntries.map((e) => qrSvg(e.url, 4));
+  // The back: the link chosen in Settings (default the first, or none) and, with sync, the portal's short link.
+  const backQrLink = backLinkEntry(socialEntries(settings.socialLinks, settings.countryCode), settings.cardBackLink);
+  const backLinkSvg = backQrLink ? qrSvg(backQrLink.url, 4) : '';
   const syncState = await getSyncState().catch(() => null);
-  // TODO(1.9 card back): the per-student parent QR is gone (parents use the portal); the back is rebuilt with the
-  // portal line and one mosque QR. Until then no parent QR is printed and its option stays hidden.
-  const canParent = false;
-  const parentOn = () => canParent && state.parentQr;
-  const parentCache = new Map(); // id → the student's parent QR (SVG)
+  const portal = syncState ? portalShortText(portalUrl(appSite(), syncState.server, DEFAULT_SYNC_SERVER)) : null;
 
   const page = h('section', { class: ['page', 'cards-page', single && 'is-single-page'] });
   root.append(page);
@@ -793,25 +771,15 @@ export async function render(root, params = {}) {
   const backInput = backRow.querySelector('input');
   /** What the back holds now: the hint, and the switch (off and disabled when there is nothing to print). */
   const paintBackRow = () => {
-    const contacts = backEntries.length ? `رموز التواصل (${toArabicDigits(backEntries.length)})` : '';
-    const what = parentOn() ? (contacts ? `رمز ولي الأمر و${contacts}` : 'رمز ولي الأمر') : contacts;
+    const what = [backQrLink ? `رمز «${backQrLink.label}»` : '', portal ? 'سطر بوابة الأهل' : ''].filter(Boolean).join(' و');
     backRow.querySelector('.field-hint').textContent = what
       ? `${what} على ظهر كل بطاقة — اطبع على الوجهين واقلب على الحافة الطويلة`
-      : 'أضف روابط المسجد أولاً من الإعدادات ← الصور والبطاقات';
+      : 'اختر رابط المسجد أولاً من الإعدادات ← الصور والبطاقات';
     backInput.disabled = !what;
     backInput.checked = state.back && !!what;
   };
-  // the student's own parent-page QR on the back (device-local; shown only with sync)
-  const parentRow = optionRow('رمز ولي الأمر على ظهر البطاقة', 'من يحمل البطاقة يرى حضور الطالب', 'data-card-parent', state.parentQr, (v) => {
-    state.parentQr = v;
-    saveSettings({ cardParentQr: v }).catch(() => {});
-    refresh();
-  });
-  parentRow.hidden = !canParent;
-  // printed from a local http copy, the parent link only works on this network: say so
-  const localNote = h('p', { class: 'field-hint cards-local-note', 'data-parent-local': '', role: 'note', hidden: true }, PARENT_LOCAL_NOTE);
-  // a small size holds fewer contact codes on its back than are set: say so under the option
-  const backNote = h('p', { class: 'field-hint cards-back-note', 'data-back-note': '', hidden: true });
+  // printed from a local http copy, the portal link only works on this network: say so
+  const localNote = h('p', { class: 'field-hint cards-local-note', 'data-portal-local': '', role: 'note', hidden: true }, PORTAL_LOCAL_NOTE);
 
   // The hash follows the screen: the link's selection stays in it only while that selection is the one shown.
   const syncHash = () => history.replaceState(history.state, '', cardsHash(state.halaqa, state.newOnly, state.picked ? state.link : null));
@@ -905,7 +873,7 @@ export async function render(root, params = {}) {
   const optionsSummary = h('summary', { class: 'cards-options-summary' }, optionsText);
   const optionsBox = h('details', { class: 'cards-options-box' }, optionsSummary,
     h('div', { class: 'cards-options-body' }, layoutField,
-      h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, parentRow, localNote, backNote, cutsRow)));
+      h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, localNote, cutsRow)));
   optionsBox.open = !Number.isFinite(settings.cardsPrintedAt);
   let backsOn = false; // the back side prints now (refresh)
   function paintOptionsSummary() {
@@ -985,23 +953,17 @@ export async function render(root, params = {}) {
     const shown = shownNow();
     const n = shown.length;
     // printed pages: with the back side on, every sheet has its back page after it
-    const withParent = parentOn() && L.kind !== 'sticker';
-    const backs = state.back && L.kind !== 'sticker' && (backEntries.length > 0 || withParent);
+    const backs = state.back && L.kind !== 'sticker' && !!(backQrLink || portal);
     const pages = sheetCount(n, state.layout, { single }) * (backs ? 2 : 1);
     page.dataset.layout = state.layout;
     paintPicker();
     punchRow.hidden = L.kind === 'sticker';
     halaqaRow.hidden = L.kind === 'sticker';
     backRow.hidden = L.kind === 'sticker';
-    parentRow.hidden = !canParent || L.kind === 'sticker';
     paintBackRow();
-    localNote.hidden = !(backs && withParent && localAddress());
+    localNote.hidden = !(backs && portal && localAddress());
     backsOn = backs;
     paintOptionsSummary();
-    const backFits = backEntries.length && L.kind !== 'sticker'
-      ? backLayout(state.layout, { count: backEntries.length, punch: state.punch, phone: backEntries.some((e) => e.key === 'phone'), parent: withParent }).count : 0;
-    backNote.hidden = !(backs && backEntries.length && backFits < backEntries.length);
-    backNote.textContent = backNote.hidden ? '' : `هذا المقاس يتسع لـ ${toArabicDigits(backFits)} من ${toArabicDigits(backEntries.length)} رموز تواصل`;
     onLayoutChange();
     if (!single && all.length) { paintPhotoChips(); paintNewChip(); }
     title.textContent = single ? `بطاقة ${student.name}`
@@ -1048,19 +1010,16 @@ export async function render(root, params = {}) {
       sheets.style.setProperty('--cy', `${slot.y - SINGLE_PAD_MM}mm`);
       sheets.style.setProperty('--frame-ratio', `${L.cardW + 2 * SINGLE_PAD_MM} / ${L.cardH + 2 * SINGLE_PAD_MM}`);
     }
+    // the back is the same for every card: built once, cloned into each slot
+    const back = backs ? backCard({ layout: state.layout, mosqueName, logoSrc, punch: state.punch, link: backQrLink, linkSvg: backLinkSvg, portal }) : null;
     for (let i = 0; i < n; i += per) {
       const slice = shown.slice(i, i + per);
-      let parentSvgs = null;
-      if (backs && withParent) {
-        parentSvgs = await parentSvgsFor(slice, syncState, parentCache);
-        if (my !== token) return;
-      }
       const frame = h('div', { class: 'sheet-frame', 'aria-label': `صفحة ${toArabicDigits(i / per + 1)}` },
         sheet(slice, { layout: state.layout, single, mosqueName, logoSrc, opts: cardOpts() }));
       sheets.append(frame);
       if (backs) {
         sheets.append(h('div', { class: 'sheet-frame is-back-frame', 'aria-label': `ظهر الصفحة ${toArabicDigits(i / per + 1)}` },
-          backSheet(slice, { layout: state.layout, single, mosqueName, logoSrc, opts: cardOpts(), entries: backEntries, svgs: backSvgs, parentSvgs })));
+          backSheet(slice.length, { layout: state.layout, single, back })));
       }
       if (i === 0) fit();
       if ((i / per) % 3 === 2) {

@@ -2,8 +2,9 @@
 // for every preset × orientation, the stickers and one custom size (chosen through the size picker), and decodes
 // every card slot of the rasterized PDF like verify-ui does, turned slots turned back upright (Chromium-independent
 // check of the print layout): ⌈25 / perPage⌉ pages, 25 unique QRs, the smallest QR ≥ the layout's minSymbolMm.
-// Then the back side with sync on (std-p mixed turned, md-p all turned, lg-p): every back page's parent QR, read at
-// the mirror of each front slot, is the parent link of the student whose front is there (≥ 20 mm).
+// Then the back side with sync on (std-p mixed turned, md-p all turned, lg-p, std-l side by side): the one shared back
+// (1.9) behind every front: its single QR, read at the mirror of each front slot, is the mosque link chosen in Settings
+// (≥ 15 mm with its quiet zone), and every back page is there.
 // Usage: node tests/e2e/firefox-print.mjs [baseUrl] [outDir]. Needs firefox + poppler.
 // Prints FIREFOX-PRINT:PASS / FAIL.
 import { spawn, spawnSync } from 'node:child_process';
@@ -14,7 +15,6 @@ import { join } from 'node:path';
 import { chooseLayout } from './picker.mjs';
 const tools = await import('./qr-tools.mjs');
 const layouts = await import('../../js/core/card-layouts.js');
-const parent = await import('../../js/core/parent.js');
 const base = (process.argv[2] || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const PDFTOPPM = spawnSync('pdftoppm', ['-v']).status === 0 ? 'pdftoppm' : existsSync('/usr/bin/pdftoppm') ? '/usr/bin/pdftoppm' : null;
 if (!PDFTOPPM) { console.log('pdftoppm not found\nFIREFOX-PRINT:FAIL'); process.exit(1); }
@@ -87,13 +87,13 @@ try {
     if (!ok) failed++;
     console.log(`${ok ? 'PASS' : 'FAIL'} firefox ${L}: ${per}/page, turned ${slots.filter((s) => s.rot).length} pages=${pages} (want ${want}) decoded=${got.length} unique=${new Set(got).size} minQR=${minMm.toFixed(1)}mm (want ≥ ${minWant})`);
   }
-  // the back side with the parent QR (sync on; no contact links, so each back slot holds one QR)
-  const KEY = Array(32).fill(3);
+  // the back side (sync on: the portal line; one mosque link chosen: its QR behind every card)
+  const LINK = 'https://t.me/fajr_men';
   await ev(`(async () => { const repo = await import('./js/data/repo.js');
     await repo.setSyncState({ server: 'http://127.0.0.1:9/', group: 'g1', deviceId: 'd1', token: 't', role: 'main', deviceName: 'ff',
-      dataKey: new Uint8Array(${JSON.stringify(KEY)}), lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
-    await repo.saveSettings({ cardBack: true, cardParentQr: true, socialLinks: null }); return true; })()`);
-  for (const L of ['std-p', 'md-p', 'lg-p']) {
+      dataKey: new Uint8Array(32).fill(3), lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
+    await repo.saveSettings({ cardBack: true, cardBackLink: 'telegram', socialLinks: { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men' } }); return true; })()`);
+  for (const L of ['std-p', 'md-p', 'lg-p', 'std-l']) {
     await ev(`location.hash = '#/settings', true`); await sleep(400);
     await ev(`location.hash = '#/cards', true`); await sleep(800);
     await driver.ready();
@@ -112,17 +112,15 @@ try {
       for (const s of slots) {
         const f = tools.decodeSlot(front, { x: s.x * k, y: s.y * k, w: s.w * k, h: s.h * k, rot: s.rot });
         if (!f) continue;
-        const id = f.data.split('|')[1];
         const b = tools.decodeSlot(back, { x: (210 - s.x - s.w) * k, y: s.y * k, w: s.w * k, h: s.h * k, rot: s.rot });
-        const link = b && parent.parseParentUrl(b.data);
-        const want = await parent.parentIds(new Uint8Array(KEY), id);
-        if (link && link.pid === want.pid && link.pkey === want.pkey) { matched++; minMm = Math.min(minMm, tools.symbolPx(b.location) / k); } else wrong++;
+        if (b && b.data === LINK) { matched++; minMm = Math.min(minMm, tools.symbolPx(b.location) / k); } else wrong++;
       }
     }
     const pages = Number(spawnSync('pdfinfo', [pdf], { encoding: 'utf8' }).stdout.match(/Pages:\s+(\d+)/)?.[1]);
-    const ok = pages === 2 * Math.ceil(25 / layouts.perPage(L)) && matched === 25 && !wrong;
+    // the symbol of a 15 mm box (quiet zone included) is at least 15 × 21 / 29 mm for the shortest link's version
+    const ok = pages === 2 * Math.ceil(25 / layouts.perPage(L)) && matched === 25 && !wrong && minMm >= 10;
     if (!ok) failed++;
-    console.log(`${ok ? 'PASS' : 'FAIL'} firefox back ${L}: pages=${pages} parent QRs behind their fronts=${matched}/25 wrong=${wrong} minSymbol=${minMm.toFixed(1)}mm`);
+    console.log(`${ok ? 'PASS' : 'FAIL'} firefox back ${L}: pages=${pages} the chosen link's QR behind every front=${matched}/25 wrong=${wrong} minSymbol=${minMm.toFixed(1)}mm`);
   }
 } catch (err) { failed++; console.log('FAIL firefox: ' + err.message); }
 finally { try { await send('session.end'); } catch {} ff.kill(); }

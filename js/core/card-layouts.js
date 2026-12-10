@@ -586,150 +586,86 @@ export function badgeBrandBox(value, opts = {}) {
   return brandOf(r.b, r.arr, r.t, !!halaqa, brandMinOf(r.L));
 }
 
-// ---------- card back: the mosque's contact QR codes and, with sync, the student's parent-page QR ----------
+// ---------- card back (1.9): one shared design — the mosque brand, at most one QR for the mosque's pages, and with
+// sync the line pointing parents to the portal ----------
 
-const BACK_TEXT_MM = 4; // the label under each contact QR
-/** Smallest contact QR on a back (mm, quiet zone included). */
+/** Smallest mosque QR on a back (mm, quiet zone included), as the contact codes had before 1.9. */
 export const BACK_MIN_QR_MM = 15;
-const BACK_TITLE_MM = 4.5; // «تواصلوا معنا» with its margins
-// From the roomiest back to the most compact: header height, title shown, phone bar height.
-const BACK_STEPS = [{ head: 9, title: true, bar: 7.5 }, { head: 9, title: false, bar: 7.5 }, { head: 7, title: false, bar: 6 }];
-/** Smallest parent-page QR on a back (mm, quiet zone included): it is never dropped. */
-export const PARENT_MIN_QR_MM = 20;
-const PARENT_MAX_QR_MM = 28;
-const PARENT_GAP = 1.5; // between the parent QR and its text
-const PARENT_TEXT_MIN_W = 15; // the caption and hint beside the QR: narrowest box
-const PARENT_TEXT_MAX_W = 26; // … and widest (the QR and its text are centred together)
-const PARENT_TEXT_WS = [PARENT_TEXT_MAX_W, 22, 18, PARENT_TEXT_MIN_W]; // tried widest first, narrower to keep more codes
-const PARENT_TEXT_H = 10; // the caption and hint under the QR: one caption line, two hint lines
+const BACK_MAX_QR_MM = 32;
+const BACK_LABEL_MM = 4; // the link's name under its QR
+const BACK_HEADS = [9, 7, 0]; // the brand header, roomiest first; it goes only when nothing else fits (smallest sizes)
+/** Height of the portal block under the QR: «تابع حضور ابنك: بوابة الأهل» and the portal's short link (≤ 2 lines). */
+export const PORTAL_BLOCK_MM = 9.5;
+/** Narrowest portal block beside the QR (a landscape back). */
+export const PORTAL_SIDE_MIN_W = 24;
+const BACK_GAP = 1;
 
 /**
- * Best grid for `n` QR codes in a w×h mm area: the column count giving the largest QR.
- * @param {number} n @param {number} w @param {number} h @param {number} maxQr
- * @returns {{cols: number, qr: number}}
- */
-export function backGrid(n, w, h, maxQr) {
-  let best = { cols: 1, qr: 0 };
-  for (let cols = 1; cols <= n; cols++) {
-    const rows = Math.ceil(n / cols);
-    const qr = Math.min(w / cols - 2, h / rows - BACK_TEXT_MM - 1.5, maxQr);
-    if (qr > best.qr + 0.01) best = { cols, qr };
-  }
-  return best;
-}
-
-/**
- * The boxes (mm) of a card back in any badge size and orientation: the band (punch on only), the brand header,
- * the title, the grid of `count` contact QR codes and the phone bar (`phone`). The QR codes stay at least 15 mm:
- * the title goes first, then the header and bar get smaller, then the last codes are left out (`count` is how
- * many are printed; the phone number stays in its bar). As a last resort on the smallest cards the header goes too.
- * With `parent` the back also holds the student's parent-page QR (≥ 20 mm, never dropped) with its caption and
- * hint (`parent: {qr, text, shape}`; shape 'beside': the text beside the QR, 'under': under it). The contact codes
- * share what is left under the same rules and may all go (`count` 0, `grid` null); the header goes only when even
- * the parent QR alone does not fit with it.
+ * The boxes (mm) of a card back in any badge size and orientation, inside the bleed-safe margin (`safeMm`): the band
+ * and its punch-hole guide (punch on only), the brand header (logo + mosque name), the mosque's QR (`qr`) with its
+ * label under it, and the portal block (`portal`, sync on). The QR is the largest that fits, between 15 and 32 mm:
+ * `stack` puts the QR and its label in the middle and the portal block across the bottom; `side` (wide bodies) puts
+ * the portal block on the right (the reading start) and the QR on the left. The roomier arrangement wins; the header
+ * shrinks, then goes, only when the QR would be under 15 mm. Without a QR the portal block is centred in the body.
  * @param {string} value layout value
- * @param {{count: number, punch?: boolean, phone?: boolean, parent?: boolean}} opts
- * @returns {{band: Box|null, hole: Box|null, head: Box|null, title: Box|null, grid: Box|null, bar: Box|null,
- *   cols: number, qr: number, count: number, parent: {qr: Box, text: Box, shape: 'beside'|'under'}|null}}
+ * @param {{qr?: boolean, portal?: boolean, punch?: boolean}} [opts]
+ * @returns {{band: Box|null, hole: Box|null, head: Box|null, code: Box|null, label: Box|null, portal: Box|null,
+ *   arr: 'stack'|'side'|null}}
  */
-export function backLayout(value, { count, punch = true, phone = false, parent = false }) {
+export function backLayout(value, { qr = true, portal = false, punch = true } = {}) {
   const L = layoutOf(value);
   const W = L.cardW, H = L.cardH, p = L.safeMm;
   const top = punch ? BADGE_BAND_MM + 0.8 : p;
-  const frame = (head, bar) => ({
-    headBox: head ? { x: p, y: top, w: W - 2 * p, h: head } : null,
-    barBox: phone ? { x: p, y: H - p - bar, w: W - 2 * p, h: bar } : null,
-  });
-  let r = null;
-  if (parent) {
-    r = parentBack({ W, H, p, top, count: Math.max(0, count), frame });
-  } else {
-    const build = (n, { head, title, bar }) => {
-      const { headBox, barBox } = frame(head, bar);
-      const titleBox = title ? { x: p, y: top + head + 0.6, w: W - 2 * p, h: BACK_TITLE_MM - 0.6 } : null;
-      const gy = top + head + (title ? BACK_TITLE_MM : head ? 1 : 0);
-      const grid = { x: p, y: gy, w: W - 2 * p, h: (barBox ? barBox.y - 0.8 : H - p) - gy };
-      const g = backGrid(n, grid.w, grid.h, n === 1 ? 40 : 32);
-      return { head: headBox, title: titleBox, grid, bar: barBox, cols: g.cols, qr: g.qr, count: n, parent: null };
-    };
-    for (let n = Math.max(1, count); n >= 1 && !r; n--) {
-      for (const step of n === count ? BACK_STEPS : BACK_STEPS.slice(-1)) {
-        const c = build(n, step);
-        if (c.qr >= BACK_MIN_QR_MM - 1e-9) { r = c; break; }
-      }
-    }
-    r ||= build(1, { head: 0, title: false, bar: 6 });
+  const bottom = H - p;
+  const band = punch ? { x: 0, y: 0, w: W, h: BADGE_BAND_MM } : null;
+  const hole = punch ? { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 } : null; // the front's punch-hole guide (badgeBoxes)
+  const frame = (head) => {
+    const y = top + head + (head ? BACK_GAP : 0);
+    return { head: head ? { x: p, y: top, w: W - 2 * p, h: head } : null, body: { x: p, y, w: W - 2 * p, h: bottom - y } };
+  };
+  if (!qr) {
+    const { head, body } = frame(BACK_HEADS[0]);
+    const ph = Math.min(body.h, PORTAL_BLOCK_MM + 4);
+    return { band, hole, head, code: null, label: null, portal: portal ? { x: body.x, y: body.y + (body.h - ph) / 2, w: body.w, h: ph } : null, arr: null };
   }
-  const hole = { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 }; // the front's punch-hole guide (badgeBoxes)
-  return { band: punch ? { x: 0, y: 0, w: W, h: BADGE_BAND_MM } : null, hole: punch ? hole : null, ...r };
+  for (const headH of BACK_HEADS) {
+    const { head, body } = frame(headH);
+    const both = [stackArr(body, portal), portal ? sideArr(body) : null];
+    // a tie goes to the shape of the card: side by side on a landscape one
+    const options = (W > H ? both.reverse() : both).filter((o) => o && o.q >= BACK_MIN_QR_MM - 1e-9);
+    if (!options.length) continue;
+    const best = options.reduce((a, o) => (o.q > a.q + 0.01 ? o : a));
+    return { band, hole, head, ...best.boxes, arr: best.arr };
+  }
+  // Unreachable for an accepted size (tests sweep them): the QR at its minimum under the band.
+  const { body } = frame(0);
+  const q = BACK_MIN_QR_MM;
+  return { band, hole, head: null, code: { x: body.x + (body.w - q) / 2, y: body.y, w: q, h: q },
+    label: { x: body.x, y: body.y + q, w: body.w, h: BACK_LABEL_MM }, portal: null, arr: 'stack' };
 }
 
-/**
- * A back with the parent QR: the most contact codes first, then the roomiest header, title and bar, then the
- * arrangement that suits the body's shape, then the largest parent QR (up to 28 mm). Portrait bodies put the parent
- * QR on top, the codes under it; landscape ones put it on the right (the reading start), the codes on its left.
- */
-function parentBack({ W, H, p, top, count, frame }) {
-  const steps = [...BACK_STEPS, { head: 0, title: false, bar: 6 }];
-  for (let n = count; n >= 0; n--) {
-    for (const step of steps) {
-      if (step.head === 0 && n > 0) continue; // the header goes only for the parent QR itself
-      const { headBox, barBox } = frame(step.head, step.bar);
-      const y = top + step.head + (step.head ? 1 : 0);
-      const body = { x: p, y, w: W - 2 * p, h: (barBox ? barBox.y - 0.8 : H - p) - y };
-      const order = W > H ? ['side-beside', 'side-under', 'top-beside', 'top-under'] : ['top-beside', 'top-under', 'side-beside', 'side-under'];
-      for (const arr of n ? order : ['top-beside', 'top-under']) {
-        for (let P = PARENT_MAX_QR_MM; P >= PARENT_MIN_QR_MM - 1e-9; P -= 0.5) {
-          for (const tw of arr.endsWith('beside') ? PARENT_TEXT_WS : [0]) {
-            const c = parentArrange(arr, body, P, n, step.title, tw);
-            if (c) return { head: headBox, bar: barBox, ...c };
-          }
-        }
-      }
-    }
-  }
-  // Unreachable for an accepted size (tests sweep them): the parent QR alone at its minimum, nothing else.
-  const body = { x: p, y: top, w: W - 2 * p, h: H - p - top };
-  return { head: null, bar: null, ...parentArrange('top-under', body, PARENT_MIN_QR_MM, 0, false, 0, true) };
+/** The QR and its label in the middle of `body`, the portal block (when shown) across its bottom. */
+function stackArr(body, portal) {
+  const ph = portal ? PORTAL_BLOCK_MM + BACK_GAP : 0;
+  const room = body.h - ph; // for the QR and its label
+  const q = Math.min(room - BACK_LABEL_MM, body.w, BACK_MAX_QR_MM);
+  const y = body.y + (room - q - BACK_LABEL_MM) / 2;
+  return { q, arr: /** @type {const} */ ('stack'), boxes: {
+    code: { x: body.x + (body.w - q) / 2, y, w: q, h: q },
+    label: { x: body.x, y: y + q, w: body.w, h: BACK_LABEL_MM },
+    portal: portal ? { x: body.x, y: body.y + body.h - PORTAL_BLOCK_MM, w: body.w, h: PORTAL_BLOCK_MM } : null,
+  } };
 }
 
-/**
- * One arrangement of the parent QR (size P, its text `tw` mm wide when beside it) and `n` contact codes in `body`;
- * null when it does not fit.
- */
-function parentArrange(arr, body, P, n, title, tw, force = false) {
-  const [where, shape] = arr.split('-');
-  const side = where === 'side';
-  // the parent block: the QR and its text, beside or under it
-  let bw, bh;
-  if (shape === 'beside') {
-    const room = (side ? body.w * 0.6 : body.w) - P - PARENT_GAP;
-    if (room < tw - 1e-9 && !force) return null;
-    bw = P + PARENT_GAP + tw; bh = P;
-  } else {
-    bw = side ? Math.max(P, PARENT_TEXT_MIN_W) : body.w; bh = P + PARENT_TEXT_H;
-  }
-  if ((bw > body.w + 1e-9 || bh > body.h + 1e-9) && !force) return null;
-  // the region left for the contact codes (and their title)
-  let region = null;
-  if (n) {
-    region = side ? { x: body.x, y: body.y, w: body.w - bw - 2, h: body.h } : { x: body.x, y: body.y + bh + 1, w: body.w, h: body.h - bh - 1 };
-    if (region.w <= 0 || region.h <= 0) return null;
-  }
-  const titleBox = n && title ? { x: region.x, y: region.y + 0.6, w: region.w, h: BACK_TITLE_MM - 0.6 } : null;
-  const grid = n ? { x: region.x, y: region.y + (title ? BACK_TITLE_MM : 0), w: region.w, h: region.h - (title ? BACK_TITLE_MM : 0) } : null;
-  const g = n ? backGrid(n, grid.w, grid.h, 32) : { cols: 0, qr: 0 };
-  if (n && g.qr < BACK_MIN_QR_MM - 1e-9) return null;
-  // the block: on top (portrait) or on the right (landscape); alone, centred in the body
-  const bx = side ? body.x + body.w - bw : body.x + (body.w - bw) / 2;
-  const by = n && !side ? body.y : body.y + (body.h - bh) / 2;
-  let qr, text;
-  if (shape === 'beside') { // RTL: the QR on the right, its text on the left
-    qr = { x: bx + bw - P, y: by, w: P, h: P };
-    text = { x: bx, y: by, w: bw - P - PARENT_GAP, h: P };
-  } else {
-    qr = { x: bx + (bw - P) / 2, y: by, w: P, h: P };
-    text = { x: bx, y: by + P + 0.4, w: bw, h: PARENT_TEXT_H - 0.4 };
-  }
-  return { title: titleBox, grid, cols: g.cols, qr: g.qr, count: n, parent: { qr, text, shape } };
+/** The portal block on the right of `body` (RTL: read first), the QR and its label on the left. */
+function sideArr(body) {
+  const q = Math.min(body.h - BACK_LABEL_MM, body.w - PORTAL_SIDE_MIN_W - 2 * BACK_GAP, BACK_MAX_QR_MM);
+  const col = Math.max(q, 0);
+  const y = body.y + (body.h - col - BACK_LABEL_MM) / 2;
+  const tx = body.x + col + 2 * BACK_GAP;
+  return { q, arr: /** @type {const} */ ('side'), boxes: {
+    code: { x: body.x, y, w: col, h: col },
+    label: { x: body.x, y: y + col, w: col, h: BACK_LABEL_MM },
+    portal: { x: tx, y: body.y, w: body.x + body.w - tx, h: body.h },
+  } };
 }

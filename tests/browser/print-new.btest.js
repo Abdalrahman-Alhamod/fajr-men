@@ -225,7 +225,7 @@ test('print-new: the options box is open on first use and closed once cards were
     const summary = box.querySelector('summary').textContent;
     assert(summary.startsWith('خيارات الطباعة: '), summary);
     assert(summary.includes('قياسية') && summary.includes('عمودي') && summary.includes('علامات القص'), summary);
-    for (const sel of ['[data-size]', '[data-sizes-more]', '[data-orient="l"]', '[data-custom-w]', '[data-cuts]', '[data-card-halaqa]', '[data-card-punch]', '[data-card-back]', '[data-card-parent]']) {
+    for (const sel of ['[data-size]', '[data-sizes-more]', '[data-orient="l"]', '[data-custom-w]', '[data-cuts]', '[data-card-halaqa]', '[data-card-punch]', '[data-card-back]']) {
       assert(box.querySelector(sel), 'in the box: ' + sel);
     }
     assert(!box.querySelector('[data-action="pick"]') && !box.querySelector('[data-action="print"]'), 'the selection and printing stay outside');

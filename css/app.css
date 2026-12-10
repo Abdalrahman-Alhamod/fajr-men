@@ -1265,7 +1265,6 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .cards-new-filter { flex: 1 1 100%; }
 .cards-options { display: grid; gap: 10px; }
 .cards-options > [hidden] { display: none; }
-.cards-back-note { margin-block-start: -4px; padding-inline: 14px; color: var(--c-accent); }
 .cards-local-note { margin-block-start: -4px; padding-inline: 14px; color: var(--c-accent); font-weight: 600; }
 .cards-photo-filter { flex: 1 1 100%; flex-wrap: wrap; }
 .pick-filters { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -1380,8 +1379,8 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .qr-badge .qr-card-code svg { inline-size: 100%; block-size: 100%; }
 .qr-badge .qr-card-id { display: flex; align-items: center; justify-content: center; font-size: calc((2.3mm + .3mm * var(--bt)) * var(--bg)); line-height: 1; }
 
-/* card back (Settings → «الوجه الخلفي للبطاقات»): the mosque's contact QR codes, mirrored behind every card;
-   the parts sit at the boxes of backLayout (core/card-layouts.js) */
+/* card back (1.9): one shared design behind every card — the mosque brand, the chosen link's QR (Settings → «الرابط على
+   ظهر البطاقة») and, with sync, the portal line; the parts sit at the boxes of backLayout (core/card-layouts.js) */
 .qr-back { display: block; padding: 0; }
 .qr-back > * { position: absolute; box-sizing: border-box; margin: 0; }
 .back-head {
@@ -1393,30 +1392,21 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .back-logo.is-mark { padding: 0; background: none; }
 .back-brand { min-width: 0; font-size: 2.6mm; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; text-align: center;
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.back-title { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 3mm; font-weight: 700; color: #8A5205; line-height: 1.3; }
-.back-grid { display: grid; align-content: space-evenly; justify-items: center; gap: 1.2mm 1mm; }
-.back-item { display: flex; flex-direction: column; align-items: center; gap: .5mm; min-width: 0; max-inline-size: 100%; }
 .back-qr { line-height: 0; background: #FFFFFF; }
 .back-qr svg { display: block; inline-size: 100%; block-size: 100%; }
-.back-label { font-size: 2.6mm; font-weight: 700; color: #0F1E36; line-height: 1.2; white-space: nowrap; }
-/* the contact number: its own bar across the bottom of the back */
-.back-phone-bar {
-  display: flex; align-items: center; justify-content: center; gap: 2mm; padding: 0 3mm; border-radius: 2.4mm;
-  background: linear-gradient(160deg, #0B1B33 0%, #1F3263 100%); color: #FFFFFF; box-shadow: inset 0 -.6mm 0 #F2B544;
-}
-.back-phone-label { font-size: 2.4mm; font-weight: 600; color: #F6C35A; white-space: nowrap; }
-.back-phone-num { font-size: 3.4mm; font-weight: 700; letter-spacing: .04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* the student's parent-page QR (with sync): the QR and its caption and hint, beside or under it */
-.back-parent-qr { line-height: 0; background: #FFFFFF; }
-.back-parent-qr svg { display: block; inline-size: 100%; block-size: 100%; }
-.back-parent-text { display: flex; flex-direction: column; justify-content: center; gap: .3mm; min-width: 0; color: #0F1E36; }
-.back-parent-text.is-beside { text-align: start; align-items: flex-start; }
-.back-parent-text.is-under { text-align: center; align-items: center; justify-content: flex-start; }
-.back-parent-caption { font-weight: 700; color: #0B1B33; line-height: 1.25; white-space: nowrap; }
-.back-parent-hint { font-weight: 600; color: #4A5568; line-height: 1.25; overflow-wrap: anywhere; }
-.back-whatsapp .back-label, .back-phone .back-label { color: #128C4B; }
-.back-telegram .back-label { color: #1C7DB5; }
-.back-facebook .back-label { color: #1F4FA8; }
+.back-label { display: flex; align-items: center; justify-content: center; font-size: 2.6mm; font-weight: 700; color: #0F1E36; line-height: 1.2;
+  white-space: nowrap; text-align: center; }
+.back-label.back-whatsapp, .back-label.back-phone { color: #128C4B; }
+.back-label.back-telegram { color: #1C7DB5; }
+.back-label.back-facebook { color: #1F4FA8; }
+/* the portal line: «تابع حضور ابنك: بوابة الأهل» and the portal's short link */
+.back-portal { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4mm; min-width: 0;
+  text-align: center; color: #0F1E36; border-block-start: .25mm solid #E3C68A; padding-block-start: .4mm; }
+.back-portal.is-side { border-block-start: 0; padding-block-start: 0; border-inline-end: .25mm solid #E3C68A; padding-inline-end: 1mm; }
+.back-portal.is-alone { border-block-start: 0; padding-block-start: 0; }
+.back-portal-line { font-weight: 700; color: #0B1B33; line-height: 1.25; }
+.back-portal-url { font-weight: 700; color: #8A5205; line-height: 1.25; unicode-bidi: isolate; }
+.back-url-part { white-space: nowrap; }
 
 /* stickers (48×56 mm): QR + name only */
 .qr-sticker { grid-template-rows: auto minmax(0, 1fr); justify-items: center; padding: 3.5mm 3mm 2.5mm; }
@@ -1859,6 +1849,23 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .sync-scan-msg { margin: 0; text-align: center; font-weight: 600; }
 .sync-scan-msg.is-error { color: var(--c-absent-text); }
 .sync-paste { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .875rem; text-align: left; }
+/* «بوابة الأهل» (Settings → المزامنة): the one link for parents, share / copy / a large QR on screen. */
+.portal-card { display: grid; gap: 12px; }
+.portal-card > .card-title { margin-block-end: 0; }
+.portal-line { margin: 0; line-height: 1.7; color: var(--c-text); }
+.portal-link { margin: 0; padding: 8px 12px; border-radius: var(--r-control); background: var(--c-surface-2); border: 1px solid var(--c-border);
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .875rem; line-height: 1.6; text-align: left; overflow-wrap: anywhere;
+  user-select: all; -webkit-user-select: all; color: var(--c-text); }
+.portal-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.portal-actions .btn-primary { grid-column: 1 / -1; }
+.portal-card .notice[hidden] { display: none; }
+.portal-card .notice .grow { display: grid; gap: 2px; line-height: 1.6; }
+.portal-refused-hint { font-size: .875rem; }
+.portal-qr-body { display: grid; gap: 10px; justify-items: center; text-align: center; }
+.portal-qr { inline-size: min(76vw, 340px, 56vh); padding: 10px; border-radius: var(--r-control); background: #fff; line-height: 0; }
+.portal-qr svg { inline-size: 100%; block-size: auto; }
+.portal-qr-link { margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .875rem; overflow-wrap: anywhere; color: var(--c-text); }
+.portal-qr-hint { margin: 0; line-height: 1.6; }
 .scan-banner.is-info { background: #2563A8; }
 .scan-stage[data-flash="info"] .scan-frame { --frame-color: #7FB2F0; }
 

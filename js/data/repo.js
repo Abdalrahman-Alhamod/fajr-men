@@ -34,8 +34,8 @@ const DEFAULTS = Object.freeze({
   // older version moves to its new value once, see getSettings), crop marks, halaqa on the card, lanyard
   // punch-hole guide on badges.
   cardLayout: DEFAULT_LAYOUT, cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false,
-  // the student's parent-page QR on each card back (device-local; used only with sync)
-  cardParentQr: true, shareTime: true, shareNames: 'full', waAllNames: false,
+  // the one mosque link printed as a QR on the card back: '' the first link, a socialLinks key, or 'none' (device-local)
+  cardBackLink: '', shareTime: true, shareNames: 'full', waAllNames: false,
   // Where student photos are shown (shared, travels in backups): scan screen, printed cards, boards, lists.
   photoDisplay: Object.freeze({ scan: true, cards: true, boards: true, lists: true }),
   // Students per shared board/report image (shared, travels in backups; 5–40, see js/core/pages.js).
@@ -52,7 +52,7 @@ const DEFAULTS = Object.freeze({
   setupDismissed: false, cardsPrintedAt: null,
 });
 // Device-local settings kept on "replace" import (never written to backup files).
-const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'cardParentQr', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort', 'setupDismissed', 'cardsPrintedAt'];
+const LOCAL_KEYS = ['deviceId', 'theme', 'sound', 'vibrate', 'lastBackupAt', 'cardLayout', 'cardCutMarks', 'cardHalaqa', 'cardPunchMark', 'cardBack', 'cardBackLink', 'shareTime', 'shareNames', 'waAllNames', 'syncServer', 'studentsSort', 'setupDismissed', 'cardsPrintedAt'];
 // Settings carried by the backup file (mosqueLogo travels too, as a data URL: see export/importBackup).
 const FILE_KEYS = ['mosqueName', 'primaryCalendar', 'hijriOffset', 'resetAt', 'countryCode', 'messageTemplates', 'photoDisplay', 'studentsPerImage', 'socialLinks'];
 // Settings synced between the devices of a mosque, one `setting:<name>` record each (resetAt travels as `reset:`).

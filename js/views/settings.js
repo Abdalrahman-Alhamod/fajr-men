@@ -24,7 +24,7 @@ import { toArabicDigits, countLabel, formatTime, nameInStyle } from '../core/for
 import { APP_VERSION } from '../version.js';
 import { PER_IMAGE } from '../core/pages.js';
 import { perImageControl } from '../ui/share-pages.js';
-import { SOCIAL_KEYS, MAX_SOCIAL_CHARS, cleanSocialLinks } from '../core/social.js';
+import { SOCIAL_KEYS, SOCIAL_LABELS, MAX_SOCIAL_CHARS, BACK_LINK_NONE, cleanSocialLinks } from '../core/social.js';
 import { syncPanel } from './settings-sync.js';
 import { isScanner, onScannerChange, scannerOnlyNotice } from '../ui/sync-gate.js';
 import { isStandalone } from '../ui/pwa.js';
@@ -556,10 +556,31 @@ export async function render(root, params = {}) {
       timer = 0;
       const next = current();
       const prev = cleanSocialLinks(settings.socialLinks);
+      paintBackLink();
       if (SOCIAL_KEYS.every((k) => next[k] === prev[k])) return;
       settings.socialLinks = next;
       save({ socialLinks: next });
     };
+    // «الرابط على ظهر البطاقة»: the one link printed as a QR on the card back (device-local), default the first set.
+    const backId = `set-back-link-${++uid}`;
+    const backSelect = h('select', { id: backId, class: 'input', 'data-field': 'card-back-link', 'aria-describedby': `${backId}-hint` });
+    const backHint = h('span', { class: 'field-hint', id: `${backId}-hint` });
+    backSelect.addEventListener('change', () => {
+      settings.cardBackLink = backSelect.value;
+      save({ cardBackLink: backSelect.value });
+      paintBackLink();
+    });
+    function paintBackLink() {
+      const set = SOCIAL_KEYS.filter((k) => inputs[k]?.value.trim());
+      const stored = settings.cardBackLink || '';
+      const value = stored === BACK_LINK_NONE ? BACK_LINK_NONE : set.includes(stored) ? stored : (set[0] || BACK_LINK_NONE);
+      backSelect.replaceChildren(...set.map((k) => h('option', { value: k }, SOCIAL_LABELS[k])),
+        h('option', { value: BACK_LINK_NONE }, 'بلا رمز'));
+      backSelect.value = value;
+      backSelect.disabled = !set.length;
+      backHint.textContent = !set.length ? 'أضف رابطاً أعلاه ليُطبع رمزه على ظهر البطاقة'
+        : value === BACK_LINK_NONE ? 'لا يُطبع رمز على ظهر البطاقة' : 'يُطبع رمز هذا الرابط وحده على ظهر كل بطاقة';
+    }
     const rows = fields.map((f) => {
       const id = `set-social-${f.key}-${++uid}`;
       const input = h('input', {
@@ -568,7 +589,7 @@ export async function render(root, params = {}) {
         value: cleanSocialLinks(settings.socialLinks)[f.key], 'data-social': f.key,
         ...(f.inputmode ? { inputmode: f.inputmode } : {}),
       });
-      input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(flush, 600); });
+      input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(flush, 600); paintBackLink(); });
       input.addEventListener('change', flush);
       input.addEventListener('blur', () => { if (timer) flush(); });
       inputs[f.key] = input;
@@ -585,11 +606,13 @@ export async function render(root, params = {}) {
       return h('div', { class: 'field' }, h('label', { class: 'field-label', for: id }, f.label), input, warn);
     });
     onCleanup(() => { if (timer) flush(); });
+    paintBackLink();
     return h('div', { class: 'card social-settings', 'data-card': 'social' },
       cardTitle('qr', 'الوجه الخلفي للبطاقات'),
       h('div', { class: 'form-fields' },
         ...rows,
-        h('p', { class: 'field-hint' }, 'تُطبع رموز QR لهذه الروابط على ظهر البطاقات (فعّل «طباعة الوجه الخلفي» في صفحة البطاقات). اترك الحقل فارغاً لإخفائه.')));
+        h('div', { class: 'field' }, h('label', { class: 'field-label', for: backId }, 'الرابط على ظهر البطاقة'), backSelect, backHint),
+        h('p', { class: 'field-hint' }, 'يحمل ظهر البطاقة اسم المسجد وشعاره ورمز الرابط المختار، ومع المزامنة سطر «بوابة الأهل» (فعّل «طباعة الوجه الخلفي» في صفحة البطاقات). اترك الحقل فارغاً لإخفائه.')));
   }
 
   // Students per shared image (settings.studentsPerImage, 5–40; also adjustable in the share dialog).
