@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>دليل ولي الأمر — رجال الفجر</title>
-  <meta name="description" content="امسح الرمز على ظهر بطاقة ابنك بكاميرا جوالك، فترى حضوره هذا الشهر والشهر الماضي ولوحة الشرف. دون تطبيق ولا حساب.">
+  <meta name="description" content="افتح «بوابة الأهل» وامسح بطاقة ابنك مرة واحدة، فترى حضوره هذا الشهر والشهر الماضي ولوحة الشرف. دون حساب ولا كلمة مرور.">
   <link rel="canonical" href="https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html">
   <meta name="theme-color" content="#0B1B33">
   <meta name="color-scheme" content="light dark">
@@ -12,17 +12,21 @@
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="رجال الفجر">
   <meta property="og:title" content="دليل ولي الأمر — رجال الفجر">
-  <meta property="og:description" content="امسح ظهر بطاقة ابنك، وتابع حضوره. دون تطبيق ولا حساب.">
+  <meta property="og:description" content="افتح «بوابة الأهل»، وامسح بطاقة ابنك مرة واحدة، وتابع حضوره. دون حساب.">
   <meta property="og:url" content="https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html">
   <meta property="og:image" content="https://abdalrahman-alhamod.github.io/fajr-men/about/img/og.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="../about/about.css">
   <link rel="stylesheet" href="guides.css">
   <style>
-    .parent-shots { display: flex; gap: 18px; justify-content: center; align-items: flex-start; margin: 16px 0 4px; }
+    .portal-link { display: flex; gap: 16px; align-items: center; margin: 12px 0 14px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; }
+    .portal-link .qr { width: 112px; height: 112px; flex: none; background: #FFFFFF; padding: 4px; border-radius: 8px; }
+    .portal-link p { margin: 0 0 4px; }
+    .portal-link > div { min-width: 0; }
+    .portal-link .ltr { overflow-wrap: anywhere; font-weight: 700; }
+    .parent-shots { display: flex; flex-wrap: wrap; gap: 18px; justify-content: center; align-items: flex-start; margin: 16px 0 4px; }
     .parent-shots figure { margin: 0; text-align: center; }
-    .parent-shots .card-shot img { width: 150px; height: auto; border-radius: 8px; border: 1px solid var(--border); }
-    .parent-shots .page-shot img { width: 170px; aspect-ratio: 1170 / 1700; object-fit: cover; object-position: top; border-radius: 14px; border: 1px solid var(--border); }
+    .parent-shots .page-shot img { width: 150px; height: auto; aspect-ratio: 1170 / 1700; object-fit: cover; object-position: top; border-radius: 14px; border: 1px solid var(--border); }
     .parent-shots figcaption { font-size: .85rem; color: var(--muted); margin-top: 4px; }
     .sheet p { margin-bottom: .55em; }
     .sheet .more { font-size: .95rem; color: var(--muted); margin: 10px 0 0; padding-inline-start: 1.2em; }
@@ -36,9 +40,10 @@
       .sheet-top strong { font-size: 14pt; }
       .sheet ol { gap: 2mm; margin: 3mm 0; }
       .sheet ol .step-no { width: 7mm; height: 7mm; font-size: 10pt; }
-      .parent-shots { margin: 3mm 0 1mm; gap: 8mm; }
-      .parent-shots .card-shot img { width: 36mm; }
-      .parent-shots .page-shot img { width: 40mm; border-radius: 3mm; }
+      .portal-link { margin: 1.5mm 0 2mm; padding: 1.5mm 3mm; gap: 4mm; border-color: #BBBBBB; border-radius: 3mm; }
+      .portal-link .qr { width: 21mm; height: 21mm; }
+      .parent-shots { margin: 1.5mm 0 0; gap: 10mm; flex-wrap: nowrap; }
+      .parent-shots .page-shot img { width: 24mm; border-radius: 3mm; }
       .parent-shots figcaption { font-size: 7.5pt; }
       .sheet .more { font-size: 9pt; margin-top: 2mm; }
       .sheet .caution { margin-top: 3mm; padding: 2mm 3mm; border-width: 1.2pt; }
@@ -64,7 +69,7 @@
       <div class="wrap">
         <p class="crumbs"><a href="./">الأدلة</a> ← دليل ولي الأمر</p>
         <span class="eyebrow">لولي الأمر</span>
-        <h1>تابع حضور ابنك بكاميرا جوالك</h1>
+        <h1>تابع حضور ابنك من «بوابة الأهل»</h1>
         <p>صفحة واحدة A5، تُطبع بالأبيض والأسود وتُعطى مع البطاقة، أو تُرسل PDF في مجموعة أولياء الأمور.</p>
         <div class="guide-meta no-print">
           <button type="button" class="btn btn-ghost btn-sm" onclick="window.print()">اطبع أو احفظ PDF</button>
@@ -82,37 +87,44 @@
 
           <p>السلام عليكم ورحمة الله،</p>
           <p>ابنك مشترك في برنامج «رجال الفجر» في <span class="blank" aria-label="اسم المسجد">&nbsp;</span>.</p>
-          <p>على ظهر بطاقته رمز خاص به:</p>
+          <div class="portal-link">
+            <img class="qr" src="img/portal-qr.svg" width="112" height="112" loading="lazy" decoding="async" alt="رمز QR لرابط بوابة الأهل">
+            <div>
+              <p>تابع حضوره من جوالك في <strong>«بوابة الأهل»</strong>، برابط واحد لكل الأهل. امسح الرمز بكاميرا جوالك، أو افتح:</p>
+              <p class="ltr">abdalrahman-alhamod.github.io/fajr-men/parent</p>
+            </div>
+          </div>
           <ol>
-            <li><span class="step-no" aria-hidden="true">١</span><span>افتح كاميرا جوالك ووجّهها إلى الرمز المكتوب تحته «صفحة ولي الأمر».</span></li>
-            <li><span class="step-no" aria-hidden="true">٢</span><span>اضغط على الرابط الذي يظهر.</span></li>
-            <li><span class="step-no" aria-hidden="true">٣</span><span>ترى حضوره هذا الشهر والشهر الماضي، ولوحة الشرف.</span></li>
+            <li><span class="step-no" aria-hidden="true">١</span><span>افتح «بوابة الأهل» واضغط <strong>«إضافة ابن»</strong>.</span></li>
+            <li><span class="step-no" aria-hidden="true">٢</span><span>وجّه الكاميرا إلى <strong>بطاقة ابنك</strong>، إلى وجهها الذي عليه اسمه والرمز (الوجه نفسه الذي يُمسح عند باب المسجد). أو اضغط «اختيار صورة للبطاقة».</span></li>
+            <li><span class="step-no" aria-hidden="true">٣</span><span>ترى حضوره هذا الشهر والشهر الماضي يوماً بيوم، ولوحة الشرف. ويُحفظ ابنك على جوالك فلا تمسح بطاقته مرة أخرى، ولابن آخر: «إضافة ابن» من جديد.</span></li>
           </ol>
-          <p>احفظ الصفحة في المفضلة لتعود إليها.</p>
 
           <div class="parent-shots">
-            <figure class="card-shot">
-              <img src="img/card-back.webp" width="202" height="308" loading="lazy" decoding="async"
-                alt="ظهر البطاقة: رمز «صفحة ولي الأمر» في الأعلى، وتحته رموز التواصل مع المسجد" onerror="this.closest('figure').hidden=true">
-              <figcaption>الرمز على ظهر البطاقة</figcaption>
+            <figure class="page-shot">
+              <picture>
+                <source srcset="img/portal-dark.webp" media="screen and (prefers-color-scheme: dark)">
+                <img src="img/portal-light.webp" width="540" height="1169" loading="lazy" decoding="async"
+                  alt="بوابة الأهل على الجوال: ابنان محفوظان، ولكل منهما حضور هذا الشهر وآخر تحديث، وزر «إضافة ابن»" onerror="this.closest('figure').hidden=true">
+              </picture>
+              <figcaption>أبناؤك في البوابة</figcaption>
             </figure>
             <figure class="page-shot">
               <picture>
                 <source srcset="img/parent-dark.webp" media="screen and (prefers-color-scheme: dark)">
                 <img src="img/parent-light.webp" width="540" height="1169" loading="lazy" decoding="async"
-                  alt="صفحة ولي الأمر على الجوال: اسم الطالب وحلقته، وحضور الشهر، وأطول سلسلة" onerror="this.closest('figure').hidden=true">
+                  alt="صفحة الابن في البوابة: اسمه وحلقته، وروزنامة حضور الشهر، وأطول سلسلة" onerror="this.closest('figure').hidden=true">
               </picture>
-              <figcaption>الصفحة على جوالك</figcaption>
+              <figcaption>صفحة ابنك</figcaption>
             </figure>
           </div>
 
           <ul class="more">
-            <li>لا تطبيق ولا حساب: كاميرا الجوال تكفي.</li>
-            <li>تتحدّث الصفحة بعد مزامنة جوالات المشرفين، وقد تتأخر نحو نصف ساعة عن المسح.</li>
-            <li>لا تظهر فيها أرقام هواتف ولا صور، ولا يمكن تغيير شيء منها.</li>
+            <li>لا حساب ولا كلمة مرور، ولا تظهر فيها أرقام هواتف ولا صور، ولا يمكن تغيير شيء منها. ثبّتها على الشاشة الرئيسية من قائمة المتصفح، فتعمل دون إنترنت بآخر نسخة.</li>
+            <li>تعمل للمساجد التي فعّلت المزامنة، وتتحدّث بعد مزامنة جوالات المشرفين (قد تتأخر نحو نصف ساعة). وإن تغيّر اسم ابنك في البرنامج فامسح بطاقته الجديدة.</li>
           </ul>
 
-          <p class="caution">تنبيه: من يحمل البطاقة يرى حضور الطالب، فحافظوا عليها، ولا تنشروا صورة ظهرها.</p>
+          <p class="caution">تنبيه: من يمسح البطاقة يرى حضور الطالب، فحافظوا عليها، ولا تنشروا صورتها.</p>
           <p class="small-print footer-line">«رجال الفجر» تطبيق مجاني ومفتوح المصدر. الصور من بيانات تجريبية.</p>
         </article>
       </div>

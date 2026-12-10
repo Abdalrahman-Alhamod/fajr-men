@@ -52,6 +52,9 @@
       .poster .mosque-line { font-size: 14pt; }
       .poster-points { font-size: 14pt; max-width: 130mm; }
       .poster-points li { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .poster-portal { font-size: 12pt; max-width: 150mm; gap: 6mm; padding: 4mm 5mm; margin-bottom: 8mm; }
+      .poster-portal .qr { width: 32mm; height: 32mm; }
+      .poster-portal-title { font-size: 15pt; }
     }
   </style>
 </head>
@@ -120,7 +123,7 @@
               <figcaption>نهاية الشهر</figcaption>
             </figure>
             <figure>
-              <img src="img/parent-light.webp" width="540" height="1169" loading="lazy" decoding="async" alt="صفحة ولي الأمر" onerror="this.closest('figure').hidden=true">
+              <img src="img/parent-light.webp" width="540" height="1169" loading="lazy" decoding="async" alt="صفحة الابن في بوابة الأهل" onerror="this.closest('figure').hidden=true">
               <figcaption>ولي الأمر</figcaption>
             </figure>
           </div>
@@ -130,7 +133,7 @@
             <p><strong>عند الباب:</strong> يمرّ الشباب ببطاقاتهم أمام جوال المشرف. أخضر وصوت يعني سُجّل. لا لمس للشاشة بين شاب وآخر.</p>
             <p><strong>بعد الصلاة:</strong> تقرير اليوم جاهز بشعار المسجد، يُرسل إلى مجموعة الحلقة في واتساب. تُذكر أسماء الحاضرين، وعدد الغائبين دون أسمائهم.</p>
             <p><strong>نهاية الأسبوع أو الشهر:</strong> لوحة شرف «الأكثر حضوراً» و«المشاركون»، تُطبع وتُعلَّق في المسجد، وتقرير Excel لكل حلقة.</p>
-            <p><strong>ولي الأمر:</strong> يمسح رمز ظهر بطاقة ابنه بكاميرا جواله، فيرى حضوره هذا الشهر والشهر الماضي (إن فعّل المسجد المزامنة). تُحدَّث الصفحة من جوالات المشرفين خلال نحو نصف ساعة.</p>
+            <p><strong>ولي الأمر:</strong> يفتح «بوابة الأهل» (رابط واحد لكل الأهل) ويمسح بطاقة ابنه مرة واحدة، فيرى حضوره هذا الشهر والشهر الماضي (إن فعّل المسجد المزامنة). تُحدَّث الصفحة من جوالات المشرفين خلال نحو نصف ساعة.</p>
           </div>
 
           <h2>لماذا تطمئن إليه إدارة المسجد</h2>
@@ -198,7 +201,7 @@
 
         <!-- 5. The poster -->
         <article class="kit-page poster" id="poster" aria-labelledby="poster-title">
-          <p class="kit-label">٥ · ملصق للوحة الإعلانات (A4، يُطبع على خلفية بيضاء لتوفير الحبر)</p>
+          <p class="kit-label">٥ · ملصق للوحة الإعلانات (A4، يُطبع على خلفية بيضاء لتوفير الحبر). ركن «بوابة الأهل» لمسجد فعّل المزامنة؛ وإلا فغطِّه.</p>
           <img class="poster-logo" src="../icons/icon.svg" width="120" height="120" alt="شعار رجال الفجر">
           <h2 id="poster-title">برنامج رجال الفجر</h2>
           <p class="mosque-line">في <span class="blank" aria-label="اسم المسجد">&nbsp;</span></p>
@@ -208,6 +211,14 @@
             <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>وجّهها إلى الجوال عند الباب: أخضر يعني سُجّلت</li>
             <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v6a4 4 0 0 1-8 0V4M8 6H5a1 1 0 0 0-1 1 3 3 0 0 0 3 3h1M16 6h3a1 1 0 0 1 1 1 3 3 0 0 1-3 3h-1M12 14v3M8.5 20h7M9.5 17h5v3h-5z"/></svg>لوحة الشرف كل أسبوع وكل شهر</li>
           </ul>
+          <div class="poster-portal">
+            <img class="qr" src="img/portal-qr.svg" width="120" height="120" loading="lazy" decoding="async" alt="رمز QR لرابط بوابة الأهل">
+            <div>
+              <p class="poster-portal-title">لأولياء الأمور: «بوابة الأهل»</p>
+              <p>امسح الرمز، ثم «إضافة ابن» وامسح بطاقة ابنك، فتتابع حضوره من جوالك.</p>
+              <p class="ltr">abdalrahman-alhamod.github.io/fajr-men/parent</p>
+            </div>
+          </div>
           <p class="tagline">حضورٌ يُحفَظ، وهمّةٌ تُكافأ</p>
         </article>
 

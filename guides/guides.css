@@ -134,6 +134,13 @@
 .poster-points li { display: flex; gap: 12px; align-items: center; background: rgb(255 255 255 / .07); border-radius: 12px; padding: 10px 14px; }
 .poster-points .icon { color: var(--gold); width: 28px; height: 28px; }
 .poster .tagline { color: #D6E0EE; font-size: 1.05rem; }
+.poster-portal { display: flex; gap: 16px; align-items: center; max-width: 460px; margin: 0 auto 22px; padding: 12px 14px; text-align: start;
+  border: 1.5px solid rgb(242 181 68 / .55); border-radius: 14px; }
+.poster-portal .qr { width: 104px; height: 104px; flex: none; background: #FFFFFF; padding: 4px; border-radius: 8px; }
+.poster-portal > div { min-width: 0; }
+.poster-portal p { margin: 0 0 4px; color: #D6E0EE; }
+.poster-portal .poster-portal-title { color: var(--gold); font-weight: 700; font-size: 1.15rem; }
+.poster-portal .ltr { overflow-wrap: anywhere; font-weight: 700; color: #FFFFFF; }
 
 .template-table { width: 100%; border-collapse: collapse; margin: 10px 0 16px; direction: rtl; }
 .template-table th, .template-table td { border: 1px solid var(--border); padding: 8px 10px; text-align: start; }
@@ -180,6 +187,10 @@
   .poster .big { color: #8A5205; }
   .poster-points li { background: #FFFFFF; border: 1.2pt solid #BBBBBB; }
   .poster-points .icon { color: #8A5205; }
+  .poster-portal { border-color: #8A5205; }
+  .poster-portal p { color: #333333; }
+  .poster-portal .poster-portal-title { color: #8A5205; }
+  .poster-portal .ltr { color: #0B1B33; }
   .strip img { border-color: #BBBBBB; }
   details > summary { list-style: none; }
 }
