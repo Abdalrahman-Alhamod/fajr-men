@@ -9,6 +9,39 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.7.0] — 2026-12-10
+
+### Added
+- **«تجهيز البرنامج»: the first days in one screen.** A new phone opens on a checklist of what to do before the first
+  dawn: «اسم المسجد وشعاره», «الطلاب», «صور الطلاب», «طباعة البطاقات», and the optional «أجهزة أخرى» and «تثبيت التطبيق».
+  Each step ticks itself when it is done, wherever you did it, and has a button to the screen that does it. The top
+  shows the progress, e.g. «٢ من ٤», and «البرنامج جاهز» when the four main steps are done. «ابدأ المسح» goes to the scan
+  screen; «إخفاء قائمة التجهيز» makes the app open on the scan screen from now on.
+- Type the mosque name right on the setup screen.
+- **«لن نستخدم الصور»** for mosques that do not want photos: photos are hidden everywhere and the reminders to add
+  them stop. No photo is deleted, and «إظهار الصور» brings them back.
+- **«تم»** under «طباعة البطاقات» once the cards are printed.
+- **«أدوات التجهيز»** under the checklist: links to the import, quick photos, halaqas, the card-back links, the card
+  size and options, posts and WhatsApp, the mosque's devices and install.
+- **Joining a mosque that already uses the app:** on a new, empty phone the setup screen asks «المسجد يستخدم التطبيق على
+  جوال آخر؟». «انضم بمسح رمز الجوال الرئيسي» opens the camera on the sync tab straight away.
+- The setup screen stays reachable: it is the first row of the settings, «تجهيز البرنامج» with «N من ٤».
+- The scan screen with no students yet shows «لا يوجد طلاب بعد» with «تجهيز البرنامج». The camera still starts.
+- **App icon shortcuts** (Android and laptop, once installed): long-press the icon for «المسح», «تقرير اليوم» and «لوحة
+  الشرف».
+- **«المزيد»** at the bottom of «اليوم»: «لوحة الشرف» and «التقارير».
+
+### Changed
+- **The bottom bar follows the day:** المسح · اليوم · الطلاب · الشرف · التقارير.
+- **A «ماسح» phone has three tabs:** المسح · اليوم · الطلاب. Honor and reports are under «المزيد» on اليوم. The bar
+  changes at once when the phone's role changes.
+- The backup reminder no longer covers the scan screen and is never shown on a «ماسح» phone. It still shows on the
+  other screens when a backup is due.
+- «تسجيل يدوي»: «تسجيل لتاريخ سابق» moved below the list, next to «إغلاق».
+- Student page: the tiles are تعديل · بطاقة QR · Excel, and «حذف» is a small button under them.
+- The app opens on «تجهيز البرنامج» only on a phone with no students that is not a «ماسح». It never does this after
+  «إخفاء قائمة التجهيز», or when you open a link to a particular screen.
+
 ## [1.6.0] — 2026-12-09
 
 **Before you update:** migrate and redeploy the sync server first: put your real `database_id` in your local
