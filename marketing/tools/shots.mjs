@@ -228,9 +228,17 @@ async function cardSheets() {
 async function cardsNew() {
   if (!want('cards-new')) return;
   const b = await session({ prep: async (b) => {
-    await b.evaluate(saveSettings({ cardsPrintedAt: Date.now() - 60000 }));
-    await b.evaluate(`import('/js/data/repo.js').then(async (m) => { for (const name of ['عبدالإله سامي النفيعي', 'ماجد فواز الحربي', 'طلال نايف الشهراني'])
-      await m.createStudent({ name, halaqa: 'حلقة أبي بكر الصديق' }); return true; })`);
+    // «Printed» just after the newest seeded card changed (the seed and the page clock may disagree), then three
+    // students added after that print, so exactly they are «الجديدة».
+    await b.evaluate(`import('/js/data/repo.js').then(async (m) => {
+      const all = await m.listStudents();
+      const last = Math.max(0, ...all.map((s) => Math.max(Number(s.createdAt) || 0, Number(s.photoAt) || 0)));
+      await m.saveSettings({ cardsPrintedAt: last + 1 });
+      for (const name of ['عبدالإله سامي النفيعي', 'ماجد فواز الحربي', 'طلال نايف الشهراني'])
+        await m.createStudent({ name, halaqa: 'حلقة أبي بكر الصديق' });
+      const now = await m.listStudents();
+      return now.filter((s) => s.createdAt > last + 1).length;
+    })`);
   } });
   try {
     await bothThemes(b, 'cards-new', async () => {

@@ -563,9 +563,15 @@ VIDEOS['05'] = {
     5: { card: true }, // the browser's print dialog: A4, 100%, no headers, both sides
     6: { card: true }, // real footage: scanning a printed card, cutting, the holder
     7: { prep: async (b) => {
-        await b.evaluate(`import('/js/data/repo.js').then((m) => m.saveSettings({ cardsPrintedAt: Date.now() - 60000 })).then(() => true)`); // page clock, not node's (the page runs on a shifted date)
-        await b.evaluate(`import('/js/data/repo.js').then(async (m) => { for (const name of ['عبدالإله سامي النفيعي', 'ماجد فواز الحربي', 'طلال نايف الشهراني'])
-          await m.createStudent({ name, halaqa: 'حلقة أبي بكر الصديق' }); return true; })`);
+        // «Printed» just after the newest seeded card changed (the seed and the page clock may disagree), then three
+        // students added after it, so exactly they are «الجديدة» (the same setup as shots.mjs cards-new).
+        await b.evaluate(`import('/js/data/repo.js').then(async (m) => {
+          const all = await m.listStudents();
+          const last = Math.max(0, ...all.map((s) => Math.max(Number(s.createdAt) || 0, Number(s.photoAt) || 0)));
+          await m.saveSettings({ cardsPrintedAt: last + 1 });
+          for (const name of ['عبدالإله سامي النفيعي', 'ماجد فواز الحربي', 'طلال نايف الشهراني'])
+            await m.createStudent({ name, halaqa: 'حلقة أبي بكر الصديق' });
+          return true; })`);
         await goRoute(b, '#/students');
       },
       app: async (c) => {
