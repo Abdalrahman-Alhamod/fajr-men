@@ -52,7 +52,8 @@
 //          RTL, no Arabic-Indic digit, row counts, per-student figures); empty DB, one student without optional
 //          fields, student registered today, deleted student (nowhere: lists, boards, reports, Excel, cards, ZIP,
 //          WhatsApp), non-session-day attendance, reset → merge → replace, 300 students; logo × card layouts;
-//          every route at 360/390/1280 without overflow or overlapping headers/controls.
+//          every route at 320/360/390/1280 without overflow or overlapping headers/controls, plus the portal's home and
+//          add screen (parent/, parent/#add).
 //  backdate — back-dated bulk attendance («تعديل حضور هذا اليوم»): a student added through the form with a past
 //          registration date (future refused); 7 days ago: 5 students marked (one registered after that day → its
 //          registration moves back after the confirmation) and one unmarked, then today / honor / reports / the
@@ -76,13 +77,16 @@
 //          (the notice «هذا الجهاز للمسح فقط…»), settings (the notice above what stays editable) and sync tab; the
 //          main's device list (the «ماسح» badge, «جعله مشرفاً») and its invite dialog with «ماسح» chosen. The a11y
 //          audit, overflow and Latin digits on each. Screenshots in roles/.
-//  parent — the parent page (v1.6.0) against a local dev sync server: a main phone (demo data) creates the group and
-//          publishes; its cards page with the back on shows «رمز ولي الأمر على ظهر البطاقة» on and a parent QR behind
-//          every card; one child's back QR, read off a 3× screenshot, is its parent link and is opened in a second
-//          browser: the snapshot at 390 light/dark and 1280 (month tabs, calendar, honor board, «آخر تحديث»; ArrowLeft
-//          moves to the previous month), then the states at 390 light/dark: no data, invalid link, offline with the
-//          cached snapshot, offline with nothing cached. The a11y audit, overflow and Latin digits on each. Screenshots
-//          in parent/.
+//  parent — the parent portal (1.9.0) against a local dev sync server: a main phone (demo data) creates the group and
+//          publishes (pids from the card text). Settings → «المزامنة» → «بوابة الأهل» (the line, the link with #s= for
+//          this server, «مشاركة الرابط» «نسخ الرابط» «عرض الرمز») and its QR dialog (large, whole on screen, decodes to
+//          the link, «إغلاق») at 320/360/390/1280 × light/dark; the cards page with the back on at 360 light/dark and
+//          1280: one shared back behind every card with one QR (the chosen link, decoded off a 3× screenshot), «تابع
+//          حضور ابنك: بوابة الأهل» and the short link, no parent QR option. Then the portal (parent/#s=…) in a second
+//          browser at 320/360/390/1280 × light/dark: empty, add (fake camera), a child added from a photo of its card,
+//          home with two children, the removal confirmation, a card with no data, offline with the cached child and
+//          with nothing cached. The a11y audit and the overflow (every element against the viewport) and Latin-digit
+//          audits on each. Screenshots in parent/{settings,cards,portal}/.
 // Prints a PASS/FAIL line per check and VERIFY:PASS / VERIFY:FAIL at the end.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -2658,6 +2662,18 @@ async function matrixLayout() {
         check(`matrix layout ${w} ${hash}: no horizontal overflow, no overlapping headers/buttons/labels`, a.overflow <= 1 && !o.length, `overflow ${a.overflow} ${(a.offscreen || []).join(', ')}; ${o.slice(0, 3).join(' | ')}`);
         if (o.length) await b.screenshot(join(dir, `${w}-${fileName(hash)}.png`), { full: true });
       }
+      // the parent portal (parent/): its home and its add screen (the parent phase covers every state)
+      for (const route of ['parent/', 'parent/#add']) {
+        await b.goto('about:blank');
+        await b.goto(base + route);
+        await b.waitFor(`!!document.querySelector('#app [data-act], #app .pp-state')`, 10000);
+        await b.evaluate('document.fonts.ready.then(() => true)');
+        await sleep(400);
+        const a = await b.evaluate(PORTAL_AUDIT);
+        const o = await b.evaluate(OVERLAP.replaceAll('#view ', '#app '));
+        check(`matrix layout ${w} ${route}: no horizontal overflow, no overlapping headers/buttons/labels`, a.overflow <= 1 && !o.length, `overflow ${a.overflow} ${(a.offscreen || []).join(', ')}; ${o.slice(0, 3).join(' | ')}`);
+        if (o.length || a.overflow > 1) await b.screenshot(join(dir, `${w}-${fileName(route)}.png`), { full: true });
+      }
       check(`matrix layout ${w}: no page JS errors`, !b.errors.length, b.errors.join(' | '));
     } finally { await b.close(); }
   }
@@ -3492,148 +3508,224 @@ async function phaseRoles() {
 }
 
 // ---------------------------------------------------------------- phase: parent ----------------------------
-// The overflow / Latin-digit audit of the app's views, pointed at parent.html's root.
-const PARENT_AUDIT = AUDIT.replace(`[document.getElementById('view'), document.getElementById('topbar'), document.getElementById('nav')]`, `[document.getElementById('app')]`);
+// The overflow / Latin-digit audit of the app's views, pointed at the portal page's body (its dialogs included).
+const PORTAL_AUDIT = AUDIT.replace(`[document.getElementById('view'), document.getElementById('topbar'), document.getElementById('nav')]`, `[document.body]`);
+const PARENT_CONFS = [320, 360, 390, 1280].flatMap((w) => [false, true].map((dark) => ({ name: `${w}-${dark ? 'dark' : 'light'}`, w, h: w < 700 ? (w === 320 ? 640 : 800) : 800, dark })));
 
 async function phaseParent() {
   const dir = join(outDir, 'parent');
   mkdirSync(dir, { recursive: true });
   const tools = await import('./qr-tools.mjs');
-  const parentJs = await import('../../js/core/parent.js');
   let server = null, A = null, P = null;
-  const KID = 'FAJR22';
+  const LINK = 'https://t.me/fajr_men';
   try {
     server = await startDevSync();
     A = await launch();
     await A.viewport(390, 844);
     const aMain = await createGroup(A, server.url);
     await A.evaluate(`import('/js/data/parent-publish.js').then((m) => m.publishIdle()).then(() => true)`);
-    const kid = await A.evaluate(`Promise.all([import('/js/data/repo.js'), import('/js/core/parent.js')]).then(async ([r, p]) => {
-      const st = await r.getSyncState(); const s = (await r.listStudents()).find((x) => x.id === ${JSON.stringify(KID)});
-      const ids = await p.parentIds(st.dataKey, s.id); return { name: s.name, pid: ids.pid, pkey: ids.pkey }; })`);
-    const got = await fetch(`${server.url}/v1/parent/${kid.pid}`).then((r) => r.status).catch(() => 0);
-    if (!check('parent: a main phone creates the group, syncs and publishes the snapshots', aMain && got === 200, `main=${aMain} GET=${got}`)) return;
+    // Two children with attendance, and a card nobody published: their ids, and a photo of each card (the QR as printed).
+    const kids = await A.evaluate(`Promise.all([import('/js/data/repo.js'), import('/js/core/parent.js'), import('/js/core/qr-payload.js'), import('/js/ui/qr.js')]).then(async ([r, p, q, ui]) => {
+      const recs = await r.listAttendance();
+      const list = (await r.listStudents()).filter((x) => recs.some((y) => y.studentId === x.id)).slice(0, 2);
+      list.push({ id: 'ZZ23CD', name: 'طالب لم تُنشر صفحته' });
+      const out = [];
+      for (const s of list) {
+        const img = new Image();
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ui.qrSvg(q.encodeStudentQr(s), 6));
+        await img.decode();
+        const c = document.createElement('canvas'); c.width = 900; c.height = 700;
+        const x = c.getContext('2d'); x.fillStyle = '#9aa0a6'; x.fillRect(0, 0, 900, 700);
+        x.fillStyle = '#fff'; x.fillRect(120, 140, 640, 420); x.drawImage(img, 160, 180, 340, 340);
+        out.push({ id: s.id, name: s.name, pid: (await p.cardParentIds(s.id, s.name)).pid, png: c.toDataURL('image/png').split(',')[1] });
+      }
+      return out;
+    })`);
+    const photos = kids.map((k, i) => { const f = join(dir, `card-photo-${i + 1}.png`); writeFileSync(f, Buffer.from(k.png, 'base64')); return f; });
+    const got = await Promise.all(kids.slice(0, 2).map((k) => fetch(`${server.url}/v1/parent/${k.pid}`).then((r) => r.status).catch(() => 0)));
+    if (!check('parent: a main phone creates the group, syncs and publishes the snapshots (pids from the card text)', aMain && got.every((g) => g === 200), `main=${aMain} GET=${got}`)) return;
 
-    // ---- the cards back with sync on: the parent QR behind each card, the switch, and the QR read off the screen ----
-    await A.evaluate(saveSettingsJs({ cardBack: true, cardLayout: 'md-p' }));
-    await A.hash('#/students');
-    await A.hash('#/cards');
-    await cardsReady(A);
-    await openCardsOptions(A);
-    const sw = await A.evaluate(`(() => { const el = document.querySelector('#view [data-card-parent]');
-      const row = el?.closest('label, .option-row, .field') || el; return { shown: !!el && !!row && row.offsetParent !== null && !row.closest('[hidden]'), on: !!el && (el.checked ?? el.getAttribute('aria-checked') === 'true') }; })()`);
-    const backs = await A.evaluate(`(() => { const all = [...document.querySelectorAll('#view .card-sheet.is-back .qr-back')];
-      return { n: all.length, parent: all.filter((c) => c.classList.contains('has-parent') && c.querySelector('.back-parent-qr svg')).length,
-        ids: new Set(all.map((c) => c.dataset.id)).size,
-        caption: all.every((c) => c.querySelector('.back-parent-caption')?.textContent === 'صفحة ولي الأمر') }; })()`);
-    const fronts = await A.evaluate(`document.querySelectorAll('#view .card-sheet:not(.is-back) .qr-card').length`);
-    check('parent cards: with sync on, «رمز ولي الأمر على ظهر البطاقة» is shown and on', sw.shown && sw.on, JSON.stringify(sw));
-    check('parent cards: every back carries its own student\'s parent QR with «صفحة ولي الأمر»', backs.n === fronts && backs.parent === fronts && backs.ids === fronts && backs.caption,
-      `${JSON.stringify(backs)} fronts=${fronts}`);
-    await A.evaluate(`document.querySelector('#view .is-back-frame').scrollIntoView({ block: 'start' }), scrollBy(0, -80), true`);
+    const auditOf = async (b, tag, expr = AUDIT) => {
+      const p = a11yProblems(await b.evaluate(A11Y_AUDIT));
+      check(`a11y ${tag}`, !p.length, p.join('; '));
+      const a = await b.evaluate(expr);
+      check(`${tag}: no overflow and no Latin digits`, a.overflow <= 1 && !a.latin.length, `overflow ${a.overflow} ${(a.offscreen || []).join(', ')}; ${JSON.stringify(a.latin.slice(0, 5))}`);
+      if (a.clipped.length) warn(`${tag}: clipped text ${JSON.stringify(a.clipped.slice(0, 4))}`);
+    };
+
+    // ---- Settings → «المزامنة» → «بوابة الأهل»: the card and the QR dialog, at every width, light and dark ----
+    const PORTAL = `${base}parent/#s=${encodeURIComponent(server.url)}`;
+    const sdir = join(dir, 'settings');
+    mkdirSync(sdir, { recursive: true });
     await A.waitFor(`!document.querySelector('#toasts .toast')`, 8000); // «تم إنشاء مزامنة المسجد» fades out
-    await sleep(250);
-    await A.screenshot(join(dir, 'cards-back-390.png'));
-    {
-      const p = a11yProblems(await A.evaluate(A11Y_AUDIT));
-      check('a11y parent cards page with sync on', !p.length, p.join('; '));
+    for (const conf of PARENT_CONFS) {
+      await A.viewport(conf.w, conf.h, { dark: conf.dark });
+      await A.hash('#/today');
+      await A.hash('#/settings?tab=sync');
+      const card = await A.waitFor(`!!document.querySelector('[data-portal-card]')`, 5000) && await A.evaluate(`(() => { const c = document.querySelector('[data-portal-card]');
+        return { title: c.querySelector('.card-title').textContent, line: c.querySelector('.portal-line').textContent, link: c.querySelector('[data-portal-link]').textContent,
+          buttons: [...c.querySelectorAll('button')].map((b) => b.textContent.trim()), warn: c.querySelector('[data-portal-refused]').hidden }; })()`);
+      check(`parent settings ${conf.name}: «بوابة الأهل» with the line, the link (#s= for this server) and «مشاركة الرابط» «نسخ الرابط» «عرض الرمز»`,
+        card && card.title === 'بوابة الأهل' && card.line === 'يمسح وليّ الأمر بطاقة ابنه من البوابة فيرى حضوره، ومن يحمل البطاقة يرى حضور الطالب'
+          && card.link === PORTAL && JSON.stringify(card.buttons) === JSON.stringify(['مشاركة الرابط', 'نسخ الرابط', 'عرض الرمز']) && card.warn, JSON.stringify(card));
+      await A.evaluate(`document.querySelector('[data-portal-card]').scrollIntoView({ block: 'center' }), true`);
+      await sleep(200);
+      await A.screenshot(join(sdir, `${conf.name}-portal-card.png`));
+      await auditOf(A, `parent settings ${conf.name} portal card`);
+      await A.click('[data-portal-card] [data-act="portal-qr"]');
+      await A.waitFor(`!!document.querySelector('.modal [data-portal-qr] svg') && document.getAnimations().filter((a) => a.effect?.target?.closest?.('.modal-overlay')).every((a) => a.playState === 'finished')`, 5000);
+      await sleep(200);
+      await A.screenshot(join(sdir, `${conf.name}-portal-qr.png`));
+      await auditOf(A, `parent settings ${conf.name} QR dialog`);
+      const qrBox = await A.evaluate(`(() => { const r = document.querySelector('.modal [data-portal-qr]').getBoundingClientRect(); return { w: r.width, inView: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight }; })()`);
+      check(`parent settings ${conf.name}: the QR dialog shows a large QR, whole on screen`, qrBox.inView && qrBox.w >= Math.min(240, conf.w * 0.6), JSON.stringify(qrBox));
+      if (conf.name === '390-light') {
+        const clip = await A.evaluate(`(() => { const r = document.querySelector('.modal [data-portal-qr]').getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }; })()`);
+        const shot = await A.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 2 } });
+        const read = tools.decodeQr(tools.decodePng(Buffer.from(shot.data, 'base64')));
+        check('parent settings: the on-screen QR decodes to the portal link', read?.data === PORTAL, read?.data || 'no QR read');
+      }
+      await A.click('.modal [data-action="close"]');
+      check(`parent settings ${conf.name}: «إغلاق» closes the QR dialog`, await A.waitFor(`!document.querySelector('.modal-overlay')`, 3000));
     }
-    // The QR behind the child's card, read from a 3× screenshot of it, is the link the parent opens.
+
+    // ---- the card back: the mosque brand, the chosen link's one QR, the portal line with the short link ----
+    const cdir = join(dir, 'cards');
+    mkdirSync(cdir, { recursive: true });
+    const SHORT = `${base}parent`.replace(/^https?:\/\//, '');
+    await A.evaluate(saveSettingsJs({ socialLinks: { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men', facebook: '', phone: '' }, cardBack: true, cardBackLink: 'telegram', cardLayout: 'std-p' }));
+    for (const conf of PARENT_CONFS.filter((c) => ['360-light', '360-dark', '1280-light'].includes(c.name))) {
+      await A.viewport(conf.w, conf.h, { dark: conf.dark });
+      await A.hash('#/students');
+      await A.hash('#/cards');
+      await cardsReady(A);
+      await openCardsOptions(A);
+      const v = await A.evaluate(`(() => { const all = [...document.querySelectorAll('#view .card-sheet.is-back .qr-back')];
+        const fronts = document.querySelectorAll('#view .card-sheet:not(.is-back) .qr-card').length;
+        return { n: all.length, fronts, oneQr: all.every((c) => c.querySelectorAll('.back-qr svg').length === 1),
+          label: all.every((c) => c.querySelector('.back-label')?.textContent === 'تيليجرام'),
+          line: all.every((c) => c.querySelector('.back-portal-line')?.textContent === 'تابع حضور ابنك: بوابة الأهل'),
+          url: all[0]?.querySelector('.back-portal-url')?.textContent, ids: all.filter((c) => c.dataset.id).length,
+          parentOption: !!document.querySelector('[data-card-parent]'),
+          hint: document.querySelector('[data-card-back]')?.closest('label')?.textContent || '' }; })()`);
+      check(`parent cards ${conf.name}: one shared back behind every card: one QR («تيليجرام»), «تابع حضور ابنك: بوابة الأهل» and the short link; no parent QR option`,
+        v.n === v.fronts && v.n > 0 && v.oneQr && v.label && v.line && v.url === SHORT && !v.ids && !v.parentOption && v.hint.includes('سطر بوابة الأهل'), JSON.stringify(v));
+      await A.screenshot(join(cdir, `${conf.name}-cards-options.png`));
+      await auditOf(A, `parent cards ${conf.name} options`);
+      await A.evaluate(`document.querySelector('#view .is-back-frame').scrollIntoView({ block: 'start' }), scrollBy(0, -80), true`);
+      await sleep(250);
+      await A.screenshot(join(cdir, `${conf.name}-cards-back.png`));
+      await A.evaluate(`document.querySelector('#view .sheet-frame:not(.is-back-frame)').scrollIntoView({ block: 'start' }), scrollBy(0, -80), true`);
+      await sleep(250);
+      await A.screenshot(join(cdir, `${conf.name}-cards-front.png`));
+      await auditOf(A, `parent cards ${conf.name} sheets`);
+    }
+    // The back's QR, read from a 3× screenshot, is the chosen link.
     await A.viewport(820, 1300, { scale: 3 });
     await sleep(300);
-    const clip = await A.evaluate(`(() => { const q = document.querySelector('#view .qr-back[data-id=${JSON.stringify(KID)}] .back-parent-qr');
+    const clip = await A.evaluate(`(() => { const q = document.querySelector('#view .card-sheet.is-back .qr-back .back-qr');
       q.scrollIntoView({ block: 'center' }); const r = q.getBoundingClientRect(); const m = 8;
       return { x: r.left + scrollX - m, y: r.top + scrollY - m, width: r.width + 2 * m, height: r.height + 2 * m }; })()`);
     await sleep(250);
     const shot = await A.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 3 } });
-    writeFileSync(join(dir, 'cards-back-parent-qr.png'), Buffer.from(shot.data, 'base64'));
+    writeFileSync(join(cdir, 'back-qr.png'), Buffer.from(shot.data, 'base64'));
     const read = tools.decodeQr(tools.decodePng(Buffer.from(shot.data, 'base64')));
-    const link = read && parentJs.parseParentUrl(read.data);
-    const url = read?.data || '';
-    check(`parent cards: ${KID}'s back QR decodes to its parent link (this site, this server)`, !!link && link.pid === kid.pid && link.pkey === kid.pkey
-      && url.startsWith(base + 'parent.html#') && link.server === server.url, url);
+    check('parent cards: the back QR decodes to the chosen mosque link', read?.data === LINK, read?.data || 'no QR read');
+    // a zoomed back (one card's back, the preview at 3×) for review
+    const backClip = await A.evaluate(`(() => { const q = document.querySelector('#view .card-sheet.is-back .qr-back');
+      q.scrollIntoView({ block: 'center' }); const r = q.getBoundingClientRect(); const m = 6;
+      return { x: r.left + scrollX - m, y: r.top + scrollY - m, width: r.width + 2 * m, height: r.height + 2 * m }; })()`);
+    await sleep(200);
+    writeFileSync(join(cdir, 'back-zoom.png'), Buffer.from((await A.send('Page.captureScreenshot', { format: 'png', clip: { ...backClip, scale: 3 } })).data, 'base64'));
     await A.viewport(390, 844);
-    check('parent cards: no page JS errors', !A.errors.length, A.errors.slice(0, 3).join(' | '));
-    if (!link) return;
+    const aErrs = A.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError/.test(e || ''));
+    check('parent (supervisor): no page JS errors', !aErrs.length, aErrs.slice(0, 3).join(' | '));
 
-    // ---- parent.html: the snapshot at 390 light/dark and 1280 ----
+    // ---- the portal (parent/): empty, add, child, home with 2 children, confirm, no data, offline ----
     P = await launch();
     await P.send('Network.enable');
-    const open = async (u, ready) => {
-      await P.goto('about:blank');
-      await P.goto(u);
-      const ok = await P.waitFor(ready, 20000);
+    const pdir = join(dir, 'portal');
+    mkdirSync(pdir, { recursive: true });
+    const STATE = (s) => `document.getElementById('app')?.dataset.state === ${JSON.stringify(s)}`;
+    const shotP = async (conf, what, full = true) => {
       await P.evaluate('document.fonts.ready.then(() => true)');
+      await sleep(250);
+      await P.screenshot(join(pdir, `${conf.name}-${what}.png`), { full });
+      await auditOf(P, `parent portal ${conf.name} ${what}`, PORTAL_AUDIT);
+    };
+    const addPhoto = async (i) => {
+      await P.click('[data-act="add"]');
+      await P.waitFor(`!!document.querySelector('[data-photo-input]')`, 10000);
+      const { root } = await P.send('DOM.getDocument', { depth: 0 });
+      const { nodeId } = await P.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-photo-input]' });
+      await P.send('DOM.setFileInputFiles', { nodeId, files: [photos[i]] });
+    };
+    const backHome = async () => { await P.click('[data-act="back"]'); return P.waitFor(`document.getElementById('app')?.dataset.screen === 'home' && !!document.querySelector('.pp-kids, .pp-empty-text')`, 8000); };
+    for (const conf of PARENT_CONFS) {
+      await P.viewport(conf.w, conf.h, { dark: conf.dark });
+      await P.goto('about:blank');
+      await P.goto(PORTAL);
+      await P.evaluate(`localStorage.clear(), sessionStorage.clear(), true`);
+      await P.goto('about:blank');
+      await P.goto(PORTAL);
+      check(`parent portal ${conf.name}: empty — «امسح بطاقة ابنك…» and «إضافة ابن»`, await P.waitFor(STATE('empty'), 15000)
+        && await P.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(conf.dark ? 'dark' : 'light')} && !!document.querySelector('[data-act="add"]')`));
+      await shotP(conf, 'empty');
+      // add: the live camera (Chromium's fake device) and «اختيار صورة للبطاقة»
+      await P.click('[data-act="add"]');
+      check(`parent portal ${conf.name}: add — the camera and «اختيار صورة للبطاقة»`, await P.waitFor(`!!document.querySelector('[data-photo-input]') && !!document.querySelector('.scan-stage.is-live, [data-camera-error]')`, 10000));
+      await sleep(600);
+      await shotP(conf, 'add', false);
+      await P.click('[data-act="back"]');
+      await P.waitFor(STATE('empty'), 5000);
+      // the first child from a photo of the card: the child page
+      await addPhoto(0);
+      check(`parent portal ${conf.name}: a photo of the card adds the child and opens the attendance`, await P.waitFor(`${STATE('snapshot')} && document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kids[0].name)}`, 20000)
+        && await P.evaluate(`document.querySelectorAll('.pp-cal .cal-day.is-present, .pp-cal .cal-day.is-absent').length > 0 && (document.querySelector('.pp-updated')?.textContent || '').startsWith('آخر تحديث')`));
+      await shotP(conf, 'child');
+      // home with two children
+      await backHome();
+      await addPhoto(1);
+      await P.waitFor(`${STATE('snapshot')} && document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kids[1].name)}`, 20000);
+      await backHome();
+      const home = await P.waitFor(`document.querySelectorAll('.pp-kid').length === 2 && [...document.querySelectorAll('.pp-kid-updated')].length === 2`, 10000);
+      check(`parent portal ${conf.name}: home lists both children with their month and «آخر تحديث»`, home
+        && await P.evaluate(`JSON.stringify([...document.querySelectorAll('.pp-kid-name')].map((e) => e.textContent)) === ${JSON.stringify(JSON.stringify(kids.slice(0, 2).map((k) => k.name)))}`));
+      await shotP(conf, 'home');
+      // the removal confirmation (cancelled)
+      await P.click('.pp-kid');
+      await P.waitFor(STATE('snapshot'), 10000);
+      await P.click('[data-act="remove"]');
+      check(`parent portal ${conf.name}: «إزالة» asks first`, await P.waitFor(`!!document.querySelector('[data-act="confirm-remove"]')`, 5000));
       await sleep(300);
-      return ok;
-    };
-    const audit = async (tag) => {
-      const p = a11yProblems(await P.evaluate(A11Y_AUDIT));
-      check(`a11y parent ${tag}`, !p.length, p.join('; '));
-      const a = await P.evaluate(PARENT_AUDIT);
-      check(`parent ${tag}: no overflow and no Latin digits`, a.overflow <= 1 && !a.latin.length, `overflow ${a.overflow}; ${JSON.stringify(a.latin.slice(0, 5))}`);
-      if (a.clipped.length) warn(`parent ${tag}: clipped text ${JSON.stringify(a.clipped.slice(0, 4))}`);
-    };
-    const SNAP = `document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kid.name)}`;
-    const STATE = (s) => `!!document.querySelector('.pp-state[data-state="${s}"]')`;
-    const confs = [
-      { name: '390-light', w: 390, h: 844, dark: false },
-      { name: '390-dark', w: 390, h: 844, dark: true },
-      { name: '1280-light', w: 1280, h: 800, dark: false },
-    ];
-    for (const conf of confs) {
-      await P.viewport(conf.w, conf.h, { dark: conf.dark });
-      const shown = await open(url, SNAP);
-      const v = await P.evaluate(`(() => ({ theme: document.documentElement.dataset.theme,
-        days: document.querySelectorAll('.pp-cal .cal-day.is-present, .pp-cal .cal-day.is-absent').length,
-        tabs: document.querySelectorAll('.pp-tabs [role="tab"]').length, honor: document.querySelectorAll('.pp-honor-row').length,
-        updated: (document.querySelector('.pp-updated')?.textContent || '').startsWith('آخر تحديث: '), title: document.title }))()`);
-      check(`parent ${conf.name}: the snapshot shows the child, the month tabs, the calendar, the honor board and «آخر تحديث»`,
-        shown && v.theme === (conf.dark ? 'dark' : 'light') && v.days > 0 && v.tabs === 2 && v.honor > 0 && v.updated && v.title.startsWith(kid.name), JSON.stringify(v));
-      await P.screenshot(join(dir, `${conf.name}-snapshot.png`), { full: true });
-      await audit(`${conf.name} snapshot`);
-    }
-    // The previous month tab (keyboard: ArrowLeft moves to the next tab in RTL).
-    await P.viewport(390, 844);
-    await open(url, SNAP);
-    await P.evaluate(`document.querySelector('.pp-tabs [role="tab"]').focus(), true`);
-    for (const type of ['keyDown', 'keyUp']) await P.send('Input.dispatchKeyEvent', { type, key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
-    await sleep(200);
-    check('parent: ArrowLeft selects the previous month tab and moves the focus there', await P.evaluate(`(() => { const t = document.querySelectorAll('.pp-tabs [role="tab"]');
-      return t[1].getAttribute('aria-selected') === 'true' && document.activeElement === t[1] && document.querySelector('.pp-panel').getAttribute('aria-labelledby') === t[1].id; })()`));
-    await P.screenshot(join(dir, '390-light-previous-month.png'), { full: true });
-
-    // ---- the states: no data, invalid link, offline with the cached snapshot, offline with nothing cached ----
-    const rnd = () => Buffer.from(Array.from({ length: 16 }, () => Math.floor(Math.random() * 256))).toString('base64url');
-    const unknown = parentJs.parentUrl(base, rnd(), rnd(), server.url);
-    for (const conf of confs.slice(0, 2)) {
-      await P.viewport(conf.w, conf.h, { dark: conf.dark });
-      check(`parent ${conf.name}: an unpublished child shows «لم تُنشر بيانات بعد…»`, await open(unknown, STATE('no-data'))
+      await shotP(conf, 'confirm', false);
+      await P.click('[data-act="cancel"]');
+      await P.waitFor(`!document.querySelector('[data-act="confirm-remove"]')`, 3000);
+      // a card with nothing published: saved, «لم تُنشر بيانات بعد…»
+      await backHome();
+      await addPhoto(2);
+      check(`parent portal ${conf.name}: a card with no data yet is saved and says «لم تُنشر بيانات بعد…»`, await P.waitFor(`!!document.querySelector('.pp-state[data-state="no-data"]')`, 20000)
         && await P.evaluate(`document.querySelector('.pp-state-text').textContent === 'لم تُنشر بيانات بعد — يظهر الحضور بعد أول مزامنة للمشرفين'`));
-      await P.screenshot(join(dir, `${conf.name}-no-data.png`));
-      await audit(`${conf.name} no data`);
-
-      check(`parent ${conf.name}: a broken link shows «الرابط غير صالح أو انتهت صلاحيته»`, await open(base + 'parent.html#not-a-link', STATE('invalid'))
-        && await P.evaluate(`document.querySelector('.pp-state-text').textContent === 'الرابط غير صالح أو انتهت صلاحيته'`));
-      await P.screenshot(join(dir, `${conf.name}-invalid.png`));
-      await audit(`${conf.name} invalid`);
-
-      // The sync server cannot be reached (the page itself still loads).
+      await shotP(conf, 'no-data');
+      // offline: the server cannot be reached — the cached child still shows; the child with nothing cached offers a retry
       await P.send('Network.setBlockedURLs', { urls: ['*/v1/parent/*'] });
-      check(`parent ${conf.name}: offline, the cached snapshot is shown`, await open(url, SNAP) && !await P.evaluate(`!!document.querySelector('.pp-state')`));
-      await P.screenshot(join(dir, `${conf.name}-offline-cached.png`), { full: true });
-      await audit(`${conf.name} offline cached`);
-      check(`parent ${conf.name}: offline with nothing cached offers «إعادة المحاولة»`, await open(unknown, STATE('offline'))
+      await backHome();
+      await P.click(`.pp-kid[data-pid="${kids[0].pid}"]`);
+      check(`parent portal ${conf.name}: offline, the cached child is shown with «آخر تحديث»`, await P.waitFor(`${STATE('cached')} && document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kids[0].name)}
+        && (document.querySelector('.pp-updated')?.textContent || '').startsWith('آخر تحديث')`, 15000));
+      await shotP(conf, 'offline-cached');
+      await backHome();
+      await P.click(`.pp-kid[data-pid="${kids[2].pid}"]`);
+      check(`parent portal ${conf.name}: offline with nothing cached offers «إعادة المحاولة»`, await P.waitFor(`!!document.querySelector('.pp-state[data-state="offline"]')`, 15000)
         && await P.evaluate(`[...document.querySelectorAll('.pp-state button')].some((x) => x.textContent === 'إعادة المحاولة')`));
-      await P.screenshot(join(dir, `${conf.name}-offline.png`));
-      await audit(`${conf.name} offline`);
+      await shotP(conf, 'offline');
       await P.send('Network.setBlockedURLs', { urls: [] });
     }
     const errs = P.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError|Failed to load resource|404/.test(e || ''));
-    check('parent: no page JS errors', !errs.length, errs.slice(0, 3).join(' | '));
+    check('parent portal: no page JS errors', !errs.length, errs.slice(0, 3).join(' | '));
   } catch (err) {
     check('parent: completed without exception', false, String(err?.stack || err));
-    await P?.screenshot(join(dir, 'zz-failure-parent.png')).catch(() => {});
+    await P?.screenshot(join(dir, 'zz-failure-portal.png')).catch(() => {});
     await A?.screenshot(join(dir, 'zz-failure-main.png')).catch(() => {});
   } finally {
     for (const b of [A, P]) { try { await b?.close(); } catch {} }
