@@ -1410,7 +1410,7 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .back-telegram .back-label { color: #1C7DB5; }
 .back-facebook .back-label { color: #1F4FA8; }
 
-.back-mosque .back-label { color: #0B1B33; font-weight: 800; }
+.back-mosque .back-label { color: #0B1B33; font-weight: 800; font-size: 3.4mm; line-height: 1.4; }
 
 /* stickers (48×56 mm): QR + name only */
 .qr-sticker { grid-template-rows: auto minmax(0, 1fr); justify-items: center; padding: 3.5mm 3mm 2.5mm; }

@@ -588,12 +588,13 @@ export function badgeBrandBox(value, opts = {}) {
 
 // ---------- card back (as in 1.6–1.8): the mosque brand, «تواصلوا معنا», the mosque page's QR and the phone bar ----------
 
-const BACK_TEXT_MM = 4; // the label under each QR
+const BACK_TEXT_MM = 5; // the label under the QR («صفحة المسجد»)
 /** Smallest QR on a back (mm, quiet zone included). */
 export const BACK_MIN_QR_MM = 15;
 const BACK_TITLE_MM = 4.5; // «تواصلوا معنا» with its margins
 // From the roomiest back to the most compact: header height, title shown, phone bar height.
-const BACK_STEPS = [{ head: 9, title: true, bar: 7.5 }, { head: 9, title: false, bar: 7.5 }, { head: 7, title: false, bar: 6 }];
+// No «تواصلوا معنا» title since 1.10.6: the room goes to the QR.
+const BACK_STEPS = [{ head: 9, title: false, bar: 7.5 }, { head: 7, title: false, bar: 6 }];
 
 /**
  * Best grid for `n` QR codes in a w×h mm area: the column count giving the largest QR.
@@ -628,9 +629,9 @@ export function backLayout(value, { count = 1, punch = true, phone = false } = {
     const headBox = head ? { x: p, y: top, w: W - 2 * p, h: head } : null;
     const barBox = phone ? { x: p, y: H - p - bar, w: W - 2 * p, h: bar } : null;
     const titleBox = title ? { x: p, y: top + head + 0.6, w: W - 2 * p, h: BACK_TITLE_MM - 0.6 } : null;
-    const gy = top + head + (title ? BACK_TITLE_MM : head ? 1 : 0);
+    const gy = top + head + (title ? BACK_TITLE_MM : head ? 1.2 : 0);
     const grid = n ? { x: p, y: gy, w: W - 2 * p, h: (barBox ? barBox.y - 0.8 : H - p) - gy } : null;
-    const g = n ? backGrid(n, grid.w, grid.h, n === 1 ? 40 : 32) : { cols: 1, qr: 0 };
+    const g = n ? backGrid(n, grid.w, grid.h, n === 1 ? 48 : 32) : { cols: 1, qr: 0 };
     return { head: headBox, title: n ? titleBox : null, grid, bar: barBox, cols: g.cols, qr: g.qr, count: n };
   };
   let r = null;

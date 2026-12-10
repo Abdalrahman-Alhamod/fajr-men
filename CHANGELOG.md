@@ -9,6 +9,12 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.6] — 2026-12-10
+
+### Changed
+- **Card back:** no «تواصلوا معنا» title; the mosque page QR is larger (up to 48 mm; about 47 mm on the standard badge)
+  with a larger «صفحة المسجد» under it.
+
 ## [1.10.5] — 2026-12-10
 
 ### Changed

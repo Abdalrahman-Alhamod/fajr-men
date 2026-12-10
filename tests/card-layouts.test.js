@@ -556,7 +556,7 @@ test('backLayout (the 1.5 design, one QR): the QR ≥ 15 mm, the header, title, 
       const tag = `${value} punch=${punch} phone=${phone} count=${count}`;
       const r = backLayout(value, { count, punch, phone });
       assert.equal(!!r.band, punch, `${tag}: band`);
-      if (count) assert.ok(r.grid && r.qr >= BACK_MIN_QR_MM - 1e-9 && r.qr <= 40 + 1e-9, `${tag}: QR ${r.qr}`);
+      if (count) assert.ok(r.grid && r.qr >= BACK_MIN_QR_MM - 1e-9 && r.qr <= 48 + 1e-9, `${tag}: QR ${r.qr}`);
       else assert.equal(r.grid, null, `${tag}: no QR area`);
       assert.equal(!!r.bar, phone, `${tag}: phone bar`);
       const card = { x: 0, y: 0, w: L.cardW, h: L.cardH };
@@ -565,7 +565,7 @@ test('backLayout (the 1.5 design, one QR): the QR ≥ 15 mm, the header, title, 
       for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(overlapArea(boxes[i], boxes[j]) < 1e-6, `${tag}: boxes ${i}/${j} overlap`);
     }
   }
-  // the standard badge keeps the roomy design: header, «تواصلوا معنا», a big QR, the bar
+  // the standard badge: header, no title (1.10.6), a big QR, the bar
   const std = backLayout('std-p', { count: 1, punch: true, phone: true });
-  assert.ok(std.head && std.title && std.bar && std.qr >= 30, `std-p: ${std.qr}`);
+  assert.ok(std.head && !std.title && std.bar && std.qr >= 36, `std-p: ${std.qr}`);
 });
