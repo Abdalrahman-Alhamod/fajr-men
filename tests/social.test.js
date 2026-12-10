@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanSocialLinks, isSocialLinks, socialEntries, backLinkEntry, BACK_LINK_NONE, SOCIAL_KEYS, MAX_SOCIAL_CHARS } from '../js/core/social.js';
+import { cleanSocialLinks, isSocialLinks, socialEntries, mosquePageHref, SOCIAL_KEYS, MAX_SOCIAL_CHARS } from '../js/core/social.js';
+import { mosquePageFromText } from '../js/core/mosque-page.js';
 
 test('cleanSocialLinks: every key a trimmed, capped string', () => {
   const empty = { whatsapp: '', telegram: '', facebook: '', phone: '' };
@@ -59,17 +60,19 @@ test('socialEntries: a local 0-prefixed number needs the country code, else no p
   assert.equal(intl[0].caption, '+966501234567');
 });
 
-test('backLinkEntry: the chosen link, else the first set one; «بلا رمز» none', () => {
-  const e = socialEntries({ telegram: '@mosque_fajr', facebook: 'facebook.com/mosque', phone: '+966501234567' });
-  assert.equal(backLinkEntry(e, '')?.key, 'telegram', 'default: the first');
-  assert.equal(backLinkEntry(e, undefined)?.key, 'telegram');
-  assert.equal(backLinkEntry(e, 'phone')?.key, 'phone');
-  assert.equal(backLinkEntry(e, 'whatsapp')?.key, 'telegram', 'a choice with no link: the first');
-  assert.equal(backLinkEntry(e, BACK_LINK_NONE), null);
-  assert.equal(backLinkEntry([], ''), null, 'no links');
+test('mosquePageHref: the app base + mosque/#…, carrying the name and exactly the links socialEntries prints', () => {
+  const links = { telegram: '@mosque_fajr', facebook: 'facebook.com/mosque', phone: '0501234567' };
+  const url = mosquePageHref('https://x.github.io/fajr-men/', 'مسجد التقوى', links, '966');
+  assert.ok(url.startsWith('https://x.github.io/fajr-men/mosque/#'), url);
+  const page = mosquePageFromText(url);
+  assert.equal(page.name, 'مسجد التقوى');
+  assert.deepEqual(page.entries.map((e) => [e.key, e.caption]), socialEntries(links, '966').map((e) => [e.key, e.caption]));
+  // no country code: the local phone is skipped, as on the 1.9 back
+  assert.deepEqual(mosquePageFromText(mosquePageHref('https://x.github.io/fajr-men/', 'م', links, '')).entries.map((e) => e.key), ['telegram', 'facebook']);
+  assert.deepEqual(mosquePageFromText(mosquePageHref('http://127.0.0.1:8765/', undefined, null)), { name: '', entries: [] });
 });
 
-test('a phone with no country code is not offered as the card-back link (it never prints)', () => {
+test('a phone with no country code is not a link of the mosque page (it would never open)', () => {
   assert.deepEqual(socialEntries({ phone: '0501234567' }, '').map((e) => e.key), []);
   assert.deepEqual(socialEntries({ phone: '0501234567', telegram: '@m' }, '').map((e) => e.key), ['telegram']);
   assert.deepEqual(socialEntries({ phone: '0501234567' }, '966').map((e) => e.key), ['phone']);

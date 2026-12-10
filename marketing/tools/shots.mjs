@@ -208,7 +208,7 @@ async function phoneScreens() {
 async function cardSheets() {
   if (!want('cards-sheets')) return;
   const b = await session({ w: 820, h: 1300, scale: 2, mobile: false,
-    prep: async (b) => { await b.evaluate(syncState('main')); await b.evaluate(saveSettings({ cardBack: true, cardBackLink: '', cardLayout: 'std-p' })); } });
+    prep: async (b) => { await b.evaluate(syncState('main')); await b.evaluate(saveSettings({ cardBack: true, cardBackMosque: true, cardLayout: 'std-p' })); } });
   try {
     await b.hash('#/cards');
     await cardsReady(b);

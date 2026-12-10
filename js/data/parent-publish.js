@@ -20,11 +20,14 @@
 // row put there before this group's first publish, ruling I-3) so Settings → «بوابة الأهل» can say how many children's
 // pages could not be published; a later accepted upload of that pid takes it off. Pids of students gone since are
 // forgotten, in both.
+// The child's photo (since 1.10) goes in as a small thumbnail (photoThumb: 96 px, WebP or JPEG). The hash stands for
+// the photo by its version (photoAt and size), not by the thumbnail's bytes, so only the changed students' photos are
+// ever drawn, and every supervisor's device gets the same tag for the same photo.
 // It never throws to its caller (sync.js fires it and forgets), and never logs (keys and names stay private).
 
 import * as repo from './repo.js';
 import * as api from './sync-api.js';
-import { buildSnapshot, makeSnapshotContext, cardParentIds, encryptSnapshot, snapshotHash, snapshotTag } from '../core/parent.js';
+import { buildSnapshot, makeSnapshotContext, cardParentIds, encryptSnapshot, snapshotHash, snapshotTag, isSnapshotPhoto } from '../core/parent.js';
 import { todayYmd } from '../core/dates.js';
 
 /** Least time between two publisher runs on one device. */
@@ -36,6 +39,8 @@ const LOGO_MAX_BLOB = 9 * 1024;
 const YIELD_EVERY = 20;
 
 let running = null;
+/** Photo thumbnails of the last run, by `<id>|<photo version>`. @type {Map<string, string>} */
+const thumbCache = new Map();
 
 /**
  * @typedef {object} PublishOpts
@@ -43,6 +48,7 @@ let running = null;
  * @property {() => number} [now]
  * @property {(fn: () => void, ms: number) => any} [setTimeout]
  * @property {(id: any) => void} [clearTimeout]
+ * @property {(blob: Blob) => Promise<string>} [thumb] the photo thumbnail maker (tests)
  */
 
 /**
@@ -107,10 +113,28 @@ async function publish(o) {
     if (i && i % YIELD_EVERY === 0) await new Promise((r) => setTimeout(r, 0));
     const student = students[i];
     const snap = buildSnapshot({ student, now: t }, ctx);
-    const [hash, ids] = await Promise.all([snapshotHash(snap), cardParentIds(student.id, student.name)]);
+    const [hash, ids] = await Promise.all([snapshotHash(student.photo instanceof Blob ? { ...snap, photo: photoVersion(student) } : snap), cardParentIds(student.id, student.name)]);
     live[ids.pid] = old[ids.pid];
-    if (old[ids.pid] !== hash) changed.push({ pid: ids.pid, pkey: ids.pkeyBytes, hash, snap });
+    if (old[ids.pid] !== hash) changed.push({ pid: ids.pid, pkey: ids.pkeyBytes, hash, snap, student });
   }
+  // Only the changed students' photos are drawn; one that cannot be read leaves the initials.
+  // The real maker's results are kept in memory for the next runs (a new day changes every snapshot, not the photos).
+  const thumb = o.thumb || photoThumb;
+  const cache = o.thumb ? new Map() : thumbCache;
+  for (let i = 0; i < changed.length; i++) {
+    const c = changed[i];
+    if (!(c.student.photo instanceof Blob)) continue;
+    const key = `${c.student.id}|${photoVersion(c.student)}`;
+    let photo = cache.get(key);
+    if (photo === undefined) {
+      if (i && i % YIELD_EVERY === 0) await new Promise((r) => setTimeout(r, 0));
+      photo = await thumb(c.student.photo).catch(() => '');
+    }
+    cache.set(key, photo);
+    if (isSnapshotPhoto(photo)) c.snap = buildSnapshot({ student: c.student, now: t, photo }, ctx);
+  }
+  const keep = new Set(students.map((x) => `${x.id}|${photoVersion(x)}`));
+  for (const k of [...cache.keys()]) if (!keep.has(k)) cache.delete(k);
   // Forget the students gone since (their pids would never be asked again).
   book.hashes = Object.fromEntries(Object.entries(live).filter(([, h]) => h !== undefined));
   for (const pid of refused) if (!Object.hasOwn(live, pid)) refused.delete(pid);
@@ -140,6 +164,48 @@ async function publish(o) {
   }
   if (uploaded === 0) await repo.setParentPublish(book).catch(() => {}); // the pruned hashes
   return { uploaded, changed: changed.length };
+}
+
+/** The version of a student's photo, for the hash: '' without one. @param {any} s */
+function photoVersion(s) {
+  return s.photo instanceof Blob ? `${Number(s.photoAt) || 0}:${s.photo.size}` : '';
+}
+
+/** Side (px) of the photo thumbnail in a snapshot. */
+export const THUMB_PX = 96;
+
+/**
+ * A student photo as a small square thumbnail data URL for the snapshot: 96 px, WebP at 0.7 (JPEG where the browser
+ * cannot write WebP), then smaller and lighter until it fits PHOTO_MAX_CHARS; '' when it cannot be made.
+ * @param {Blob} blob
+ * @returns {Promise<string>}
+ */
+export async function photoThumb(blob) {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return '';
+  let src;
+  try { src = await createImageBitmap(blob); } catch (_) { return ''; }
+  try {
+    const side = Math.min(src.width, src.height);
+    if (!side) return '';
+    for (const [px, q] of [[THUMB_PX, 0.7], [THUMB_PX, 0.5], [72, 0.5]]) {
+      const canvas = document.createElement('canvas');
+      canvas.width = px;
+      canvas.height = px;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, px, px);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, (src.width - side) / 2, (src.height - side) / 2, side, side, 0, 0, px, px);
+      let url = canvas.toDataURL('image/webp', q);
+      if (!url.startsWith('data:image/webp')) url = canvas.toDataURL('image/jpeg', q);
+      if (isSnapshotPhoto(url)) return url;
+    }
+    return '';
+  } finally {
+    src.close?.();
+  }
 }
 
 /** The mosque logo as a `data:image/` URL when it may fit a snapshot, else ''. @param {unknown} blob */

@@ -4,8 +4,8 @@
 //
 // Light on purpose: only pure modules (no app shell, no IndexedDB, no router).
 
-import { decryptSnapshot } from '../core/parent.js';
-import { toArabicDigits, timeAgo, formatPercent, countLabel } from '../core/format.js';
+import { decryptSnapshot, isSnapshotPhoto } from '../core/parent.js';
+import { toArabicDigits, timeAgo, formatPercent, countLabel, initials, avatarHue, avatarColor } from '../core/format.js';
 import { hijriOf, weekday, todayYmd, formatHijri, formatGreg } from '../core/dates.js';
 
 export const TEXT = Object.freeze({
@@ -168,6 +168,20 @@ export function brand(snap, iconSrc) {
 }
 
 /**
+ * The child's round avatar: the snapshot's photo (since 1.10), else the initials on a colour from the id, as the app's
+ * student avatars. Decorative: the name is always next to it.
+ * @param {any} snap the snapshot, or null @param {{id: string, name: string}} child @param {string} [cls]
+ */
+export function childAvatar(snap, child, cls = '') {
+  const name = (snap && typeof snap.name === 'string' && snap.name) || child.name;
+  if (snap && isSnapshotPhoto(snap.photo)) {
+    return h('img', { class: ['pp-avatar', 'is-photo', cls], src: snap.photo, alt: '', 'aria-hidden': 'true', 'data-avatar': 'photo' });
+  }
+  return h('span', { class: ['pp-avatar', cls], style: `background:${avatarColor(avatarHue(child.id)).css}`, 'aria-hidden': 'true', 'data-avatar': 'initials' },
+    initials(name));
+}
+
+/**
  * A state card: loading, no data yet, offline (with a retry).
  * @param {'loading'|'no-data'|'offline'} state @param {string} text @param {() => void} [retry]
  * @param {'h1'|'h2'|'p'} [tag]
@@ -181,11 +195,13 @@ export function stateCard(state, text, retry, tag = 'h2') {
 }
 
 /**
- * The child view: name and halaqa, the month tabs with the calendar, the honor board and «آخر تحديث».
+ * The child view: the avatar, name and halaqa (or `opts.hero` in their place: the portal's confirmation card), the
+ * month tabs with the calendar, the honor board and «آخر تحديث».
  * @param {any} snap @param {number} now
+ * @param {{child?: {id: string, name: string}, hero?: HTMLElement}} [opts]
  * @returns {HTMLElement[]}
  */
-export function childView(snap, now) {
+export function childView(snap, now, opts = {}) {
   const tabs = snap.months.slice(0, 2);
   const panel = h('div', { class: 'pp-panel', role: 'tabpanel', id: 'pp-panel', tabindex: '0' });
   const buttons = tabs.map((m, i) => h('button', {
@@ -208,9 +224,11 @@ export function childView(snap, now) {
   if (tabs.length > 1) select(0, false);
   else { panel.removeAttribute('role'); panel.removeAttribute('tabindex'); panel.replaceChildren(...monthView(tabs[0], snap)); }
   return [
-    h('section', { class: ['card', 'card-hero', 'pp-child'] },
-      h('h1', { class: 'pp-name', tabindex: '-1' }, snap.name),
-      snap.halaqa ? h('p', { class: 'pp-halaqa' }, snap.halaqa) : null),
+    opts.hero || h('section', { class: ['card', 'card-hero', 'pp-child', opts.child && 'has-avatar'] },
+      opts.child ? childAvatar(snap, opts.child, 'pp-child-avatar') : null,
+      h('div', { class: 'pp-child-titles' },
+        h('h1', { class: 'pp-name', tabindex: '-1' }, snap.name),
+        snap.halaqa ? h('p', { class: 'pp-halaqa' }, snap.halaqa) : null)),
     h('section', { class: ['card', 'pp-attendance'], 'aria-labelledby': 'pp-att-h' },
       h('h2', { id: 'pp-att-h', class: 'card-title' }, TEXT.attendance),
       tabs.length > 1 ? h('div', { class: ['segmented', 'is-block', 'pp-tabs'], role: 'tablist', 'aria-label': 'الشهر' }, buttons) : null,

@@ -3,25 +3,30 @@
 // portal shows the attendance from then on. Several children, from one mosque or several.
 //
 // Screens (hash routes, so the phone's back button works): home `#` (the saved children), add `#add` (live camera
-// with jsQR, torch, «اختيار صورة للبطاقة»), child `#c=<pid>` (the 1.6 child view, «رجوع», «إزالة»).
+// with jsQR, torch, «اختيار صورة للبطاقة»), child `#c=<pid>` (the 1.6 child view, «رجوع», «إزالة»; `#c=<pid>&new` right
+// after a card is added: the child's details first, to confirm with «نعم، هذا ابني» or undo with «ليس ابني»), and the
+// mosque page `#m=<fragment>` (since 1.10: a scanned card BACK, whose QR opens the mosque's page, shows that page here,
+// js/mosque/view.js; the last mosques scanned stay on the home under «مسجدكم»).
 // A portal link may carry `#s=<server>` (a self-hosted mosque). It holds for the session that opened it only
 // (sessionStorage): a card is looked up on the session's server, then the default one, then the servers of the children
 // already saved, and the child is saved with the first that has its data (else the session's, else the default). A
 // child still without data looks again on that list each time it is opened, and moves to the server that has it.
 // The ids and key of a child come from the card text alone (core/parent cardParentIds).
 //
-// Storage (localStorage): `fajr-portal:children` [{id, name, server, pid, pkey, addedAt}] and the last snapshot of each
+// Storage (localStorage): `fajr-portal:children` [{id, name, server, pid, pkey, addedAt}], `fajr-portal:mosques`
+// [{name, frag}] (the scanned card backs, newest first, at most 3) and the last snapshot of each
 // child, still encrypted, under `fajr-parent:<pid>` (view.js); sessionStorage: `fajr-portal:server`. Offline, the last snapshot is
 // shown with «آخر تحديث». Never a blank page, never a raw error.
 //
 // Light on purpose: only pure modules (no app shell, no IndexedDB, no router, no SheetJS).
 
 import { cardParentIds, parseCardQr } from '../core/parent.js';
+import { decodeMosquePage, mosquePageFromText, encodeMosquePage } from '../core/mosque-page.js';
+import { mosqueView, badLinkView, MOSQUE_TEXT } from '../mosque/view.js';
 import { DEFAULT_SYNC_SERVER, isSyncServer } from '../core/sync-code.js';
-import { initials, avatarHue, avatarColor } from '../core/format.js';
 import {
   h, ar, TEXT as VIEW_TEXT, CACHE_PREFIX, safeStorage, drop, readCached, refreshSnapshot, storeCached, brand, stateCard, childView,
-  updatedText, outOfDays,
+  updatedText, outOfDays, childAvatar,
 } from './view.js';
 import { startCamera as realCamera, decodePhoto as realDecodePhoto } from './camera.js';
 
@@ -48,9 +53,20 @@ export const TEXT = Object.freeze({
   unreachable: 'تعذّر الاتصال',
   reading: 'جارٍ قراءة الصورة…',
   unknownMosque: 'لم تُنشر بيانات بعد',
+  confirmLead: 'تمت الإضافة — تحقّق من بيانات ابنك',
+  confirmYes: 'نعم، هذا ابني',
+  confirmNo: 'ليس ابني',
+  halaqa: 'الحلقة',
+  mosque: 'المسجد',
+  month: 'حضور الشهر',
+  updatedLabel: 'آخر تحديث',
+  yourMosques: 'مسجدكم',
+  mosquePage: 'صفحة المسجد',
 });
 
 const CHILDREN_KEY = 'fajr-portal:children';
+const MOSQUES_KEY = 'fajr-portal:mosques';
+const MAX_MOSQUES = 3;
 const SERVER_KEY = 'fajr-portal:server';
 const PB64 = /^[A-Za-z0-9_-]{22}$/;
 const ICON = new URL('../../icons/icon.svg', import.meta.url).href;
@@ -101,6 +117,17 @@ function saveChildren(storage, list) {
   try { storage.setItem(CHILDREN_KEY, JSON.stringify(list)); return true; } catch (_) { return false; }
 }
 
+/**
+ * The mosque pages scanned on this phone (card backs), newest first.
+ * @param {Storage|null} storage
+ * @returns {{name: string, frag: string}[]}
+ */
+export function loadMosques(storage) {
+  let list;
+  try { list = JSON.parse(storage?.getItem(MOSQUES_KEY) || '[]'); } catch (_) { list = []; }
+  return Array.isArray(list) ? list.filter((m) => m && typeof m.frag === 'string' && decodeMosquePage(m.frag)).slice(0, MAX_MOSQUES) : [];
+}
+
 function safeSession() {
   try { return globalThis.sessionStorage ?? null; } catch (_) { return null; }
 }
@@ -108,18 +135,25 @@ function safeSession() {
 // ---------- routes ----------
 
 /**
- * The route and the link's server in a portal hash: '' home, 'add', 'c=<pid>' a child; `s=<server>` may come along.
+ * @typedef {{name: 'home'}|{name: 'add'}|{name: 'child', pid: string, fresh?: boolean}|{name: 'mosque', frag: string}} Route
+ */
+
+/**
+ * The route and the link's server in a portal hash: '' home, 'add', 'c=<pid>' a child ('&new': just added, to
+ * confirm), 'm=<fragment>' a mosque page; `s=<server>` may come along.
  * @param {string} hash
- * @returns {{route: {name: 'home'}|{name: 'add'}|{name: 'child', pid: string}, server: string|null}}
+ * @returns {{route: Route, server: string|null}}
  */
 export function parseHash(hash) {
   const parts = String(hash || '').replace(/^#/, '').split('&').filter(Boolean);
-  /** @type {{name: 'home'}|{name: 'add'}|{name: 'child', pid: string}} */
+  /** @type {Route} */
   let route = { name: 'home' };
   let server = null;
+  const fresh = parts.includes('new');
   for (const part of parts) {
     if (part === 'add') route = { name: 'add' };
-    else if (part.startsWith('c=') && PB64.test(part.slice(2))) route = { name: 'child', pid: part.slice(2) };
+    else if (part.startsWith('c=') && PB64.test(part.slice(2))) route = fresh ? { name: 'child', pid: part.slice(2), fresh: true } : { name: 'child', pid: part.slice(2) };
+    else if (part.startsWith('m=') && /^[A-Za-z0-9_-]+$/.test(part.slice(2))) route = { name: 'mosque', frag: part.slice(2) };
     else if (part.startsWith('s=')) {
       try { server = decodeURIComponent(part.slice(2)); } catch (_) { server = null; }
       if (!isSyncServer(server)) server = null;
@@ -128,7 +162,8 @@ export function parseHash(hash) {
   return { route, server };
 }
 
-const routeHash = (r) => (r.name === 'add' ? '#add' : r.name === 'child' ? `#c=${r.pid}` : '');
+const routeHash = (r) => (r.name === 'add' ? '#add' : r.name === 'child' ? `#c=${r.pid}${r.fresh ? '&new' : ''}`
+  : r.name === 'mosque' ? `#m=${r.frag}` : '');
 
 // ---------- the portal ----------
 
@@ -269,12 +304,14 @@ export function createPortal(opts) {
     const focusFirst = !firstRender;
     firstRender = false;
     delete root.dataset.state;
+    delete root.dataset.confirm;
     let p;
     if (route.name === 'add') { root.dataset.screen = 'add'; p = renderAdd(stale); }
+    else if (route.name === 'mosque') { root.dataset.screen = 'mosque'; p = renderMosque(route.frag); }
     else {
       const child = route.name === 'child' ? children().find((c) => c.pid === route.pid) : null;
       root.dataset.screen = child ? 'child' : 'home';
-      p = child ? renderChild(child, stale) : renderHome(stale);
+      p = child ? renderChild(child, stale, route.name === 'child' && !!route.fresh) : renderHome(stale);
     }
     pending = Promise.resolve(p).catch(() => {
       if (!stale()) frame(topBar(), stateCard('offline', VIEW_TEXT.offline, () => show(current), 'h1'));
@@ -316,6 +353,7 @@ export function createPortal(opts) {
           h('span', { class: 'pp-empty-art', 'aria-hidden': 'true' }, cardArt()),
           h('p', { class: 'pp-empty-text' }, TEXT.emptyText),
           addBtn()),
+        mosquesSection(),
         h('p', { class: 'pp-foot' }, TEXT.local));
       return;
     }
@@ -323,7 +361,7 @@ export function createPortal(opts) {
     const cached = await Promise.all(list.map((c) => readCached(storage, c.pid, c.pkey)));
     if (stale()) return;
     const items = list.map((c, i) => h('li', null, kidCard(c, cached[i]?.snap ?? null)));
-    frame(null, header, h('ul', { class: 'pp-kids', 'aria-label': 'الأبناء' }, items), addBtn(), h('p', { class: 'pp-foot' }, TEXT.local));
+    frame(null, header, h('ul', { class: 'pp-kids', 'aria-label': 'الأبناء' }, items), addBtn(), mosquesSection(), h('p', { class: 'pp-foot' }, TEXT.local));
     // Refresh every child in the background; each card follows its answer.
     await Promise.all(list.map(async (c, i) => {
       const r = await refreshChild(c, cached[i], () => { if (!stale()) items[i].replaceChildren(kidCard(c, null, 'no-data')); });
@@ -335,6 +373,21 @@ export function createPortal(opts) {
     }));
   }
 
+  /** «مسجدكم»: the mosque pages scanned on this phone (card backs), or nothing. */
+  function mosquesSection() {
+    const list = loadMosques(storage);
+    if (!list.length) return null;
+    return h('section', { class: 'pp-mosques', 'aria-labelledby': 'pp-mosques-h' },
+      h('h2', { id: 'pp-mosques-h', class: 'pp-mosques-title' }, TEXT.yourMosques),
+      h('ul', { class: 'pp-mosque-list' }, list.map((m) => h('li', null,
+        h('button', { type: 'button', class: 'pp-mosque-btn', 'data-act': 'mosque', onClick: () => go({ name: 'mosque', frag: m.frag }) },
+          h('img', { class: 'pp-mosque-icon', src: ICON, alt: '' }),
+          h('span', { class: 'pp-kid-main' },
+            h('span', { class: 'pp-kid-name' }, m.name || MOSQUE_TEXT.noName),
+            h('span', { class: 'pp-kid-mosque' }, TEXT.mosquePage)),
+          h('span', { class: 'pp-kid-go', 'aria-hidden': 'true' }, icon('forward', 20)))))));
+  }
+
   /** @param {any} c @param {any} snap @param {string} [kind] the server's answer (none yet: still asking) */
   function kidCard(c, snap, kind) {
     const m = snap?.months?.[0];
@@ -342,7 +395,7 @@ export function createPortal(opts) {
     const name = snap?.name || c.name;
     const pct = m && m.sessions > 0 ? Math.round((m.present / m.sessions) * 100) : 0;
     return h('button', { type: 'button', class: 'pp-kid', 'data-pid': c.pid, onClick: () => go({ name: 'child', pid: c.pid }) },
-      h('span', { class: 'pp-kid-avatar', style: `background:${avatarColor(avatarHue(c.id)).css}`, 'aria-hidden': 'true' }, initials(name)),
+      childAvatar(snap, c, 'pp-kid-avatar'),
       h('span', { class: 'pp-kid-main' },
         h('span', { class: 'pp-kid-name' }, name),
         h('span', { class: 'pp-kid-mosque' }, snap ? (mosque || VIEW_TEXT.app)
@@ -356,20 +409,24 @@ export function createPortal(opts) {
 
   // ---------- child ----------
 
-  async function renderChild(child, stale) {
+  async function renderChild(child, stale, fresh = false) {
     const bar = () => topBar(h('button', { type: 'button', class: 'btn btn-ghost pp-remove', 'data-act': 'remove', onClick: () => confirmRemove(child) },
       icon('trash', 20), TEXT.remove));
     document.title = `${child.name} — ${TEXT.portal}`;
     const cached = await readCached(storage, child.pid, child.pkey);
     if (stale()) return;
+    // Right after the card was added: every detail first, for the parent to check and confirm.
+    const hero = (snap, kind) => (fresh ? confirmCard(child, snap, kind) : null);
     const showSnap = (snap, state) => {
-      frame(bar(), brand(snap, ICON), ...childView(snap, now()));
+      frame(bar(), brand(snap, ICON), ...childView(snap, now(), { child, hero: hero(snap, state) || undefined }));
       root.dataset.state = state;
       document.title = `${snap.name} — ${TEXT.portal}`;
     };
     const showState = (state, text, retry) => {
       frame(bar(), brand(null, ICON),
-        h('section', { class: ['card', 'card-hero', 'pp-child'] }, h('h1', { class: 'pp-name' }, child.name)),
+        hero(null, state) || h('section', { class: ['card', 'card-hero', 'pp-child', 'has-avatar'] },
+          childAvatar(null, child, 'pp-child-avatar'),
+          h('div', { class: 'pp-child-titles' }, h('h1', { class: 'pp-name' }, child.name))),
         stateCard(state, text, retry));
       root.dataset.state = state;
     };
@@ -381,6 +438,56 @@ export function createPortal(opts) {
     else if (r.kind === 'offline') {
       if (!cached) showState('offline', VIEW_TEXT.offline, () => show(current));
     } else showState('no-data', VIEW_TEXT.noData);
+  }
+
+  /**
+   * The confirmation card after a card is added: the photo (or initials), full name, halaqa, mosque, this month's
+   * attendance and the last update; «نعم، هذا ابني» opens the usual page, «ليس ابني» removes the child again.
+   * @param {any} child @param {any} snap null while there is no data @param {string} kind the state shown
+   */
+  function confirmCard(child, snap, kind) {
+    const m = snap?.months?.[0];
+    const mosque = snap && typeof snap.mosque === 'string' ? snap.mosque.trim() : '';
+    const none = kind === 'loading' ? VIEW_TEXT.loading : kind === 'offline' ? TEXT.unreachable : TEXT.unknownMosque;
+    const row = (label, value, key) => h('div', { class: 'pp-fact', 'data-fact': key }, h('dt', null, label), h('dd', null, value));
+    root.dataset.confirm = 'pending';
+    return h('section', { class: ['card', 'card-hero', 'pp-confirm'], 'aria-labelledby': 'pp-confirm-name', 'data-confirm-card': '' },
+      h('p', { class: 'pp-confirm-lead' }, TEXT.confirmLead),
+      childAvatar(snap, child, 'pp-confirm-avatar'),
+      h('h1', { class: 'pp-name', id: 'pp-confirm-name', tabindex: '-1' }, snap?.name || child.name),
+      h('dl', { class: 'pp-facts' },
+        row(TEXT.halaqa, snap ? (snap.halaqa || '—') : none, 'halaqa'),
+        row(TEXT.mosque, snap ? (mosque || '—') : none, 'mosque'),
+        row(m ? `حضور ${ar(m.title)}` : TEXT.month,
+          m ? `${ar(m.present)} من ${ar(m.sessions)} ${outOfDays(m.sessions)}` : none, 'month'),
+        row(TEXT.updatedLabel, snap ? updatedText(snap, now()) : none, 'updated')),
+      h('div', { class: 'pp-confirm-actions' },
+        h('button', { type: 'button', class: 'btn btn-primary btn-lg', 'data-act': 'confirm', onClick: () => {
+          delete root.dataset.confirm;
+          go({ name: 'child', pid: child.pid }, { replace: true });
+        } }, TEXT.confirmYes),
+        h('button', { type: 'button', class: 'btn btn-lg', 'data-act': 'not-mine', onClick: () => {
+          delete root.dataset.confirm;
+          setChildren(children().filter((c) => c.pid !== child.pid));
+          drop(storage, CACHE_PREFIX + child.pid);
+          go({ name: 'add' }, { replace: true });
+        } }, TEXT.confirmNo)));
+  }
+
+  // ---------- mosque page (a scanned card back) ----------
+
+  function renderMosque(frag) {
+    const data = decodeMosquePage(frag);
+    frame(topBar(), ...(data ? mosqueView(data, { icon: ICON }) : badLinkView(ICON)));
+    root.dataset.state = !data ? 'bad' : data.entries.length ? 'links' : 'info';
+    document.title = `${data?.name || MOSQUE_TEXT.page} — ${TEXT.portal}`;
+  }
+
+  /** Remember a scanned mosque page for «مسجدكم» (newest first; the same mosque name once). */
+  function rememberMosque(data, frag) {
+    const list = loadMosques(storage).filter((m) => m.frag !== frag && m.name !== data.name);
+    list.unshift({ name: data.name, frag });
+    try { storage?.setItem(MOSQUES_KEY, JSON.stringify(list.slice(0, MAX_MOSQUES))); } catch (_) { /* full or private mode */ }
   }
 
   function confirmRemove(child) {
@@ -528,11 +635,20 @@ export function createPortal(opts) {
    * the candidate servers; the child is saved with the first that has its data, else with the session's (or the
    * default) server. 'added'; 'already' (opened); 'updated' (the same student's new card after a rename, whose data
    * exists: the saved entry follows it); 'kept' (another card of a saved student with no data of its own, e.g. an old
-   * card from before a rename: the saved entry stays and opens); 'not-card' (nothing happens).
+   * card from before a rename: the saved entry stays and opens); 'mosque' (a card BACK: its mosque page opens, nothing
+   * is added); 'not-card' (nothing happens). A newly saved child ('added', 'updated') opens on its confirmation.
    * @param {string} text
-   * @returns {Promise<'added'|'already'|'updated'|'kept'|'not-card'>}
+   * @returns {Promise<'added'|'already'|'updated'|'kept'|'mosque'|'not-card'>}
    */
   async function addCard(text) {
+    const page = mosquePageFromText(text);
+    if (page) {
+      // Stored re-encoded: the same short form whatever the link's site.
+      const frag = encodeMosquePage(page.name, page.entries);
+      rememberMosque(page, frag);
+      go({ name: 'mosque', frag }, { replace: true });
+      return 'mosque';
+    }
     const card = parseCardQr(text);
     if (!card) return 'not-card';
     const myGen = gen;
@@ -560,7 +676,7 @@ export function createPortal(opts) {
         }
       }
     }
-    if (gen === myGen) go({ name: 'child', pid: open }, { replace: true });
+    if (gen === myGen) go(res === 'added' || res === 'updated' ? { name: 'child', pid: open, fresh: true } : { name: 'child', pid: open }, { replace: true });
     return res;
   }
 

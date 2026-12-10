@@ -1,4 +1,4 @@
-// Check the public pages (about/, guides/, privacy.html) offline: every local link, image, stylesheet, video and
+// Check the public pages (about/, guides/, privacy.html, mosque/) offline: every local link, image, stylesheet, video and
 // in-page anchor resolves; every <img> has width, height and alt. External links are listed, not fetched.
 //
 //   node marketing/tools/check-site.mjs
@@ -10,7 +10,7 @@ import { join, dirname, resolve, relative } from 'node:path';
 import { ROOT } from './lib/browser.mjs';
 
 const PAGES = ['about/index.html', 'privacy.html', 'guides/index.html', 'guides/mosque.html', 'guides/scanner.html',
-  'guides/parent.html', 'guides/kit.html'];
+  'guides/parent.html', 'guides/kit.html', 'mosque/index.html'];
 
 const SITE = 'https://abdalrahman-alhamod.github.io/fajr-men/';
 const errors = [];

@@ -29,7 +29,7 @@ import { portalUrl, portalShortText } from '../core/parent.js';
 import { DEFAULT_SYNC_SERVER } from '../core/sync-code.js';
 import { countLabel, toArabicDigits, toLatinDigits } from '../core/format.js';
 import { newCardStudents, nextPrintedAt, parseIdList, readSelection, tabStore } from '../core/cards-new.js';
-import { socialEntries, backLinkEntry } from '../core/social.js';
+import { mosquePageHref } from '../core/social.js';
 import { isScanner, syncLink } from '../ui/sync-gate.js';
 import { PRESETS, PAGE_MM, DEFAULT_LAYOUT, layoutOf, parseCustom, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
   BADGE_NAME_LH, backLayout } from '../core/card-layouts.js';
@@ -308,9 +308,13 @@ function urlWithBreaks(url) {
   return out;
 }
 
+/** The label under the card back's QR. */
+export const MOSQUE_PAGE_LABEL = 'صفحة المسجد';
+
 /**
- * The card back, the same for every student: the band (punch on), the brand header, the mosque's QR (`link`: a
- * socialEntries entry, or null) with its label, and the portal block (`portal`: the portal's short link, or null).
+ * The card back, the same for every student: the band (punch on), the brand header, the mosque page's QR (`link`:
+ * {key: 'mosque', label, url}, or null) with its label, and the portal block (`portal`: the portal's short link, or
+ * null).
  */
 function backCard({ layout, mosqueName, logoSrc, punch, link, linkSvg, portal }) {
   const B = backLayout(layout, { qr: !!link, portal: !!portal, punch });
@@ -371,7 +375,7 @@ export function localAddress(loc = location) {
   return loc.protocol !== 'https:';
 }
 
-/** The app's own base URL (the folder of index.html and parent/), for the portal link. */
+/** The app's own base URL (the folder of index.html, parent/ and mosque/), for the portal and mosque page links. */
 export function appSite() {
   return new URL('.', location.href).href;
 }
@@ -585,8 +589,11 @@ export async function render(root, params = {}) {
   const photo = (settings.photoDisplay?.cards ?? photosShown('cards')) !== false;
   const cardOpts = () => ({ showHalaqa: state.showHalaqa, punch: state.punch, photo });
   const hasPhoto = (s) => s.photo instanceof Blob;
-  // The back: the link chosen in Settings (default the first, or none) and, with sync, the portal's short link.
-  const backQrLink = backLinkEntry(socialEntries(settings.socialLinks, settings.countryCode), settings.cardBackLink);
+  // The back: the QR of the mosque page (Settings → «رمز صفحة المسجد على ظهر البطاقة», on by default: the name and
+  // every link travel in its address) and, with sync, the portal's short link.
+  const backQrLink = settings.cardBackMosque !== false
+    ? { key: 'mosque', label: MOSQUE_PAGE_LABEL, url: mosquePageHref(appSite(), settings.mosqueName, settings.socialLinks, settings.countryCode) }
+    : null;
   const backLinkSvg = backQrLink ? qrSvg(backQrLink.url, 4) : '';
   const syncState = await getSyncState().catch(() => null);
   const portal = syncState ? portalShortText(portalUrl(appSite(), syncState.server, DEFAULT_SYNC_SERVER)) : null;

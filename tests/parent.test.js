@@ -5,6 +5,7 @@ import { hkdfSync } from 'node:crypto';
 import { encodeStudentQr, parseStudentQr, cleanQrName, isPortalLinkText } from '../js/core/qr-payload.js';
 import {
   buildSnapshot, makeSnapshotContext, cardParentIds, parseCardQr, portalUrl, portalShortText, encryptSnapshot, decryptSnapshot, snapshotHash, snapshotTag,
+  isSnapshotPhoto, PHOTO_MAX_CHARS, SNAPSHOT_MAX_BYTES,
 } from '../js/core/parent.js';
 
 const mk = (id, name, registeredOn = '2026-11-01') => ({ id, name, halaqa: 'النور', registeredOn, deleted: false });
@@ -207,6 +208,44 @@ test('snapshot: a huge tie on the honor board is trimmed to fit 12 KB, keeping t
   assert.ok(s.honor.rows.length < 400 && s.honor.rows.length > 0);
   assert.ok(s.honor.rows.some((r) => r.name === child.name));
   assert.equal(s.honor.rank, 1);
+});
+
+test('snapshot: the child photo (1.10) is a short image data URL; old snapshots without one stay valid', async () => {
+  const { students, records } = fixture();
+  const photo = 'data:image/webp;base64,' + 'A'.repeat(4800);
+  const base = { student: students[0], students, records, settings, today: '2026-12-09' };
+  assert.equal(buildSnapshot({ ...base, photo }).photo, photo);
+  assert.equal('photo' in buildSnapshot(base), false, 'no photo: no field (the portal draws initials)');
+  for (const bad of ['javascript:alert(1)', 'data:image/svg+xml;base64,AAAA', 'data:image/webp;base64,' + 'A'.repeat(PHOTO_MAX_CHARS), 'data:image/jpeg;base64,AA AA', 5]) {
+    assert.equal(isSnapshotPhoto(bad), false, String(bad).slice(0, 40));
+    assert.equal('photo' in buildSnapshot({ ...base, photo: bad }), false);
+  }
+  assert.equal(isSnapshotPhoto('data:image/jpeg;base64,/9j/4AAQ=='), true);
+  // through the cipher and back
+  const ids = await cardParentIds(students[0].id, students[0].name);
+  const snap = buildSnapshot({ ...base, photo });
+  assert.equal((await decryptSnapshot(ids.pkey, await encryptSnapshot(ids.pkeyBytes, snap))).photo, photo);
+});
+
+test('snapshot: the photo comes first under the 12 KB cap (the logo goes, then honor rows), well under the server limit', async () => {
+  const many = Array.from({ length: 400 }, (_, i) => mk(`T${i}`, `طالب بإسم طويل جدا رقم ${i} `.repeat(3)));
+  const recs = many.map((s) => rec(s.id, '2026-12-01'));
+  const photo = 'data:image/jpeg;base64,' + 'B'.repeat(PHOTO_MAX_CHARS - 30);
+  const logo = 'data:image/png;base64,' + 'C'.repeat(4000);
+  const s = buildSnapshot({ student: many[3], students: many, records: recs, settings: { ...settings, mosqueLogo: logo }, today: '2026-12-09', photo });
+  assert.equal(s.photo, photo);
+  assert.equal('logo' in s, false);
+  assert.ok(s.honor.rows.some((r) => r.name === many[3].name), 'the child row kept');
+  const bytes = new TextEncoder().encode(JSON.stringify(s)).length;
+  assert.ok(bytes <= SNAPSHOT_MAX_BYTES, `${bytes}`);
+  // the server takes at most 20000 base64url characters (server/src/handler.js PARENT_MAX_DATA)
+  const ids = await cardParentIds('T3', many[3].name);
+  const data = await encryptSnapshot(ids.pkeyBytes, s);
+  assert.ok(data.length < 20000 * 0.85, `${data.length} chars`);
+  // a typical photo and a small logo both fit
+  const { students, records } = fixture();
+  const small = buildSnapshot({ student: students[0], students, records, settings: { ...settings, mosqueLogo: logo }, today: '2026-12-09', photo: 'data:image/webp;base64,' + 'D'.repeat(4000) });
+  assert.ok(small.photo && small.logo);
 });
 
 test('snapshot: only a data:image/ logo is accepted', () => {

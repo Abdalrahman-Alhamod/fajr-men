@@ -87,12 +87,13 @@ try {
     if (!ok) failed++;
     console.log(`${ok ? 'PASS' : 'FAIL'} firefox ${L}: ${per}/page, turned ${slots.filter((s) => s.rot).length} pages=${pages} (want ${want}) decoded=${got.length} unique=${new Set(got).size} minQR=${minMm.toFixed(1)}mm (want ≥ ${minWant})`);
   }
-  // the back side (sync on: the portal line; one mosque link chosen: its QR behind every card)
-  const LINK = 'https://t.me/fajr_men';
+  // the back side (sync on: the portal line; the mosque page QR behind every card)
+  const LINK = (await ev(`(async () => { const s = await import('./js/core/social.js');
+    return s.mosquePageHref(new URL('.', location.href).href, '', { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men' }, ''); })()`)).value;
   await ev(`(async () => { const repo = await import('./js/data/repo.js');
     await repo.setSyncState({ server: 'http://127.0.0.1:9/', group: 'g1', deviceId: 'd1', token: 't', role: 'main', deviceName: 'ff',
       dataKey: new Uint8Array(32).fill(3), lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
-    await repo.saveSettings({ cardBack: true, cardBackLink: 'telegram', socialLinks: { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men' } }); return true; })()`);
+    await repo.saveSettings({ cardBack: true, cardBackMosque: true, mosqueName: '', socialLinks: { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men' } }); return true; })()`);
   for (const L of ['std-p', 'md-p', 'lg-p', 'std-l']) {
     await ev(`location.hash = '#/settings', true`); await sleep(400);
     await ev(`location.hash = '#/cards', true`); await sleep(800);
@@ -117,10 +118,10 @@ try {
       }
     }
     const pages = Number(spawnSync('pdfinfo', [pdf], { encoding: 'utf8' }).stdout.match(/Pages:\s+(\d+)/)?.[1]);
-    // the symbol of a 15 mm box (quiet zone included) is at least 15 × 21 / 29 mm for the shortest link's version
+    // every preset prints the mosque page QR in a box of at least 28 mm
     const ok = pages === 2 * Math.ceil(25 / layouts.perPage(L)) && matched === 25 && !wrong && minMm >= 10;
     if (!ok) failed++;
-    console.log(`${ok ? 'PASS' : 'FAIL'} firefox back ${L}: pages=${pages} the chosen link's QR behind every front=${matched}/25 wrong=${wrong} minSymbol=${minMm.toFixed(1)}mm`);
+    console.log(`${ok ? 'PASS' : 'FAIL'} firefox back ${L}: pages=${pages} the mosque page QR behind every front=${matched}/25 wrong=${wrong} minSymbol=${minMm.toFixed(1)}mm`);
   }
 } catch (err) { failed++; console.log('FAIL firefox: ' + err.message); }
 finally { try { await send('session.end'); } catch {} ff.kill(); }

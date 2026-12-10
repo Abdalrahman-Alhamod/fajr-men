@@ -80,13 +80,16 @@
 //  parent — the parent portal (1.9.0) against a local dev sync server: a main phone (demo data) creates the group and
 //          publishes (pids from the card text). Settings → «المزامنة» → «بوابة الأهل» (the line, the link with #s= for
 //          this server, «مشاركة الرابط» «نسخ الرابط» «عرض الرمز») and its QR dialog (large, whole on screen, decodes to
-//          the link, «إغلاق») at 320/360/390/1280 × light/dark; the cards page with the back on at 360 light/dark and
-//          1280: one shared back behind every card with one QR (the chosen link, decoded off a 3× screenshot), «تابع
+//          the link, «إغلاق») at 320/360/390/1280 × light/dark; Settings → «الصور والبطاقات» → «رمز صفحة المسجد على
+//          ظهر البطاقة» and «فتح الصفحة» (1.10.0); the cards page with the back on at 360 light/dark and 1280: one
+//          shared back behind every card with one QR (the mosque page mosque/#…, decoded off a 3× screenshot), «تابع
 //          حضور ابنك: بوابة الأهل» and the short link, no parent QR option. Then the portal (parent/#s=…) in a second
-//          browser at 320/360/390/1280 × light/dark: empty, add (fake camera), a child added from a photo of its card,
-//          home with two children, the removal confirmation, a card with no data, offline with the cached child and
-//          with nothing cached. The a11y audit and the overflow (every element against the viewport) and Latin-digit
-//          audits on each. Screenshots in parent/{settings,cards,portal}/.
+//          browser at 320/360/390/1280 × light/dark: empty, add (fake camera), a child added from a photo of its card
+//          (the confirmation with every detail, then «نعم، هذا ابني»), home with two children and their avatars, the
+//          removal confirmation, a card with no data, offline with the cached child and with nothing cached, a card
+//          BACK scanned (the mosque page with four link buttons, «مسجدكم» on the home, a back with no links), and the
+//          standalone mosque/ page (full, no links). The a11y audit and the overflow (every element against the
+//          viewport) and Latin-digit audits on each. Screenshots in parent/{settings,cards,portal}/.
 // Prints a PASS/FAIL line per check and VERIFY:PASS / VERIFY:FAIL at the end.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -3517,7 +3520,8 @@ async function phaseParent() {
   mkdirSync(dir, { recursive: true });
   const tools = await import('./qr-tools.mjs');
   let server = null, A = null, P = null;
-  const LINK = 'https://t.me/fajr_men';
+  // the card back's one QR: the mosque page (mosque/#…) with the mosque name and these links (1.10.0)
+  const BACK_LINKS = { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men', facebook: 'facebook.com/fajr.men.page', phone: '+966501234567' };
   try {
     server = await startDevSync();
     A = await launch();
@@ -3525,19 +3529,24 @@ async function phaseParent() {
     const aMain = await createGroup(A, server.url);
     await A.evaluate(`import('/js/data/parent-publish.js').then((m) => m.publishIdle()).then(() => true)`);
     // Two children with attendance, and a card nobody published: their ids, and a photo of each card (the QR as printed).
-    const kids = await A.evaluate(`Promise.all([import('/js/data/repo.js'), import('/js/core/parent.js'), import('/js/core/qr-payload.js'), import('/js/ui/qr.js')]).then(async ([r, p, q, ui]) => {
+    // Then two card BACKS (1.10.0): the mosque page QR with every link, and one with no link.
+    const kids = await A.evaluate(`Promise.all([import('/js/data/repo.js'), import('/js/core/parent.js'), import('/js/core/qr-payload.js'), import('/js/ui/qr.js'), import('/js/core/social.js')]).then(async ([r, p, q, ui, so]) => {
       const recs = await r.listAttendance();
       const list = (await r.listStudents()).filter((x) => recs.some((y) => y.studentId === x.id)).slice(0, 2);
       list.push({ id: 'ZZ23CD', name: 'طالب لم تُنشر صفحته' });
+      const site = new URL('.', location.href).href;
+      const mosque = (await r.getSettings()).mosqueName;
+      list.push({ id: 'BACK', name: mosque, text: so.mosquePageHref(site, mosque, ${JSON.stringify(BACK_LINKS)}, '966') });
+      list.push({ id: 'BACK0', name: mosque, text: so.mosquePageHref(site, mosque, null) });
       const out = [];
       for (const s of list) {
         const img = new Image();
-        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ui.qrSvg(q.encodeStudentQr(s), 6));
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ui.qrSvg(s.text || q.encodeStudentQr(s), 6));
         await img.decode();
         const c = document.createElement('canvas'); c.width = 900; c.height = 700;
         const x = c.getContext('2d'); x.fillStyle = '#9aa0a6'; x.fillRect(0, 0, 900, 700);
         x.fillStyle = '#fff'; x.fillRect(120, 140, 640, 420); x.drawImage(img, 160, 180, 340, 340);
-        out.push({ id: s.id, name: s.name, pid: (await p.cardParentIds(s.id, s.name)).pid, png: c.toDataURL('image/png').split(',')[1] });
+        out.push({ id: s.id, name: s.name, text: s.text || '', pid: (await p.cardParentIds(s.id, s.name)).pid, png: c.toDataURL('image/png').split(',')[1] });
       }
       return out;
     })`);
@@ -3589,11 +3598,28 @@ async function phaseParent() {
       check(`parent settings ${conf.name}: «إغلاق» closes the QR dialog`, await A.waitFor(`!document.querySelector('.modal-overlay')`, 3000));
     }
 
-    // ---- the card back: the mosque brand, the chosen link's one QR, the portal line with the short link ----
+    // ---- the card back: the mosque brand, the mosque page's one QR, the portal line with the short link ----
     const cdir = join(dir, 'cards');
     mkdirSync(cdir, { recursive: true });
     const SHORT = `${base}parent`.replace(/^https?:\/\//, '');
-    await A.evaluate(saveSettingsJs({ socialLinks: { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men', facebook: '', phone: '' }, cardBack: true, cardBackLink: 'telegram', cardLayout: 'std-p' }));
+    await A.evaluate(saveSettingsJs({ socialLinks: BACK_LINKS, countryCode: '966', cardBack: true, cardBackMosque: true, cardLayout: 'std-p' }));
+    const LINK = kids[3].text;
+    // Settings → «الصور والبطاقات»: the switch «رمز صفحة المسجد على ظهر البطاقة» and «فتح الصفحة»
+    for (const conf of PARENT_CONFS.filter((c) => ['320-light', '360-light', '360-dark', '1280-light'].includes(c.name))) {
+      await A.viewport(conf.w, conf.h, { dark: conf.dark });
+      await A.hash('#/today');
+      await A.hash('#/settings?tab=cards');
+      const sw = await A.waitFor(`!!document.querySelector('[data-field="card-back-mosque"]')`, 5000) && await A.evaluate(`(() => {
+        const row = document.querySelector('[data-field="card-back-mosque"]'); const open = document.querySelector('[data-act="open-mosque-page"]');
+        row.scrollIntoView({ block: 'center' });
+        return { label: row.querySelector('.setting-row-label').textContent, on: row.querySelector('input[role="switch"]').checked,
+          open: open?.textContent, href: open?.href, select: !!document.querySelector('[data-field="card-back-link"]') }; })()`);
+      check(`parent settings ${conf.name}: «رمز صفحة المسجد على ظهر البطاقة» on, «فتح الصفحة» opens the printed page; the 1.9 select is gone`,
+        sw && sw.label === 'رمز صفحة المسجد على ظهر البطاقة' && sw.on && sw.open === 'فتح الصفحة' && sw.href === LINK && !sw.select, JSON.stringify(sw));
+      await sleep(200);
+      await A.screenshot(join(sdir, `${conf.name}-mosque-switch.png`));
+      await auditOf(A, `parent settings ${conf.name} mosque page switch`);
+    }
     for (const conf of PARENT_CONFS.filter((c) => ['360-light', '360-dark', '1280-light'].includes(c.name))) {
       await A.viewport(conf.w, conf.h, { dark: conf.dark });
       await A.hash('#/students');
@@ -3603,12 +3629,12 @@ async function phaseParent() {
       const v = await A.evaluate(`(() => { const all = [...document.querySelectorAll('#view .card-sheet.is-back .qr-back')];
         const fronts = document.querySelectorAll('#view .card-sheet:not(.is-back) .qr-card').length;
         return { n: all.length, fronts, oneQr: all.every((c) => c.querySelectorAll('.back-qr svg').length === 1),
-          label: all.every((c) => c.querySelector('.back-label')?.textContent === 'تيليجرام'),
+          label: all.every((c) => c.querySelector('.back-label')?.textContent === 'صفحة المسجد'),
           line: all.every((c) => c.querySelector('.back-portal-line')?.textContent === 'تابع حضور ابنك: بوابة الأهل'),
           url: all[0]?.querySelector('.back-portal-url')?.textContent, ids: all.filter((c) => c.dataset.id).length,
           parentOption: !!document.querySelector('[data-card-parent]'),
           hint: document.querySelector('[data-card-back]')?.closest('label')?.textContent || '' }; })()`);
-      check(`parent cards ${conf.name}: one shared back behind every card: one QR («تيليجرام»), «تابع حضور ابنك: بوابة الأهل» and the short link; no parent QR option`,
+      check(`parent cards ${conf.name}: one shared back behind every card: one QR («صفحة المسجد»), «تابع حضور ابنك: بوابة الأهل» and the short link; no parent QR option`,
         v.n === v.fronts && v.n > 0 && v.oneQr && v.label && v.line && v.url === SHORT && !v.ids && !v.parentOption && v.hint.includes('سطر بوابة الأهل'), JSON.stringify(v));
       await A.screenshot(join(cdir, `${conf.name}-cards-options.png`));
       await auditOf(A, `parent cards ${conf.name} options`);
@@ -3620,7 +3646,7 @@ async function phaseParent() {
       await A.screenshot(join(cdir, `${conf.name}-cards-front.png`));
       await auditOf(A, `parent cards ${conf.name} sheets`);
     }
-    // The back's QR, read from a 3× screenshot, is the chosen link.
+    // The back's QR, read from a 3× screenshot, is the mosque page.
     await A.viewport(820, 1300, { scale: 3 });
     await sleep(300);
     const clip = await A.evaluate(`(() => { const q = document.querySelector('#view .card-sheet.is-back .qr-back .back-qr');
@@ -3630,7 +3656,7 @@ async function phaseParent() {
     const shot = await A.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 3 } });
     writeFileSync(join(cdir, 'back-qr.png'), Buffer.from(shot.data, 'base64'));
     const read = tools.decodeQr(tools.decodePng(Buffer.from(shot.data, 'base64')));
-    check('parent cards: the back QR decodes to the chosen mosque link', read?.data === LINK, read?.data || 'no QR read');
+    check('parent cards: the back QR decodes to the mosque page (mosque/#…, every link)', read?.data === LINK && LINK.startsWith(`${base}mosque/#`), `${read?.data || 'no QR read'} want ${LINK}`);
     // a zoomed back (one card's back, the preview at 3×) for review
     const backClip = await A.evaluate(`(() => { const q = document.querySelector('#view .card-sheet.is-back .qr-back');
       q.scrollIntoView({ block: 'center' }); const r = q.getBoundingClientRect(); const m = 6;
@@ -3678,9 +3704,17 @@ async function phaseParent() {
       await shotP(conf, 'add', false);
       await P.click('[data-act="back"]');
       await P.waitFor(STATE('empty'), 5000);
-      // the first child from a photo of the card: the child page
+      // the first child from a photo of the card: the confirmation with every detail, then the child page
       await addPhoto(0);
-      check(`parent portal ${conf.name}: a photo of the card adds the child and opens the attendance`, await P.waitFor(`${STATE('snapshot')} && document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kids[0].name)}`, 20000)
+      const conf1 = await P.waitFor(`${STATE('snapshot')} && !!document.querySelector('[data-confirm-card]') && document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kids[0].name)}`, 20000)
+        && await P.evaluate(`(() => { const b = document.querySelector('[data-confirm-card]'); const f = (k) => b.querySelector('[data-fact="' + k + '"] dd')?.textContent || '';
+          return { avatar: !!b.querySelector('.pp-avatar'), photo: !!b.querySelector('img.pp-avatar'), halaqa: f('halaqa'), mosque: f('mosque'), month: f('month'), updated: f('updated'),
+            buttons: [...b.querySelectorAll('button')].map((x) => x.textContent) }; })()`);
+      check(`parent portal ${conf.name}: a photo of the card adds the child and shows every detail to confirm (avatar, name, halaqa, mosque, month, last update)`,
+        conf1 && conf1.avatar && conf1.halaqa && conf1.mosque && / من /.test(conf1.month) && conf1.updated && JSON.stringify(conf1.buttons) === JSON.stringify(['نعم، هذا ابني', 'ليس ابني']), JSON.stringify(conf1));
+      await shotP(conf, 'added');
+      await P.click('[data-act="confirm"]');
+      check(`parent portal ${conf.name}: «نعم، هذا ابني» opens the attendance`, await P.waitFor(`${STATE('snapshot')} && !document.querySelector('[data-confirm-card]') && !!document.querySelector('.pp-child .pp-avatar') && document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kids[0].name)}`, 10000)
         && await P.evaluate(`document.querySelectorAll('.pp-cal .cal-day.is-present, .pp-cal .cal-day.is-absent').length > 0 && (document.querySelector('.pp-updated')?.textContent || '').startsWith('آخر تحديث')`));
       await shotP(conf, 'child');
       // home with two children
@@ -3689,8 +3723,9 @@ async function phaseParent() {
       await P.waitFor(`${STATE('snapshot')} && document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kids[1].name)}`, 20000);
       await backHome();
       const home = await P.waitFor(`document.querySelectorAll('.pp-kid').length === 2 && [...document.querySelectorAll('.pp-kid-updated')].length === 2`, 10000);
-      check(`parent portal ${conf.name}: home lists both children with their month and «آخر تحديث»`, home
-        && await P.evaluate(`JSON.stringify([...document.querySelectorAll('.pp-kid-name')].map((e) => e.textContent)) === ${JSON.stringify(JSON.stringify(kids.slice(0, 2).map((k) => k.name)))}`));
+      check(`parent portal ${conf.name}: home lists both children with their avatar, month and «آخر تحديث»`, home
+        && await P.evaluate(`JSON.stringify([...document.querySelectorAll('.pp-kid-name')].map((e) => e.textContent)) === ${JSON.stringify(JSON.stringify(kids.slice(0, 2).map((k) => k.name)))}
+          && document.querySelectorAll('.pp-kid .pp-avatar').length === 2`));
       await shotP(conf, 'home');
       // the removal confirmation (cancelled)
       await P.click('.pp-kid');
@@ -3720,6 +3755,29 @@ async function phaseParent() {
         && await P.evaluate(`[...document.querySelectorAll('.pp-state button')].some((x) => x.textContent === 'إعادة المحاولة')`));
       await shotP(conf, 'offline');
       await P.send('Network.setBlockedURLs', { urls: [] });
+      // a card BACK scanned in the portal: the mosque page right there (every link a button), nothing added
+      await backHome();
+      await addPhoto(3);
+      const mq = await P.waitFor(`document.getElementById('app')?.dataset.screen === 'mosque' && ${STATE('links')}`, 20000) && await P.evaluate(`({
+        name: document.querySelector('h1.mq-name')?.textContent, labels: [...document.querySelectorAll('a.mq-link .mq-link-label')].map((e) => e.textContent),
+        qr: document.querySelectorAll('.qr-code').length, kids: JSON.parse(localStorage.getItem('fajr-portal:children') || '[]').length })`);
+      check(`parent portal ${conf.name}: a scanned card back shows the mosque page with its four links as buttons, no QR, no child added`,
+        mq && mq.name === (kids[3].name || 'مسجد') && JSON.stringify(mq.labels) === JSON.stringify(['مجموعة واتساب', 'تيليجرام', 'فيسبوك', 'تواصل واتساب']) && !mq.qr && mq.kids === 3, JSON.stringify(mq));
+      await shotP(conf, 'mosque');
+      await backHome();
+      check(`parent portal ${conf.name}: «رجوع» goes home, where «مسجدكم» reopens it`, await P.waitFor(`document.querySelector('.pp-mosques-title')?.textContent === 'مسجدكم' && !!document.querySelector('.pp-mosque-btn')`, 5000));
+      await shotP(conf, 'home-mosques');
+      await addPhoto(4);
+      check(`parent portal ${conf.name}: a back with no links shows only the mosque`, await P.waitFor(`${STATE('info')} && document.querySelectorAll('a.mq-link').length === 0 && !!document.querySelector('[data-mosque-empty]')`, 20000));
+      await shotP(conf, 'mosque-info');
+      // the standalone page the QR opens (mosque/): full and no links
+      for (const [what, k] of [['page-full', 3], ['page-info', 4]]) {
+        await P.goto('about:blank');
+        await P.goto(kids[k].text);
+        check(`parent mosque page ${conf.name} ${what}: the name, the logo and ${k === 3 ? 'four link buttons' : 'no links'}`, await P.waitFor(`${STATE(k === 3 ? 'links' : 'info')}
+          && document.querySelector('h1.mq-name')?.textContent === ${JSON.stringify(kids[k].name || 'مسجد')} && document.querySelectorAll('a.mq-link').length === ${k === 3 ? 4 : 0}`, 10000));
+        await shotP(conf, `mosque-${what}`);
+      }
     }
     const errs = P.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError|Failed to load resource|404/.test(e || ''));
     check('parent portal: no page JS errors', !errs.length, errs.slice(0, 3).join(' | '));

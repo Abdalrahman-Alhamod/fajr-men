@@ -77,7 +77,7 @@
         <ul>
           <li><strong>الطلاب:</strong> الاسم، والحلقة، وجوال ولي الأمر، وتاريخ الميلاد، وتاريخ التسجيل، والصورة. كلها اختيارية إلا الاسم.</li>
           <li><strong>الحضور:</strong> من حضر في كل يوم، ووقت تسجيله.</li>
-          <li><strong>إعدادات المسجد:</strong> الاسم والشعار، والحلقات، والتقويم، وقوالب الرسائل، وروابط ظهر البطاقة، وخيارات المنشورات.</li>
+          <li><strong>إعدادات المسجد:</strong> الاسم والشعار، والحلقات، والتقويم، وقوالب الرسائل، وروابط المسجد (لصفحة المسجد على ظهر البطاقة)، وخيارات المنشورات.</li>
           <li><strong>المزامنة إن فعّلتها:</strong> مفتاح التشفير الخاص بالمسجد، ورمز هذا الجهاز، وما ينتظر الرفع.</li>
         </ul>
         <p>ويحفظ المتصفح أيضاً تفضيلات صغيرة لهذا الجهاز (مثل المظهر الفاتح أو الداكن) في localStorage، وملفات التطبيق نفسها ليعمل دون إنترنت.</p>
@@ -123,15 +123,19 @@
         <p>دون المزامنة لا يتصل التطبيق بهذا الخادم أبداً.</p>
 
         <h2 id="parent">٤. بوابة الأهل</h2>
-        <p>مع المزامنة يفتح وليّ الأمر «بوابة الأهل» (رابط واحد يشاركه المشرف) ويمسح منها بطاقة ابنه، فيرى صفحة للقراءة فقط فيها اسم الطالب وحلقته، وحضوره في الشهر الحالي والسابق، ولوحة الشرف للشهر (الأسماء وعدد الأيام). لا تظهر فيها أرقام هواتف ولا صور. والرمز على البطاقة هو رمزها نفسه الذي يُسجَّل به الحضور.</p>
+        <p>مع المزامنة يفتح وليّ الأمر «بوابة الأهل» (رابط واحد يشاركه المشرف) ويمسح منها بطاقة ابنه، فيرى صفحة للقراءة فقط فيها صورة الطالب الصغيرة واسمه وحلقته، وحضوره في الشهر الحالي والسابق، ولوحة الشرف للشهر (الأسماء وعدد الأيام). لا تظهر فيها أرقام هواتف ولا صور بقية الطلاب. والرمز على البطاقة هو رمزها نفسه الذي يُسجَّل به الحضور.</p>
         <ul>
           <li>ترفع أجهزة المشرفين لكل طالب نسخة <strong>مشفّرة بمفتاح يُشتق من نص بطاقته</strong> (رقم الطالب واسمه). لا يُرسل هذا المفتاح إلى أي خادم: تشتقه البوابة على جوال وليّ الأمر من البطاقة الممسوحة، فلا يقرأ الخادم الصفحة.</li>
           <li><strong>البوابة مفتوحة عن قصد: من يحمل البطاقة يرى حضور الطالب</strong>، وليّ الأمر أو أي شخص مسح البطاقة أو صوّرها. لا تنشروا صور البطاقات.</li>
           <li><strong>رابط البوابة لا يحمل بيانات:</strong> هو نفسه لكل الطلاب. وإن كان للمسجد خادم مزامنة خاص يُضاف إليه <span class="ltr">#s=</span> وعنوان ذلك الخادم فقط (لا اسم ولا مفتاح)؛ ومن يفتحه يرى البوابة فارغة حتى يمسح بطاقة.</li>
           <li><strong>لإيقاف صفحة طالب</strong> غيّروا اسمه قليلاً واطبعوا له بطاقة جديدة (يتغيّر مفتاحه)، أو احذفوا مزامنة المسجد لإيقاف كل الصفحات. وبعد تغيير الاسم تبقى الصفحة القديمة على آخر نسخة رُفعت لها حتى تنتهي مدتها.</li>
+          <li><strong>صورة الطالب:</strong> منذ الإصدار 1.10.0 تحمل صفحة الطالب صورة صغيرة له (٩٦ نقطة، بضعة كيلوبايتات)، مشفّرة مع الصفحة كبقيتها، وهي الصورة نفسها المطبوعة على بطاقته. الطالب بلا صورة يظهر بأول حرف من اسمه.</li>
           <li><strong>الطالب المحذوف</strong> تبقى صفحته على آخر ما رُفع لها حتى تُحذف مزامنة المسجد.</li>
           <li>يحفظ جوال وليّ الأمر الأبناء الذين أضافهم وآخر نسخة فتحها لكل منهم (مشفّرة كما هي) ليعرضها دون إنترنت، وعند فتح الصفحة تسأل البوابة الخادمَين (خادم المسجد والخادم الافتراضي) عن صفحة الابن برقمها فقط، ولا تُرسل إليهما شيئاً غير ذلك.</li>
         </ul>
+
+        <h3>صفحة المسجد (رمز ظهر البطاقة)</h3>
+        <p>الرمز على ظهر البطاقة يفتح «صفحة المسجد»: اسم المسجد وروابطه التي كتبها المشرف (مجموعة واتساب، تيليجرام، فيسبوك، رقم واتساب للتواصل). <strong>هذه البيانات محفوظة داخل الرابط نفسه</strong> (بعد علامة <span class="ltr">#</span>، وهو جزء لا يرسله المتصفح إلى أي خادم)، فلا تُرفع إلى أي مكان ولا تُحفظ على خادم، ولا تحتاج الصفحة إلى مزامنة. لكنها <strong>ظاهرة لكل من يمسح البطاقة</strong>، فلا تكتبوا فيها ما لا تريدون نشره. وإن مسحها وليّ الأمر من البوابة تتذكّر البوابة على جواله آخر المساجد الممسوحة.</p>
 
         <h2 id="never">٥. ما لا نفعله</h2>
         <ul>
@@ -177,7 +181,7 @@
         <p class="muted">Last updated: 10 December 2026. «رجال الفجر» (Fajr Men) keeps a mosque's data on the supervisor's phone. No accounts, no ads, no tracking.</p>
 
         <h3>1. What is stored on your device</h3>
-        <p>The app stores its data in the browser on the device itself (IndexedDB), without any account: students (name, halaqa, parent's phone, birth date, registration date, photo; all optional except the name), attendance (who attended each day and when), the mosque's settings (name, logo, halaqas, calendar, message templates, card-back links, post options) and, if sync is on, the group's encryption key, this device's token and the outgoing queue. The browser also keeps small preferences of this device (such as the light or dark theme) in localStorage and the app's own files for offline use. Nothing leaves the device unless you turn on sync (section 3) or press a send or share button.</p>
+        <p>The app stores its data in the browser on the device itself (IndexedDB), without any account: students (name, halaqa, parent's phone, birth date, registration date, photo; all optional except the name), attendance (who attended each day and when), the mosque's settings (name, logo, halaqas, calendar, message templates, the mosque's links for its card-back page, post options) and, if sync is on, the group's encryption key, this device's token and the outgoing queue. The browser also keeps small preferences of this device (such as the light or dark theme) in localStorage and the app's own files for offline use. Nothing leaves the device unless you turn on sync (section 3) or press a send or share button.</p>
 
         <h3>2. Backups and reports are files you keep</h3>
         <p>A backup («نسخة احتياطية الآن») is one file on your device with the students, their photos, attendance and settings; you choose where to keep it. <strong>It is not encrypted</strong>, so keep it as you would the mosque's records. It never contains the sync secrets (group key, device token, recovery code). Reports, images, PDF and Excel files are made on the device and leave it only when you share them. For WhatsApp the app prepares the images and text; you pick the chat and press send. Nothing is sent automatically.</p>
@@ -193,15 +197,19 @@
         <p>Without sync the app never contacts this server.</p>
 
         <h3>4. The parent portal</h3>
-        <p>With sync, a parent opens the «بوابة الأهل» portal (one link the supervisor shares) and scans the child's card in it, to see a read-only page: the student's name and halaqa, attendance for this month and last, and the month's honor board (names and day counts). It shows no phone numbers and no photos. The code on the card is the card's own code, the one that records attendance.</p>
+        <p>With sync, a parent opens the «بوابة الأهل» portal (one link the supervisor shares) and scans the child's card in it, to see a read-only page: the student's small photo, name and halaqa, attendance for this month and last, and the month's honor board (names and day counts). It shows no phone numbers and no other student's photo. The code on the card is the card's own code, the one that records attendance.</p>
         <ul>
           <li>Supervisors' phones upload one snapshot per student, <strong>encrypted with a key derived from the card's text</strong> (the student's id and name). The key is never sent to any server: the portal derives it on the parent's phone from the scanned card, so the server cannot read the page.</li>
           <li><strong>The portal is open by design: anyone holding the card can view the student's attendance</strong>, the parent or anyone who scanned or photographed the card. Do not post photos of cards.</li>
           <li><strong>The portal link carries no data:</strong> it is the same for every student. For a mosque with its own sync server it adds <span class="ltr">#s=</span> and that server's address only (no name, no key); opened alone it shows an empty portal until a card is scanned.</li>
           <li><strong>To stop one student's page</strong>, change the name slightly and print a new card (its key changes), or delete the group to stop every page.</li>
+          <li><strong>The student's photo:</strong> since 1.10.0 the page includes a small photo of the student (96 px, a few KB), encrypted with the rest of the page; it is the same photo printed on the card. A student without a photo shows an initial.</li>
           <li><strong>A deleted student's page</strong> keeps its last snapshot until the group is deleted.</li>
           <li>The parent's phone keeps the children it added and the last page it opened for each (still encrypted) to show it offline, and sends nothing.</li>
         </ul>
+
+        <h4>The mosque page (the card-back QR)</h4>
+        <p>The QR on the card back opens the «صفحة المسجد» page: the mosque's name and the links the supervisor typed (WhatsApp group, Telegram, Facebook, WhatsApp contact number). <strong>This data lives in the link itself</strong> (after the <span class="ltr">#</span>, a part the browser never sends to any server), so it is not uploaded or stored anywhere and needs no sync. But <strong>it is visible to whoever scans the card</strong>, so do not put anything there you would not publish. Scanned in the portal, the parent's phone remembers the last mosques scanned.</p>
 
         <h3>5. What we never do</h3>
         <p>No ads. No analytics, telemetry or trackers in the app, nor on these about and guide pages. No cookies. No accounts, passwords or e-mail. No selling or sharing of data with anyone. Fonts and libraries ship inside the app; nothing is loaded from other sites. Third parties involved: <strong>GitHub Pages</strong> hosts the app and these pages, <strong>Cloudflare</strong> runs the optional sync server, and <strong>WhatsApp</strong> when you choose to share; each has its own privacy policy and may log the IP address of visitors. The full source code is public on <a href="https://github.com/Abdalrahman-Alhamod/fajr-men" rel="noopener">GitHub</a>, so anyone can verify this page.</p>
@@ -226,7 +234,7 @@
   <footer class="site-footer">
     <div class="wrap">
       <div class="footer-note" style="margin-top: 0; border-top: 0; padding-top: 0">
-        <span><a href="about/">رجال الفجر</a> · <a href="guides/">الأدلة</a> · <a href="https://github.com/Abdalrahman-Alhamod/fajr-men" rel="noopener">GitHub</a> · الإصدار <span class="ltr"><span data-app-version>1.9.1</span></span></span>
+        <span><a href="about/">رجال الفجر</a> · <a href="guides/">الأدلة</a> · <a href="https://github.com/Abdalrahman-Alhamod/fajr-men" rel="noopener">GitHub</a> · الإصدار <span class="ltr"><span data-app-version>1.10.0</span></span></span>
         <span>مجاني ومفتوح المصدر بترخيص MIT</span>
       </div>
     </div>

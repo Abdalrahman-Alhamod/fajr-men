@@ -9,6 +9,34 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.0] — 2026-12-10
+
+### Added
+- **«صفحة المسجد» behind the one card-back QR.** The QR on the back of every card now opens a page of the site,
+  `mosque/`, with the mosque's name, the app logo and **every** mosque link as a large button (WhatsApp group,
+  Telegram, Facebook, and the WhatsApp contact number, which opens the chat). With no links the page shows the mosque
+  only and one line about «رجال الفجر». There is no server: the name and the links travel inside the link itself
+  (after `#`, never sent to any server), kept short so the QR stays readable; a broken link shows a friendly message.
+- **Settings → الصور والبطاقات → «رمز صفحة المسجد على ظهر البطاقة»** (on by default) and **«فتح الصفحة»** to see the
+  page as it will print. The label under the QR is «صفحة المسجد».
+- **The portal shows the new child's details to confirm.** After scanning a card the parent sees the photo, the full
+  name, the halaqa, the mosque, this month's attendance and «آخر تحديث», then «نعم، هذا ابني» opens the page, or
+  «ليس ابني» removes the child and goes back to scanning.
+- **Avatars in the portal:** every child on the home list and in the child's header shows the photo, or the initials
+  as in the app.
+- **A card back scanned in the portal** shows the mosque page right there (no error, no child added); «رجوع» returns
+  home, where the last mosques scanned stay under «مسجدكم».
+
+### Changed
+- The parent snapshot now carries a small photo of the child (96 px WebP or JPEG, a few KB, encrypted with the rest);
+  it is drawn only for the students whose photo changed. Snapshots from 1.9 without a photo still open, with initials.
+- Privacy: the portal page includes the child's small photo; the mosque page's data lives in its link and is visible
+  to whoever scans the card.
+
+### Removed
+- **«الرابط على ظهر البطاقة»** (which one link the back printed): the back prints the mosque page with all of them. A
+  phone set to «بلا رمز» starts with the new switch off.
+
 ## [1.9.1] — 2026-12-10
 
 ### Fixed

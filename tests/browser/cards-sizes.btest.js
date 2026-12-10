@@ -8,6 +8,9 @@ import { renderStudentCard } from '../../js/ui/card-export.js';
 import { takeCleanups } from '../../js/ui/shell.js';
 import { closeAllModals } from '../../js/ui/dom.js';
 import { DEFAULT_SYNC_SERVER } from '../../js/core/sync-code.js';
+import { mosquePageHref } from '../../js/core/social.js';
+import { mosquePageFromText } from '../../js/core/mosque-page.js';
+import { qrSvg } from '../../js/ui/qr.js';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const SOCIAL = { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men', facebook: 'facebook.com/fajr.men', phone: '+966501234567' };
@@ -132,61 +135,62 @@ test('qrCard: landscape and custom sizes are badges from the shared boxes (no wa
   assert(sticker.classList.contains('qr-sticker') && !sticker.querySelector('.badge-band'), 'stickers unchanged');
 });
 
-test('card back: the chosen link prints alone (default the first), «بلا رمز» none; with nothing to print the option is off', async () => {
+test('card back: one QR, the mosque page (name and every link in its address), labelled «صفحة المسجد»; the switch off prints none', async () => {
   await withDb(async (root) => {
     await seed(2);
-    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, cardLayout: 'std-p' });
+    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, cardLayout: 'std-p', mosqueName: 'جامع النور', countryCode: '966' });
     await view(root);
     const back = () => root.querySelector('.card-sheet.is-back .qr-back');
-    const label = () => back()?.querySelector('.back-label')?.textContent;
-    assertEqual(label(), 'مجموعة واتساب', 'the first link by default');
+    assertEqual(back().querySelector('.back-label')?.textContent, 'صفحة المسجد');
     assertEqual(back().querySelectorAll('.back-qr').length, 1);
-    for (const [key, name] of [['telegram', 'تيليجرام'], ['facebook', 'فيسبوك'], ['phone', 'تواصل واتساب']]) {
-      await repo.saveSettings({ cardBackLink: key });
-      await view(root);
-      assertEqual(label(), name, key);
-    }
-    // a chosen link that is now empty: the first set link
-    await repo.saveSettings({ cardBackLink: 'telegram', socialLinks: { ...SOCIAL, telegram: '' } });
+    // the QR encodes the mosque page of this app's site with every link the app prints
+    const settings = await repo.getSettings();
+    const url = mosquePageHref(new URL('.', location.href).href, settings.mosqueName, settings.socialLinks, settings.countryCode);
+    const want = /<path d="([^"]+)"/.exec(qrSvg(url, 4))[1];
+    assertEqual(back().querySelector('.back-qr path').getAttribute('d'), want, 'the QR of the mosque page URL');
+    const page = mosquePageFromText(url);
+    assertEqual(page.name, 'جامع النور');
+    assertEqual(page.entries.map((e) => e.key), ['whatsapp', 'telegram', 'facebook', 'phone']);
+    // no links: the QR still prints (the page shows the mosque only)
+    await repo.saveSettings({ socialLinks: null });
     await view(root);
-    assertEqual(label(), 'مجموعة واتساب', 'an emptied choice falls back to the first');
-    // «بلا رمز» and no sync: nothing to print, the option is off and disabled
-    await repo.saveSettings({ cardBackLink: 'none' });
+    assertEqual(back().querySelectorAll('.back-qr').length, 1, 'no links: the mosque page still');
+    // the switch off and no sync: nothing to print, the option is off and disabled
+    await repo.saveSettings({ cardBackMosque: false });
     await view(root);
     const input = root.querySelector('[data-card-back]');
     assert(input.disabled && !input.checked, 'nothing to print: off');
     assertEqual(root.querySelectorAll('.card-sheet.is-back').length, 0, 'no back sheets');
-    // no links at all: off too
-    await repo.saveSettings({ cardBackLink: '', socialLinks: null });
-    await view(root);
-    assert(root.querySelector('[data-card-back]').disabled, 'no links: off');
   });
 });
 
-test('settings «الرابط على ظهر البطاقة»: the set links and «بلا رمز», the first by default; a choice is saved and follows the fields', async () => {
+test('settings «رمز صفحة المسجد على ظهر البطاقة»: a switch, on by default, saved; «فتح الصفحة» opens the page as printed', async () => {
   await withDb(async (root) => {
-    await repo.saveSettings({ socialLinks: { telegram: 'fajr_men', facebook: 'facebook.com/fajr.men' } });
+    await repo.saveSettings({ socialLinks: { telegram: 'fajr_men', facebook: 'facebook.com/fajr.men' }, mosqueName: 'مسجد التقوى' });
     await renderSettings(root, { tab: 'cards' });
-    const select = root.querySelector('[data-field="card-back-link"]');
-    assert(select, 'the select');
-    assertEqual(root.querySelector(`label[for="${select.id}"]`).textContent, 'الرابط على ظهر البطاقة');
-    assertEqual([...select.options].map((o) => o.textContent), ['تيليجرام', 'فيسبوك', 'بلا رمز']);
-    assertEqual(select.value, 'telegram', 'the first by default');
-    select.value = 'facebook';
-    select.dispatchEvent(new Event('change'));
-    for (let i = 0; i < 50 && (await repo.getSettings()).cardBackLink !== 'facebook'; i++) await tick(10);
-    assertEqual((await repo.getSettings()).cardBackLink, 'facebook', 'saved');
-    select.value = 'none';
-    select.dispatchEvent(new Event('change'));
-    for (let i = 0; i < 50 && (await repo.getSettings()).cardBackLink !== 'none'; i++) await tick(10);
-    assertEqual((await repo.getSettings()).cardBackLink, 'none');
-    assertEqual(root.querySelector(`#${select.id}-hint`).textContent, 'لا يُطبع رمز على ظهر البطاقة');
-    // a new link typed in: it joins the choices at once
+    assertEqual(root.querySelector('[data-field="card-back-link"]'), null, 'the 1.9 select is gone');
+    const row = root.querySelector('[data-field="card-back-mosque"]');
+    assert(row, 'the switch row');
+    assert(row.querySelector('.setting-row-label').textContent === 'رمز صفحة المسجد على ظهر البطاقة');
+    const sw = row.querySelector('input[role="switch"]');
+    assert(sw.checked, 'on by default');
+    const open = root.querySelector('[data-act="open-mosque-page"]');
+    assertEqual(open.textContent, 'فتح الصفحة');
+    assertEqual(open.target, '_blank');
+    let page = mosquePageFromText(open.href);
+    assertEqual(page.name, 'مسجد التقوى');
+    assertEqual(page.entries.map((e) => e.key), ['telegram', 'facebook']);
+    // a link typed in joins the page at once
     const wa = root.querySelector('[data-social="whatsapp"]');
-    wa.value = 'chat.whatsapp.com/AbC';
+    wa.value = 'chat.whatsapp.com/AbCdEfGhIj12';
     wa.dispatchEvent(new Event('input'));
-    assertEqual([...select.options].map((o) => o.value), ['whatsapp', 'telegram', 'facebook', 'none']);
-    assertEqual(select.value, 'none', 'the choice kept');
+    page = mosquePageFromText(open.href);
+    assertEqual(page.entries.map((e) => e.key), ['whatsapp', 'telegram', 'facebook']);
+    sw.checked = false;
+    sw.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 50 && (await repo.getSettings()).cardBackMosque !== false; i++) await tick(10);
+    assertEqual((await repo.getSettings()).cardBackMosque, false, 'saved');
+    assertEqual(row.querySelector('[data-back-hint]').textContent, 'لا يُطبع رمز على ظهر البطاقة');
   });
 });
 
@@ -594,7 +598,7 @@ test('card back with sync: the portal line and the short link, one mosque QR; at
     const site = new URL('.', location.href).href; // the runner page's folder: the app site in the tests is the runner's
     const short = new URL('parent/', site).href.replace(/^https?:\/\//, '').replace(/\/$/, '');
     for (const punch of [true, false]) for (const qrChoice of ['', 'none']) {
-      await repo.saveSettings({ cardPunchMark: punch, cardBackLink: qrChoice });
+      await repo.saveSettings({ cardPunchMark: punch, cardBackMosque: qrChoice !== 'none' });
       for (const value of BACK_VALUES) {
         const tag = `${value} punch=${punch} qr=${qrChoice || 'first'}`;
         await repo.saveSettings({ cardLayout: value });
@@ -648,7 +652,7 @@ test('card back with sync: the option says what prints; printed from a local add
     assert(!input.disabled && input.checked, 'sync alone gives the back something to print');
     assert(input.closest('label').textContent.includes('سطر بوابة الأهل'), 'the hint names the portal line');
     assertEqual(root.querySelectorAll('.card-sheet.is-back .qr-back').length, 3);
-    assertEqual(root.querySelectorAll('.back-qr').length, 0, 'no QR without a link');
+    assertEqual(root.querySelectorAll('.back-qr').length, 3, 'the mosque page QR without any link too');
     const note = root.querySelector('[data-portal-local]');
     assertEqual(note.hidden, location.protocol === 'https:', 'the local-address warning on http');
     assertEqual(note.textContent, PORTAL_LOCAL_NOTE);

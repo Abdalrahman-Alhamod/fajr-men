@@ -4,7 +4,7 @@
 // data of its own to migrate and no update prompt.
 // Paths are relative to this file, so the portal also works under a GitHub Pages subpath (/<repo>/parent/).
 
-const VERSION = 'v1.9.1';
+const VERSION = 'v1.10.0';
 // The cache name includes the scope path: the app (scope ./) and other copies on one origin keep their own caches.
 const SCOPE_PATH = new URL(self.registration.scope).pathname;
 const PREFIX = `fajr-portal-${SCOPE_PATH}-`;
@@ -18,6 +18,7 @@ const ASSETS = [
   './manifest.webmanifest',
   '../css/app.css',
   '../css/parent.css',
+  '../css/mosque.css',
   '../fonts/plex-arabic-400.woff2',
   '../fonts/plex-arabic-500.woff2',
   '../fonts/plex-arabic-700.woff2',
@@ -34,13 +35,16 @@ const ASSETS = [
   '../js/core/format.js',
   '../js/core/honor.js',
   '../js/core/ids.js',
+  '../js/core/mosque-page.js',
   '../js/core/parent.js',
   '../js/core/qr-payload.js',
+  '../js/core/social-links.js',
   '../js/core/sync-code.js',
   '../js/core/sync-crypto.js',
   '../js/parent/camera.js',
   '../js/parent/main.js',
   '../js/parent/view.js',
+  '../js/mosque/view.js',
   '../vendor/jsQR.js',
 ];
 

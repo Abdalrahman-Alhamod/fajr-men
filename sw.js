@@ -3,7 +3,7 @@
 // they match). Phones then download the new files and show the "يوجد تحديث" toast.
 // Every path is relative to this file, so the app also works under a GitHub Pages subpath (/<repo>/).
 
-const VERSION = 'v1.9.1';
+const VERSION = 'v1.10.0';
 // Cache names include the scope path: several apps can share one origin (e.g. <user>.github.io/<repo>/).
 const SCOPE_PATH = new URL(self.registration.scope).pathname;
 const PREFIX = `fajr-${SCOPE_PATH}-`;
@@ -21,6 +21,7 @@ const ASSETS = [
   './manifest.webmanifest',
   './css/app.css',
   './css/parent.css',
+  './css/mosque.css',
   './fonts/plex-arabic-400.woff2',
   './fonts/plex-arabic-500.woff2',
   './fonts/plex-arabic-700.woff2',
@@ -44,6 +45,7 @@ const ASSETS = [
   './js/core/format.js',
   './js/core/honor.js',
   './js/core/ids.js',
+  './js/core/mosque-page.js',
   './js/core/merge.js',
   './js/core/pages.js',
   './js/core/parent.js',
@@ -56,6 +58,7 @@ const ASSETS = [
   './js/core/setup.js',
   './js/core/names.js',
   './js/core/social.js',
+  './js/core/social-links.js',
   './js/core/student-import.js',
   './js/core/sync-code.js',
   './js/core/sync-crypto.js',
@@ -71,6 +74,8 @@ const ASSETS = [
   './js/parent/camera.js',
   './js/parent/main.js',
   './js/parent/view.js',
+  './js/mosque/main.js',
+  './js/mosque/view.js',
   './js/router.js',
   './js/routes.js',
   './js/ui/avatar.js',

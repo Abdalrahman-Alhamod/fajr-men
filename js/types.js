@@ -55,7 +55,7 @@
 /**
  * App settings: one row `{key: 'app', ...}` in the IndexedDB store `settings` (repo.getSettings fills defaults).
  * Device-local keys (deviceId, theme, sound, vibrate, lastBackupAt, cardLayout, cardCutMarks, cardHalaqa,
- * cardPunchMark, cardBack, cardBackLink, shareTime, shareNames, waAllNames, syncServer, studentsSort, setupDismissed, cardsPrintedAt) never go into a backup file and survive a
+ * cardPunchMark, cardBack, cardBackMosque, shareTime, shareNames, waAllNames, syncServer, studentsSort, setupDismissed, cardsPrintedAt) never go into a backup file and survive a
  * replace-restore.
  * @typedef {object} Settings
  * @property {string} mosqueName                 shown on boards, reports, cards, Excel title
@@ -75,13 +75,13 @@
  * @property {{scan: boolean, cards: boolean, boards: boolean, lists: boolean}} photoDisplay where photos show (shared)
  * @property {number} studentsPerImage           students per shared board/report image, 5–40 (shared; default 15)
  * @property {{whatsapp: string, telegram: string, facebook: string, phone: string}} socialLinks mosque contacts
- *   (one of them printed as a QR on the card back, cardBackLink; '' when unset; shared)
+ *   (shown on the mosque page whose QR the card back prints, cardBackMosque; '' when unset; shared)
  * @property {boolean} cardHalaqa                halaqa line on the printed cards (local; default true)
  * @property {boolean} cardPunchMark             punch-hole guide on lanyard badges (local; default true)
  * @property {boolean} cardBack                  print the card back pages (local; default false): the mosque brand, the
- *   chosen link's QR and, with sync, the portal line
- * @property {''|'whatsapp'|'telegram'|'facebook'|'phone'|'none'} cardBackLink the link printed as a QR on the card back
- *   ('' = the first set link, 'none' = «بلا رمز»; local; default '')
+ *   mosque page QR and, with sync, the portal line
+ * @property {boolean} cardBackMosque           the card back prints the QR of the mosque page (mosque/, the name and every
+ *   link in its address; local; default true; 1.9's cardBackLink 'none' reads as false)
  * @property {boolean} shareTime                 arrival time on the shared daily report images (local; default true)
  * @property {'full'|'short'|'first'} shareNames names in shared images and messages (local; default 'full')
  * @property {boolean} waAllNames                every name in the WhatsApp message, no «… و٣٠ آخرون» (local; default false)

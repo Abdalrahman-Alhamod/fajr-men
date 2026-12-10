@@ -3,10 +3,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { devtoolsPage, DEVTOOLS_PORT_FLAG } from '../../tests/devtools.mjs';
+import { encodeMosquePage } from '../../js/core/mosque-page.js';
+import { socialEntries } from '../../js/core/social.js';
 // Every site page at 320/360/390 px: nothing may spill past the screen edge (sideways scrollers excepted).
 // Usage: node marketing/tools/site-layout.mjs [base=http://127.0.0.1:8765/]   (a static server on the checkout root)
 const base = process.argv[2] || 'http://127.0.0.1:8765/';
-const pages = ['about/', 'guides/', 'guides/mosque.html', 'guides/parent.html', 'guides/scanner.html', 'guides/kit.html', 'privacy.html', 'parent.html'];
+// The mosque page (the card-back QR): a long name with every link, the name alone, and a broken link.
+const mosqueFull = encodeMosquePage('جامع الإمام عبد الرحمن بن ناصر السعدي الكبير بحي النخيل', socialEntries({
+  whatsapp: 'https://chat.whatsapp.com/KXz3Hd7aB1cD2eF3gH4iJ5', telegram: 'https://t.me/joinchat/AAAAAEXAMPLELONGINVITECODE1234567890',
+  facebook: 'https://www.facebook.com/masjid.alrahman.alkabir.page.official', phone: '+966501234567' }));
+const pages = ['about/', 'guides/', 'guides/mosque.html', 'guides/parent.html', 'guides/scanner.html', 'guides/kit.html', 'privacy.html', 'parent.html',
+  `mosque/#${mosqueFull}`, `mosque/#${encodeMosquePage('مسجد النور', [])}`, 'mosque/#broken'];
 const profile = mkdtempSync(join(tmpdir(), 'site-'));
 const chrome = spawn(process.env.CHROME_BIN || 'chromium', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', DEVTOOLS_PORT_FLAG, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

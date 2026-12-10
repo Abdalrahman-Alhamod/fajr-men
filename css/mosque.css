@@ -1,0 +1,58 @@
+/* «صفحة المسجد» (mosque/, js/mosque/): the mosque name and the app logo, then the mosque's links as large buttons.
+   Also shown inside the parent portal when a parent scans a card back. Builds on css/app.css tokens (.card). */
+
+.mq-page {
+  max-inline-size: 560px; margin-inline: auto; min-block-size: 100dvh;
+  padding: calc(16px + var(--safe-top)) calc(var(--gutter) + var(--safe-right)) calc(24px + var(--safe-bottom)) calc(var(--gutter) + var(--safe-left));
+  display: grid; align-content: start; gap: 14px;
+}
+.mq-main { display: grid; gap: 14px; }
+
+.mq-head { display: grid; justify-items: center; text-align: center; gap: 6px; padding: 24px 18px 20px; }
+.mq-logo {
+  inline-size: 64px; block-size: 64px; border-radius: 18px; margin-block-end: 6px;
+  box-shadow: var(--shadow-2);
+}
+.mq-name { margin: 0; font-size: 1.5rem; line-height: 1.35; overflow-wrap: anywhere; outline: none; }
+.mq-sub { margin: 0; color: var(--c-muted); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.mq-sub .brand-name { color: var(--c-text); }
+.mq-bad .mq-sub { font-weight: 500; }
+
+.mq-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mq-link {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  min-block-size: 72px; padding: 12px 14px; color: var(--c-text); text-decoration: none;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-card); box-shadow: var(--shadow-1);
+  transition: border-color var(--dur) var(--ease), transform .12s var(--ease), box-shadow var(--dur) var(--ease);
+}
+.mq-link:hover { border-color: var(--c-border-strong); box-shadow: var(--shadow-2); text-decoration: none; }
+.mq-link:hover .mq-link-label, .mq-link:hover .mq-link-caption { text-decoration: none; }
+.mq-link:active { transform: scale(.985); }
+.mq-link:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.mq-link-icon {
+  display: grid; place-items: center; inline-size: 52px; block-size: 52px; border-radius: 14px;
+  background: var(--mq-tile, var(--c-surface-2)); color: var(--mq-ink, var(--c-text));
+}
+.mq-whatsapp, .mq-phone { --mq-tile: #25D366; --mq-ink: #053A1E; }
+.mq-telegram { --mq-tile: #229ED9; --mq-ink: #FFFFFF; }
+.mq-facebook { --mq-tile: #1877F2; --mq-ink: #FFFFFF; }
+.mq-link-text { display: grid; gap: 2px; min-inline-size: 0; }
+.mq-link-label { font-weight: 700; font-size: 1.125rem; line-height: 1.35; }
+.mq-link-caption {
+  color: var(--c-muted); font-size: .875rem; line-height: 1.4; text-align: end; unicode-bidi: plaintext;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mq-link-go { display: grid; color: var(--c-faint); }
+
+.mq-about { margin: 0; text-align: center; color: var(--c-muted); line-height: 1.7; }
+.mq-foot { margin: 0; text-align: center; font-size: .875rem; }
+.mq-foot a {
+  display: inline-flex; align-items: center; min-block-size: var(--tap); padding-inline: 12px;
+  color: var(--c-muted); text-decoration: underline; text-underline-offset: 3px;
+}
+.mq-noscript { padding: 24px; text-align: center; }
+
+@media (min-width: 900px) {
+  .mq-page { padding-block-start: 48px; }
+  .mq-name { font-size: 1.75rem; }
+}

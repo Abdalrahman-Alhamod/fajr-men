@@ -605,7 +605,7 @@ VIDEOS['05'] = {
     4: { prep: async (b) => goRoute(b, '#/settings?tab=cards&focus=social'),
       app: async (c) => {
         await c.at(1.5); await c.glide(260, 2400); // the mosque links …
-        await c.at(5); await c.scroll('[data-field="card-back-link"]', { offset: 300, wait: 900 }).catch(() => {}); // … and «الرابط على ظهر البطاقة»
+        await c.at(5); await c.scroll('[data-field="card-back-mosque"]', { offset: 300, wait: 900 }).catch(() => {}); // … and «رمز صفحة المسجد على ظهر البطاقة»
         await c.at(8); await c.b.evaluate(`location.hash = '#/cards'; true`);
         await c.waitFor(`!!document.querySelector('#view .sheet-frame')`, 6000);
         await c.at(11); if (await c.has('details.cards-options-box:not([open]) summary')) await c.tap('details.cards-options-box summary');

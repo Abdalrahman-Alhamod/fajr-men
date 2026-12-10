@@ -42,6 +42,7 @@ index.html ── js/app.js (boot, theme, shell, brand, router wiring, ?seed dev
                 │      │ uses
                 └── js/core/*.js                    pure logic: no DOM, no IndexedDB, no globals (node-tested)
 parent/ ── js/parent/*.js (بوابة الأهل, the parent portal, 1.9.0: its own SW and manifest, core modules only, no shell, no IndexedDB; §14)
+mosque/ ── js/mosque/*.js (صفحة المسجد, the card-back QR's page, 1.10.0: data in the URL fragment, no SW, no storage; §15)
 sw.js  (service worker: precache + offline + update flow)          vendor/ (jsQR, qrcode, SheetJS: classic scripts)
 server/ (optional sync server: Cloudflare Worker + D1; imports js/core/pow.js and js/core/sync-crypto.js)
 ```
@@ -69,7 +70,9 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/whatsapp.js` | wa.me links, phone normalization to international digits, message templates and message texts. |
 | `core/zip.js` | Store-only ZIP writer (CRC-32, UTF-8 names, Blob parts). |
 | `core/pdf.js` | Minimal PDF 1.4 writer: one baseline JPEG per page embedded as-is (DCTDecode), fitted in A4 margins, classic xref. |
-| `core/social.js` | `settings.socialLinks` (clean/validate) and `socialEntries()`: the back-of-card QR list (absolute URLs, Telegram @handle → t.me, phone → wa.me with the country code). |
+| `core/social.js` | `settings.socialLinks` (clean/validate), `socialEntries()` (absolute URLs, Telegram @handle → t.me, phone → wa.me with the country code; a local number without one is skipped) and `mosquePageHref()`: the card back's one QR, the mosque page with those links. |
+| `core/social-links.js` | No imports: the link kinds, labels, `absUrl`/`shortUrl` and `linkEntry`, shared with the mosque page and the portal (which must not load `core/whatsapp.js`). |
+| `core/mosque-page.js` | The mosque page's URL fragment (1.10.0): `encodeMosquePage(name, entries)` / `decodeMosquePage(fragment)` (version byte, one byte per ASCII or Arabic-block character, one-letter link codes with short forms for known addresses, base64url), `mosquePageUrl`, `mosquePageFromText` (a scanned `…/mosque/#…` link). |
 | `core/pages.js` | `settings.studentsPerImage` (5–40, default 15: clean/validate), pagination, «١ من ٣» labels, page file names. |
 | `core/names.js` | Unique names: `nameKey` (folded comparison key), `duplicateGroups` (live students sharing a key), the «يوجد طالب بهذا الاسم — اكتب الاسم الثلاثي» message. |
 | `core/sync-join.js` | The deterministic joins of two versions of a synced record (student, photo, day, setting, reset; attendance keeps the earliest live `time`; a card stub never beats a real student), canonical JSON tie-break, the reset rule while synced (`resetDrops`) and the hybrid clock. |
@@ -176,7 +179,7 @@ booleans, all `true` by default: where student photos appear; a context turned o
 `ui/avatar.avatar(student, size, context)` returns null — and the layout reflows; merge keeps this device's value,
 replace takes the file's), `studentsPerImage` (5–40, default 15: students per shared board image; same merge/replace
 rules; files without it stay valid), `socialLinks` (`{whatsapp, telegram, facebook, phone}` strings ≤ 300 chars,
-`''` when unset: the mosque contacts printed as QR codes on the card back; files without it stay valid; merge fills
+`''` when unset: the mosque contacts shown on the mosque page whose QR the card back prints; files without it stay valid; merge fills
 only the links empty on this device, replace takes the file's). **Device-local** (never in a backup, kept on
 replace-restore): `deviceId`, `theme`, `sound`, `vibrate`, `lastBackupAt`, `cardLayout` (new installs: `std-p`; see §6),
 `cardCutMarks`, `cardHalaqa`, `cardPunchMark`, `cardBack`, `shareTime`, `shareNames`, `waAllNames`, `syncServer` (the address typed
@@ -354,8 +357,9 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
   and is re-exported from `views/cards.js`): each front sheet is followed by its back, every back on its card's slot
   mirrored in x (`210 − x − w`) and turned the other way (−90°), so a long-edge duplex print lines up. Since 1.9.0
   the back is **one shared design** again (built once, cloned into every slot): the brand header (logo + mosque
-  name), at most **one** QR for the mosque's pages (`backLinkEntry`: the link chosen in Settings → «الرابط على ظهر
-  البطاقة», default the first, or «بلا رمز») with its label, and with sync the portal block «تابع حضور ابنك: بوابة
+  name), at most **one** QR, the **mosque page** since 1.10.0 (`mosquePageHref(appSite(), …)`: the name and every link in
+  the URL fragment; Settings → «رمز صفحة المسجد على ظهر البطاقة», `cardBackMosque`, default on; 1.9's
+  `cardBackLink` 'none' reads as off) with its label «صفحة المسجد», and with sync the portal block «تابع حضور ابنك: بوابة
   الأهل» + `portalShortText(portalUrl(appSite))` (no scheme, no hash; it breaks only after «/» and «.»).
   `backLayout(value, {qr, portal, punch})` keeps every box inside the bleed-safe margin (under the band): the QR is
   the largest from 15 to 32 mm; `stack` (QR + label in the middle, the portal block across the bottom) or `side` (the
@@ -663,10 +667,13 @@ Design: [`specs/2026-12-10-parent-portal-design.md`](specs/2026-12-10-parent-por
   `pid` (info `pid`, 16 bytes, base64url) and `pkey` (info `key`, 16 bytes, AES-128-GCM). The name is in it so that
   the 6-char id alone cannot be enumerated against the public GET; a rename gives a new pid (the parent scans the new
   card).
-- **Snapshot** `{v:1, name, halaqa, mosque, logo?, cal, offset, months, honor, at}`: the current and the previous
+- **Snapshot** `{v:1, name, halaqa, mosque, logo?, photo?, cal, offset, months, honor, at}`: the current and the previous
   month (`days: [{d, s: p|a|n}]`, present, sessions, rate, streak), the app's `topAttendees` board for the current
-  month and the child's rank. Plaintext ≤ 12 KB (the logo goes first, then honor rows from the end, keeping the
-  child's own). Sealed with AES-128-GCM, random 96-bit IV, `iv || ciphertext` in base64url.
+  month and the child's rank; since 1.10.0 `photo`, the child's 96 px WebP/JPEG thumbnail as a data URL
+  (`isSnapshotPhoto`, ≤ 7000 chars; the publisher draws it only for changed students, and hashes the photo by its
+  version `photoAt:size`, so every device sends the same tag). Plaintext ≤ 12 KB (the photo is kept; the logo goes
+  first, then honor rows from the end, keeping the child's own); the server takes ≤ 20000 base64url chars (about
+  14.9 KB of plaintext). A snapshot without `photo` shows the initials avatar. Sealed with AES-128-GCM, random 96-bit IV, `iv || ciphertext` in base64url.
 - **Publisher** (`data/parent-publish.js`): `sync.js` fires `publishParents()` after a successful run and forgets it.
   It runs on every supervisor's device («رئيسي» and «مشرف»; a «ماسح» never publishes), at most once every 30
   minutes (`at` is claimed before the work, so a failed run waits too), builds every live student's snapshot from one
@@ -685,7 +692,11 @@ Design: [`specs/2026-12-10-parent-portal-design.md`](specs/2026-12-10-parent-por
   following `APP_VERSION`; `js/parent/*`, `css/parent.css`): it never loads the app shell, IndexedDB or SheetJS.
   Screens: home (the saved children with this month and «آخر تحديث»; «إضافة ابن»), add (live jsQR with torch, or
   «اختيار صورة للبطاقة»; another code is named, not saved), child (the 1.6 view: month tabs, calendar, honor board)
-  with «رجوع» and «إزالة» (confirmed). A card is looked up on the session's `#s=` server, the default and the saved
+  with «رجوع» and «إزالة» (confirmed). Since 1.10.0 a newly added child opens on `#c=<pid>&new`: a confirmation card
+  with the avatar, full name, halaqa, mosque, this month and «آخر تحديث», «نعم، هذا ابني» / «ليس ابني» (removes it);
+  avatars (photo or initials) on the home cards and the child header; a scanned card BACK (`mosquePageFromText`)
+  opens the mosque page in the portal (`#m=<fragment>`, `js/mosque/view.js`), adds nothing, and the last three stay
+  under «مسجدكم» (`fajr-portal:mosques`). A card is looked up on the session's `#s=` server, the default and the saved
   children's servers; a valid card with no data yet is saved and says so. Each child is
   `{id, name, server, pid, pkey, addedAt}` in `localStorage` `fajr-portal:children`; the last snapshot per pid stays
   encrypted under `fajr-parent:<pid>` for offline; `#s=` holds for the session (`sessionStorage`). `parent.html`
@@ -696,3 +707,18 @@ Design: [`specs/2026-12-10-parent-portal-design.md`](specs/2026-12-10-parent-por
   page stops only with a rename and a new card, or with the group's deletion; a deleted student's page keeps its last
   snapshot until the group is deleted. The page is as fresh as any supervisor's last sync plus up to 30 minutes.
   The printed short link carries no `#s=`, so on a self-hosted server parents should open the shared link.
+
+## 15. صفحة المسجد, the mosque page (1.10.0)
+
+- **Why**: the card back has room for one QR, and a mosque may have several links (WhatsApp group, Telegram,
+  Facebook, a WhatsApp contact number). The one QR opens `<site>/mosque/#<fragment>`, a static page that shows the
+  mosque's name and the app logo and every link as a large button; with no links, the mosque only.
+- **No server**: everything is in the URL fragment, which the browser never sends; nothing is stored anywhere. A
+  change of name or links needs a reprint of the backs. `core/mosque-page.js` keeps the fragment short (a realistic
+  full set is about 190 characters with the live base; tests/mosque-page.test.js keeps it under 300) so the printed
+  QR stays readable at the back's 28–32 mm on every preset.
+- **Files**: `mosque/index.html`, `js/mosque/main.js` (the page), `js/mosque/view.js` (the view, shared with the
+  portal), `css/mosque.css`. It imports only `core/mosque-page.js` and `core/social-links.js`; no service worker of
+  its own (the app SW precaches its modules, not the page). A missing or broken fragment shows a friendly message.
+- **Safety**: decoded links must be http(s) with a host and no spaces or control characters; unknown codes are
+  skipped; the name loses control and bidi-override characters.

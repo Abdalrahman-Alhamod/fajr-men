@@ -9,8 +9,16 @@ import { monthOf, monthRange, shiftMonth, monthLabel, datesInRange } from './dat
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-/** Plaintext cap of a snapshot (bytes of its JSON). */
+/** Plaintext cap of a snapshot (bytes of its JSON). The server takes up to 20000 base64url characters (about 14.9 KB
+ * of plaintext), so 12 KB leaves room. */
 export const SNAPSHOT_MAX_BYTES = 12 * 1024;
+/** Longest child photo kept in a snapshot (characters of its data URL): a 96 px thumbnail is about 3–5 KB. */
+export const PHOTO_MAX_CHARS = 7000;
+
+/** A child photo a snapshot may carry: a short `data:image/(webp|jpeg|png);base64,` URL. @param {unknown} v */
+export function isSnapshotPhoto(v) {
+  return typeof v === 'string' && v.length <= PHOTO_MAX_CHARS && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(v);
+}
 
 
 /**
@@ -71,14 +79,16 @@ export function makeSnapshotContext({ students, records, settings, today }) {
  * The parent-page snapshot of `student`: current and previous month plus the month's honor board.
  * `settings.mosqueLogo` is used only when it is a `data:image/` URL string (the caller converts a Blob).
  * `honor.rank` is the child's rank for the month; a child with zero days gets attendees + 1.
- * Over 12 KB the logo goes first, then honor rows from the end (the child's own row is kept).
+ * `photo` (since 1.10): the child's small thumbnail as a data URL (isSnapshotPhoto), kept first: over 12 KB the logo
+ * goes first, then honor rows from the end (the child's own row is kept). A snapshot without `photo` (older apps, a
+ * student without a photo) shows the initials avatar.
  * With a context (makeSnapshotContext of the same students, records, settings and today) only `student` and `now`
  * are read from the first argument.
  * @param {{student: import('../types.js').Student, students?: import('../types.js').Student[],
- *   records?: import('../types.js').Attendance[], settings?: any, today?: string, now?: number}} p
+ *   records?: import('../types.js').Attendance[], settings?: any, today?: string, now?: number, photo?: string}} p
  * @param {ReturnType<typeof makeSnapshotContext>} [ctx]
  */
-export function buildSnapshot({ student, students, records, settings, today, now = Date.now() }, ctx) {
+export function buildSnapshot({ student, students, records, settings, today, now = Date.now(), photo = '' }, ctx) {
   const c = ctx || makeSnapshotContext({ students, records, settings, today });
   const months = c.months.map((m) => monthBlock(student, m, c.off, c.today, c.pre));
   // studentStats ignores `records` when `pre` is given.
@@ -95,6 +105,7 @@ export function buildSnapshot({ student, students, records, settings, today, now
     honor: { title: c.honorTitle, rows, rank },
     at: now,
   };
+  if (isSnapshotPhoto(photo)) snap.photo = photo;
   const size = (o) => enc.encode(JSON.stringify(o)).length;
   if (c.logo && size({ ...snap, logo: c.logo }) <= SNAPSHOT_MAX_BYTES) return { ...snap, logo: c.logo };
   // Ties can make the board longer than its limit: trim from the end, keeping the child's own row.

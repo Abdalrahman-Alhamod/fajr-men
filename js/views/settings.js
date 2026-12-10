@@ -24,7 +24,7 @@ import { toArabicDigits, countLabel, formatTime, nameInStyle } from '../core/for
 import { APP_VERSION } from '../version.js';
 import { PER_IMAGE } from '../core/pages.js';
 import { perImageControl } from '../ui/share-pages.js';
-import { SOCIAL_KEYS, SOCIAL_LABELS, MAX_SOCIAL_CHARS, BACK_LINK_NONE, cleanSocialLinks, socialEntries } from '../core/social.js';
+import { SOCIAL_KEYS, MAX_SOCIAL_CHARS, cleanSocialLinks, socialEntries, mosquePageHref } from '../core/social.js';
 import { syncPanel } from './settings-sync.js';
 import { isScanner, onScannerChange, scannerOnlyNotice } from '../ui/sync-gate.js';
 import { isStandalone } from '../ui/pwa.js';
@@ -561,26 +561,26 @@ export async function render(root, params = {}) {
       settings.socialLinks = next;
       save({ socialLinks: next });
     };
-    // «الرابط على ظهر البطاقة»: the one link printed as a QR on the card back (device-local), default the first set.
-    const backId = `set-back-link-${++uid}`;
-    const backSelect = h('select', { id: backId, class: 'input', 'data-field': 'card-back-link', 'aria-describedby': `${backId}-hint` });
-    const backHint = h('span', { class: 'field-hint', id: `${backId}-hint` });
-    backSelect.addEventListener('change', () => {
-      settings.cardBackLink = backSelect.value;
-      save({ cardBackLink: backSelect.value });
-      paintBackLink();
+    // «رمز صفحة المسجد على ظهر البطاقة» (device-local, default on): the card back prints one QR, the mosque page
+    // (mosque/), which carries the name and every link above in its address. «فتح الصفحة» shows it as printed.
+    const pageHref = () => mosquePageHref(new URL('.', location.href).href, settings.mosqueName, current(), settings.countryCode);
+    const backHint = h('span', { class: 'field-hint', 'data-back-hint': '' });
+    const backToggle = toggleRow({
+      label: 'رمز صفحة المسجد على ظهر البطاقة',
+      checked: settings.cardBackMosque !== false,
+      onChange: (v) => { settings.cardBackMosque = v; save({ cardBackMosque: v }); paintBackLink(); },
     });
+    backToggle.dataset.field = 'card-back-mosque';
+    backToggle.querySelector('.setting-row-text')?.append(backHint);
+    const openPage = h('a', { class: 'btn mosque-open', href: pageHref(), target: '_blank', rel: 'noopener', 'data-act': 'open-mosque-page' },
+      icon('external', 18), 'فتح الصفحة');
+    openPage.addEventListener('click', () => { openPage.href = pageHref(); });
     function paintBackLink() {
-      // only what the card back prints: the same entries (a phone without a country code is not one)
-      const set = socialEntries(current(), settings.countryCode).map((e) => e.key);
-      const stored = settings.cardBackLink || '';
-      const value = stored === BACK_LINK_NONE ? BACK_LINK_NONE : set.includes(stored) ? stored : (set[0] || BACK_LINK_NONE);
-      backSelect.replaceChildren(...set.map((k) => h('option', { value: k }, SOCIAL_LABELS[k])),
-        h('option', { value: BACK_LINK_NONE }, 'بلا رمز'));
-      backSelect.value = value;
-      backSelect.disabled = !set.length;
-      backHint.textContent = !set.length ? 'أضف رابطاً أعلاه ليُطبع رمزه على ظهر البطاقة'
-        : value === BACK_LINK_NONE ? 'لا يُطبع رمز على ظهر البطاقة' : 'يُطبع رمز هذا الرابط وحده على ظهر كل بطاقة';
+      openPage.href = pageHref();
+      const n = socialEntries(current(), settings.countryCode).length;
+      backHint.textContent = settings.cardBackMosque === false ? 'لا يُطبع رمز على ظهر البطاقة'
+        : n ? 'رمز واحد يفتح صفحة المسجد: اسمه وكل رابط أدخلته أعلاه'
+          : 'رمز واحد يفتح صفحة المسجد: اسمه وشعار البرنامج، وتظهر فيها الروابط حين تضيفها';
     }
     const rows = fields.map((f) => {
       const id = `set-social-${f.key}-${++uid}`;
@@ -612,8 +612,9 @@ export async function render(root, params = {}) {
       cardTitle('qr', 'الوجه الخلفي للبطاقات'),
       h('div', { class: 'form-fields' },
         ...rows,
-        h('div', { class: 'field' }, h('label', { class: 'field-label', for: backId }, 'الرابط على ظهر البطاقة'), backSelect, backHint),
-        h('p', { class: 'field-hint' }, 'يحمل ظهر البطاقة اسم المسجد وشعاره ورمز الرابط المختار، ومع المزامنة سطر «بوابة الأهل» (فعّل «طباعة الوجه الخلفي» في صفحة البطاقات). اترك الحقل فارغاً لإخفائه.')));
+        backToggle,
+        h('div', { class: 'mosque-open-row' }, openPage),
+        h('p', { class: 'field-hint' }, 'يحمل ظهر البطاقة اسم المسجد وشعاره ورمز «صفحة المسجد»، ومع المزامنة سطر «بوابة الأهل» (فعّل «طباعة الوجه الخلفي» في صفحة البطاقات). بيانات الصفحة في الرابط نفسه ولا تُحفظ في أي مكان؛ اترك حقلاً فارغاً لإخفائه منها.')));
   }
 
   // Students per shared image (settings.studentsPerImage, 5–40; also adjustable in the share dialog).
