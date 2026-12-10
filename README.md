@@ -44,7 +44,8 @@
 - **حساب عادل للغياب**: يُحسب الغياب فقط في الأيام التي فُتح فيها التحضير، وبعد تاريخ تسجيل الطالب.
 - **تقرير اليوم ولوحات الشرف** (المشاركون / الأكثر حضوراً) أسبوعياً أو شهرياً، كصور جاهزة للنشر، مع تقارير Excel حقيقية من اليمين لليسار.
 - **واتساب**: إرسال الصور والتقارير إلى أي مجموعة أو محادثة، ورسائل لأولياء الأمور بقوالب قابلة للتعديل.
-- **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك، عمودية أو أفقية، مع علامات القص والوجه الخلفي.
+- **«تجهيز البرنامج»**: عند أول فتح قائمة خطوات تُعلَّم وحدها (اسم المسجد وشعاره، الطلاب، الصور، طباعة البطاقات)، ويمكنك اختيار «لن نستخدم الصور».
+- **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك، عمودية أو أفقية، مع علامات القص والوجه الخلفي، وطباعة «الجديدة» فقط (من أُضيف أو تغيّرت صورته منذ آخر طباعة) من قائمة «أدوات» في الطلاب.
 - **صفحة ولي الأمر** (من الإصدار ١٫٦٫٠): على ظهر كل بطاقة رمز QR يمسحه ولي الأمر بكاميرا جواله ليرى حضور ابنه ولوحة الشرف، دون تطبيق ودون حساب.
 - **مزامنة بين جوالات المشرفين** (اختيارية): مشفّرة من طرف إلى طرف ودون حسابات، لكل جوال دور: **مشرف** (كل شيء) أو **ماسح** (تسجيل الحضور فقط).
 - **لا تضيع البيانات**: حفظ فوري، ونسخ احتياطي واستعادة، ونسخة تلقائية قبل التصفير، وتذكير أسبوعي.
@@ -84,7 +85,7 @@
    - **أندرويد (Chrome):** القائمة ⋮ ← «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».
    - **آيفون (Safari فقط):** زر المشاركة ⬆︎ ← «إضافة إلى الشاشة الرئيسية» ← «إضافة».
    - **اللابتوب (Chrome أو Edge):** رمز التثبيت في شريط العنوان.
-3. افتحه من الأيقونة؛ يعمل بعدها دون إنترنت. صفحة **الإعدادات ← تثبيت التطبيق** تشرح الخطوات بالصور.
+3. افتحه من الأيقونة؛ يعمل بعدها دون إنترنت. صفحة **الإعدادات ← البيانات ← تثبيت التطبيق** تشرح الخطوات بالصور.
 
 **الأجهزة المدعومة:** آيفون/آيباد بنظام **iOS 15.4 أو أحدث** (Safari)، وأحدث إصدار من Chrome أو Edge أو Firefox أو Samsung
 Internet. على متصفح أقدم تظهر صفحة «حدّث نظام الجهاز أو المتصفح» بدل التطبيق.
@@ -99,6 +100,10 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 لا ينتظر الإنترنت أبداً. قبل إرسال التقرير ينبّه التطبيق إن لم تكتمل المزامنة. دون المزامنة يعمل التطبيق كما هو على جهاز
 واحد. الشرح الكامل: [دليل المستخدم ← المزامنة](docs/USER-GUIDE.md#١٠-المزامنة-بين-جوالات-المسجد).
 
+ومع المزامنة يحمل ظهر كل بطاقة **رمز ولي الأمر**: يمسحه بكاميرا جواله فيرى حضور ابنه ولوحة الشرف، وتتحدّث الصفحة بعد
+مزامنة أجهزة المشرفين (كل ٣٠ دقيقة على الأكثر). يمكن إيقافه من «خيارات الطباعة» في صفحة بطاقات QR. التفاصيل:
+[دليل المستخدم ← صفحة ولي الأمر](docs/USER-GUIDE.md#صفحة-ولي-الأمر).
+
 > **الخصوصية:** تُشفَّر بيانات المسجد على الجهاز قبل رفعها، فلا يستطيع أحد غير أجهزتكم قراءتها — ولا صاحب الخادم.
 
 المزامنة تحتاج خادماً صغيراً مجانياً (Cloudflare) يحفظ البيانات المشفّرة فقط. نشره، أو تشغيل خادم خاص بمسجدك:
@@ -112,7 +117,7 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
   الخادم عدد السجلات وأحجامها وأوقات تعديلها، و**أسماء الأجهزة كما كُتبت** (غير مشفّرة) وعناوين IP للجوالات — لا أسماء
   الطلاب ولا أرقام أولياء الأمور. لذلك اختر للجهاز اسماً عاماً مثل «جوال المشرف ١». لا يدخل جوال إلا بمسح رمز من
   الجهاز الرئيسي، والجهاز الرئيسي يستطيع إزالة أي جوال.
-- **صفحة ولي الأمر:** مشفّرة بمفتاح خاص بكل طالب لا يوجد إلا في رمز بطاقته، والخادم لا يحفظ إلا نصاً مشفّراً. **من يحمل البطاقة يرى حضور الطالب**، فلتُسلَّم البطاقة لوليّ الأمر.
+- **صفحة ولي الأمر:** مشفّرة بمفتاح خاص بكل طالب لا يوجد إلا في رمز بطاقته، والخادم لا يحفظ إلا نصاً مشفّراً. **من يحمل البطاقة يرى حضور الطالب** (وأسماء من في لوحة الشرف)، فلتُسلَّم البطاقة لوليّ الأمر ولا تُنشر صور ظهر البطاقات.
 - الإرسال إلى واتساب لا يحدث إلا حين تضغط الزر وتختار المحادثة بنفسك.
 - ملف النسخة الاحتياطية يحوي بيانات الطلاب وأرقام أولياء الأمور: احفظه في مكان آمن ولا تنشره.
 
@@ -194,7 +199,7 @@ Live app: <https://abdalrahman-alhamod.github.io/fajr-men/> · [Landing page](ht
 **Rijal al-Fajr** («رجال الفجر», "men of Fajr") is a free, offline-first Progressive Web App that records students'
 attendance at the dawn (Fajr) prayer by scanning a QR card per student. It computes fair attendance/absence, shows a
 monthly calendar per student (Hijri Umm al-Qura and Gregorian), produces honor boards and daily reports as images,
-imports the student list from an Excel/CSV file, exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL).
+imports the student list from an Excel/CSV file, exports real Excel files, prints QR cards on A4, and shares to WhatsApp groups and parents — all in Arabic (RTL). A first-run «تجهيز البرنامج» checklist guides the setup. With sync on, each card's back carries a QR that opens a read-only, end-to-end encrypted parent page (`parent.html`) with that child's attendance and the honor board.
 
 **No accounts, no build step, no npm dependencies.** Plain HTML/CSS/ES modules; the data lives in the browser's
 IndexedDB on the supervisor's device; a service worker makes it work fully offline. **Optional multi-device sync**
@@ -211,6 +216,7 @@ js/core/    pure logic (dates, attendance rules, honor boards, merge, backup for
 js/data/    IndexedDB access (db.js) and the repository (repo.js), the only data reader/writer
 js/ui/      DOM helpers, canvas/PNG rendering, camera, sharing, PWA glue
 js/views/   one module per screen
+parent.html, js/parent/, css/parent.css    the read-only parent page (card-back QR, with sync)
 css/        app.css (design tokens, light/dark themes, RTL via logical properties)
 vendor/     jsQR, qrcode-generator, SheetJS (with licences)   fonts/  IBM Plex Sans Arabic   icons/  app icons
 server/     the optional sync server (Cloudflare Worker + D1): handler, schema, wrangler.toml, deploy steps
@@ -238,7 +244,7 @@ npm run test:offline -- <url>              # every route offline → OFFLINE:PAS
 npm run test:update -- <url>               # update toast → one reload, data kept → UPDATE:PASS
 npm run test:e2e -- <url>                  # screens, flows, print, WhatsApp, a11y → VERIFY:PASS
 npm run test:perf -- <url>                 # 1000 students × 365 days → PERF:PASS
-npm run test:sync -- <url>                 # three phones (one «ماسح») + a local sync server → SYNC-E2E:PASS
+npm run test:sync -- <url>                 # three phones (one «ماسح»), the parent page + a local sync server → SYNC-E2E:PASS
 ```
 
 `<url>` is a running static server (default `http://127.0.0.1:8765/`); `CHROME_BIN` selects the browser. CI runs
