@@ -12,6 +12,7 @@ import { matchRoute } from '../routes.js';
 import { todayYmd } from '../core/dates.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
 import { isScanner, scannerOnlyCard } from '../ui/sync-gate.js';
+import { cardsLinkFor, tabStore } from '../core/cards-new.js';
 import {
   detectColumns, buildPreview, MAX_BYTES, STATUS_LABELS, DUPLICATE_HINT, ERR_TOO_BIG, ERR_UNREADABLE, ERR_TOO_MANY_ROWS,
 } from '../core/student-import.js';
@@ -293,7 +294,8 @@ export async function render(root) {
       // Sticky, so «طباعة بطاقاتهم» can still be used on the list; it goes once used or once the user leaves the list.
       const done = toast(`أُضيف ${countLabel(made.length, STUDENTS)}`, 'success', {
         sticky: true,
-        action: { label: 'طباعة بطاقاتهم', onClick: () => { done.remove(); location.hash = '#/cards'; } },
+        // only the students just imported (a long list goes through session storage: core/cards-new cardsLinkFor)
+        action: { label: 'طباعة بطاقاتهم', onClick: () => { done.remove(); location.hash = cardsLinkFor(made.map((s) => s.id), tabStore()); } },
       });
       const onLeave = () => {
         if (matchRoute(location.hash).route?.path === '/students') return;

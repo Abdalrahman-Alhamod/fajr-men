@@ -230,7 +230,9 @@ export async function render(root, params = {}) {
         navigate(`#/student/${encodeURIComponent(student.id)}`);
       } else {
         const created = await createStudent(fields);
-        toast('تمت إضافة الطالب', 'success');
+        const done = toast('تمت إضافة الطالب', 'success', {
+          action: { label: 'طباعة بطاقته', onClick: () => { done.remove(); navigate(`#/cards?id=${encodeURIComponent(created.id)}`); } },
+        });
         navigate(`#/student/${encodeURIComponent(created.id)}`);
       }
     } catch (err) {

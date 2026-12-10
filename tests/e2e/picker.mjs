@@ -16,6 +16,8 @@ import { layoutOf } from '../../js/core/card-layouts.js';
 export async function chooseLayout(d, layout) {
   const L = layoutOf(layout);
   const now = () => d.evaluate(`document.querySelector('#view .cards-page')?.dataset.layout`);
+  // the options sit in «خيارات الطباعة», closed once cards were printed on this device: open it like a user would
+  await d.evaluate(`(() => { const b = document.querySelector('#view details.cards-options-box'); if (b) b.open = true; return true; })()`);
   if (await now() !== L.key) {
     const more = '#view [data-sizes-more]';
     if (L.preset !== 'std' && await d.evaluate(`document.querySelector('${more}').getAttribute('aria-expanded') !== 'true'`)) await d.click(more);

@@ -1253,6 +1253,15 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .cards-custom-now { font-weight: 500; color: var(--c-muted); }
 .cards-orient-wrap { grid-column: 1 / -1; display: grid; gap: 4px; }
 .cards-orient-label { font-weight: 600; color: var(--c-muted); }
+/* the set-once print options: one box, open until the first print on this device, then a one-line summary */
+.cards-options-box { border-radius: var(--r-control); border: 1px solid var(--c-border); background: var(--c-surface); }
+.cards-options-summary { display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 8px 14px; font-weight: 600; font-size: .9375rem; cursor: pointer; list-style: none; border-radius: var(--r-control); }
+.cards-options-summary::-webkit-details-marker { display: none; }
+.cards-options-summary::after { content: ''; flex: none; margin-inline-start: auto; inline-size: 8px; block-size: 8px; border-inline-end: 2px solid var(--c-muted); border-block-end: 2px solid var(--c-muted); transform: rotate(45deg); transition: transform var(--dur) var(--ease); }
+.cards-options-box[open] > .cards-options-summary::after { transform: rotate(-135deg); }
+.cards-options-summary:focus-visible { outline: 2px solid var(--c-gold); outline-offset: 2px; }
+.cards-options-body { display: grid; gap: 14px; padding: 4px 12px 12px; }
+.cards-new-filter { flex: 1 1 100%; }
 .cards-options { display: grid; gap: 10px; }
 .cards-options > [hidden] { display: none; }
 .cards-back-note { margin-block-start: -4px; padding-inline: 14px; color: var(--c-accent); }
@@ -1277,8 +1286,8 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .cards-caption { text-align: center; font-size: .875rem; color: var(--c-muted); }
 @media (max-width: 599px) { .cards-tip-extra { display: none; } }
 @media (min-width: 900px) and (max-width: 1099px) {
-  .cards-controls { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
-  .cards-controls .cards-cuts, .cards-controls .cards-options { grid-column: 1 / -1; }
+  .cards-options-body { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
+  .cards-options-body .cards-options { grid-column: 1 / -1; }
   .cards-filters .halaqa-filter { flex: 1 1 12rem; }
   .cards-actions { grid-template-columns: repeat(auto-fit, minmax(170px, max-content)); }
 }

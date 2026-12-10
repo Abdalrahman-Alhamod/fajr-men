@@ -10,6 +10,7 @@ import { listStudents, updateStudent } from '../data/repo.js';
 import { filterStudents } from '../core/search.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
 import { isScanner, scannerOnlyCard } from '../ui/sync-gate.js';
+import { cardsLinkFor, tabStore } from '../core/cards-new.js';
 
 const PHOTOS = { one: 'صورة واحدة', two: 'صورتان', few: 'صور', many: 'صورة' };
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
@@ -98,7 +99,8 @@ export async function render(root, params = {}) {
       action: h('div', { class: 'toolbar toolbar-center' },
         h('a', { href: '#/students', class: 'btn btn-primary' }, 'قائمة الطلاب'),
         left ? h('button', { type: 'button', class: 'btn', onClick: () => { page.remove(); render(root, params); } }, icon('camera', 18), 'متابعة الإضافة') : null,
-        h('a', { href: '#/cards', class: 'btn' }, icon('qr', 18), 'طباعة البطاقات')),
+        // the cards of the students photographed in this session (none: all the cards)
+        h('a', { href: cardsLinkFor([...saved], tabStore()), class: 'btn' }, icon('qr', 18), 'طباعة البطاقات')),
     })));
   }
 

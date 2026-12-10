@@ -4,8 +4,10 @@
 // on this device): crop marks, the halaqa on the card (a student without one never shows a halaqa line), the
 // lanyard band with its punch-hole guide (off: the content uses the whole card), the back side. Scope: all
 // students (`#/cards`), one halaqa (`?halaqa=<name>`, empty = students without a halaqa), a hand-picked set
-// (selection sheet, kept in view state), or one student (`?id=`: the card centred on its own sheet, plus a
-// high-res PNG to download or share). Bulk export: browser print / PDF (named @page, margin 0, so cards land at
+// (selection sheet, kept in view state; or by link: `?ids=a,b,c`, or `?sel=<token>` for a long list kept in session
+// storage, core/cards-new cardsLinkFor), the «جديدة» set (`?new=1`: created, or photo changed, since the last print
+// on this device, `cardsPrintedAt`), or one student (`?id=`: the card centred on its own sheet, plus a
+// high-res PNG to download or share). The set-once options sit in a «خيارات الطباعة» box, open until the first print. Bulk export: browser print / PDF (named @page, margin 0, so cards land at
 // exact mm positions) and a ZIP with one high-res PNG per student. Cards always use print colours (black QR on
 // white) in every theme.
 
@@ -26,6 +28,7 @@ import { encodeStudentQr } from '../core/qr-payload.js';
 import { parentIds, parentUrl } from '../core/parent.js';
 import { DEFAULT_SYNC_SERVER } from '../core/sync-code.js';
 import { countLabel, toArabicDigits, toLatinDigits } from '../core/format.js';
+import { newCardStudents, nextPrintedAt, parseIdList, readSelection, tabStore } from '../core/cards-new.js';
 import { socialEntries } from '../core/social.js';
 import { isScanner, syncLink } from '../ui/sync-gate.js';
 import { PRESETS, PAGE_MM, DEFAULT_LAYOUT, layoutOf, parseCustom, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
@@ -60,8 +63,22 @@ function mmInput(text) {
 const STICKER_NAME = { w: 41, max: 3.8, min: 2.7 };
 const FONT_STACK = '"Fajr Sans", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif';
 
-function cardsHash(halaqa) {
-  return halaqa === null ? '#/cards' : `#/cards?halaqa=${encodeURIComponent(halaqa)}`;
+function cardsHash(halaqa, newOnly = false) {
+  const q = [halaqa === null ? null : `halaqa=${encodeURIComponent(halaqa)}`, newOnly ? 'new=1' : null].filter(Boolean);
+  return q.length ? `#/cards?${q.join('&')}` : '#/cards';
+}
+
+/**
+ * Record that the cards of `ids` went on paper (or into a ZIP) at `at`: `cardsPrintedAt` moves as far as it can
+ * without dropping a new student whose card was not in it (core/cards-new nextPrintedAt). Nothing printed: nothing.
+ */
+async function markPrinted(ids, at) {
+  if (!ids.length) return;
+  try {
+    const [settings, students] = await Promise.all([getSettings(), listStudents()]);
+    const next = nextPrintedAt(students, ids, settings.cardsPrintedAt, at);
+    if (next !== null) await saveSettings({ cardsPrintedAt: next });
+  } catch (err) { console.warn('cardsPrintedAt not saved', err); }
 }
 
 // ---------- name fitting (canvas text metrics: no layout thrash, fast for hundreds of cards) ----------
@@ -431,7 +448,7 @@ async function pickStudents(base, picked) {
  * the user taps «تنزيل» (or «مشاركة») — a fresh gesture each time — the part is handed off and dropped, then the
  * next one is built. Peak memory is one part, whatever the number of students. Cancel/close aborts.
  */
-async function exportZip(students, { mosqueName, logo, scope, card = {} }) {
+async function exportZip(students, { mosqueName, logo, scope, card = {}, onDone = () => {} }) {
   const ctl = new AbortController();
   const total = students.length;
   const names = uniqueNames(students.map(cardPngName));
@@ -507,8 +524,8 @@ async function exportZip(students, { mosqueName, logo, scope, card = {} }) {
         const actions = dialog.querySelector('.modal-actions');
         actions.replaceChildren(...[
           h('button', { type: 'button', class: 'btn btn-ghost', 'data-action': 'close', onClick: () => closeDialog(null) }, 'إغلاق'),
-          canShareFile(file) ? h('button', { type: 'button', class: 'btn', 'data-action': 'zip-share', onClick: async () => { const r = await shareOrDownload(blob, filename, filename); if (r) closeDialog(null); } }, icon('share'), 'مشاركة') : null,
-          h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'zip-download', onClick: () => { downloadBlob(blob, filename); closeDialog(null); } }, icon('download'), 'تنزيل الملف'),
+          canShareFile(file) ? h('button', { type: 'button', class: 'btn', 'data-action': 'zip-share', onClick: async () => { const r = await shareOrDownload(blob, filename, filename); if (r) { onDone(); closeDialog(null); } } }, icon('share'), 'مشاركة') : null,
+          h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'zip-download', onClick: () => { downloadBlob(blob, filename); onDone(); closeDialog(null); } }, icon('download'), 'تنزيل الملف'),
         ].filter(Boolean));
         actions.querySelector('[data-action="zip-download"]').focus();
         return;
@@ -541,6 +558,7 @@ async function exportZip(students, { mosqueName, logo, scope, card = {} }) {
       li.querySelector('.zip-part-end').replaceChildren(icon('check', 18), 'تم');
     }
     // all parts handed off
+    onDone();
     dialog.dataset.zipMs = String(Math.round(performance.now() - t0));
     dialog.dataset.zipBytes = String(bytesAll);
     dialog.dataset.zipParts = String(part);
@@ -572,6 +590,7 @@ export async function render(root, params = {}) {
     cuts: settings.cardCutMarks !== false,
     halaqa: !single && Object.prototype.hasOwnProperty.call(params, 'halaqa') ? String(params.halaqa) : null,
     picked: null, // Set of hand-picked ids, or null = everyone in the filter
+    newOnly: !single && params.new === '1', // only the «جديدة» set
     showHalaqa: settings.cardHalaqa !== false,
     punch: settings.cardPunchMark !== false,
     back: settings.cardBack === true,
@@ -605,12 +624,23 @@ export async function render(root, params = {}) {
     }
   } else {
     all = await listStudents();
+    // a set given by link (a hand-off: the imported students, the ones just photographed): exactly those, unknown
+    // ids ignored; a `?sel=` token with nothing behind it (another tab) selects nobody, never the whole roster
+    const linked = params.ids !== undefined ? parseIdList(params.ids)
+      : params.sel !== undefined ? readSelection(String(params.sel), tabStore()) ?? [] : null;
+    if (linked) {
+      const known = new Set(all.map((s) => s.id));
+      state.picked = new Set(linked.filter((id) => known.has(id)));
+    }
   }
+  // The «جديدة» set as it was when the screen opened: printing it does not empty the screen (a reprint stays one tap).
+  const newIds = new Set(newCardStudents(all, settings.cardsPrintedAt).map((s) => s.id));
   // Name fitting measures text with the app font: make sure it is loaded (never wait long for it).
   try { await Promise.race([document.fonts?.load(`700 40px ${FONT_STACK}`, 'سجل حضور رجال الفجر'), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fallback metrics */ }
 
   const byHalaqa = () => (state.halaqa === null ? filterStudents(all) : filterStudents(all, { halaqa: state.halaqa }));
-  const base = () => byHalaqa().filter((s) => state.photoFilter === 'all' || (state.photoFilter === 'none') !== hasPhoto(s));
+  const base = () => byHalaqa().filter((s) => (state.photoFilter === 'all' || (state.photoFilter === 'none') !== hasPhoto(s))
+    && (!state.newOnly || newIds.has(s.id)));
   const shownNow = () => (single ? [student] : state.picked ? base().filter((s) => state.picked.has(s.id)) : base());
 
   // ---------- toolbar ----------
@@ -724,6 +754,7 @@ export async function render(root, params = {}) {
   cutsInput.addEventListener('change', () => {
     state.cuts = cutsInput.checked;
     sheets.classList.toggle('has-cuts', state.cuts);
+    paintOptionsSummary();
     saveSettings({ cardCutMarks: state.cuts }).catch(() => {});
   });
   const cutsRow = h('label', { class: 'cards-cuts' },
@@ -814,7 +845,7 @@ export async function render(root, params = {}) {
       if (!list.length) return;
       const scope = state.picked ? `مختارون-${list.length}` : state.halaqa === null ? 'الكل' : state.halaqa === '' ? 'بدون حلقة' : state.halaqa;
       exportZip(list, { mosqueName, logo, scope: state.photoFilter === 'none' ? `${scope}-بدون-صورة` : state.photoFilter === 'with' ? `${scope}-بصورة` : scope,
-        card: { layout: state.layout, ...cardOpts() } });
+        card: { layout: state.layout, ...cardOpts() }, onDone: () => markPrinted(list.map((s) => s.id), Date.now()) });
     } }, icon('download'), 'الصور (ZIP)');
     actions.append(zipBtn);
   }
@@ -835,16 +866,41 @@ export async function render(root, params = {}) {
     const text = { all: `الكل (${toArabicDigits(list.length)})`, none: `بدون صورة (${toArabicDigits(none)})`, with: `بصورة (${toArabicDigits(list.length - none)})` };
     for (const c of photoChips) c.textContent = text[c.dataset.photoFilter];
   };
+  // «الجديدة منذ آخر طباعة (n)»: the students whose card is not on paper yet (core/cards-new)
+  const newChip = h('button', { type: 'button', class: 'chip', 'data-new-filter': '', 'aria-pressed': String(state.newOnly), onClick: () => {
+    state.newOnly = !state.newOnly;
+    newChip.setAttribute('aria-pressed', String(state.newOnly));
+    if (!state.picked) history.replaceState(history.state, '', cardsHash(state.halaqa, state.newOnly));
+    refresh();
+  } });
+  const paintNewChip = () => {
+    newChip.textContent = `الجديدة منذ آخر طباعة (${toArabicDigits(byHalaqa().filter((s) => newIds.has(s.id)).length)})`;
+  };
   if (!single && all.length) {
     filters.append(halaqaFilter(all, state.halaqa, (v) => {
       state.halaqa = v;
-      history.replaceState(history.state, '', cardsHash(v)); // keep the hand-picked selection (no re-route)
+      history.replaceState(history.state, '', cardsHash(v, state.newOnly)); // keep the hand-picked selection (no re-route)
       refresh();
-    }), h('div', { class: 'chips cards-photo-filter', role: 'group', 'aria-label': 'الصور' }, photoChips), pickBtn, clearPick);
+    }), h('div', { class: 'chips cards-photo-filter', role: 'group', 'aria-label': 'الصور' }, photoChips),
+    h('div', { class: 'chips cards-new-filter' }, newChip), pickBtn, clearPick);
   }
   const tip = h('p', { class: 'cards-tip' }, icon('info', 18),
     h('span', null, 'للطباعة أو الحفظ PDF: اختر ورق A4 والمقياس ١٠٠٪ (الحجم الفعلي)، وألغِ «الرؤوس والتذييلات». ',
       h('span', { class: 'cards-tip-extra' }, 'قصّ على علامات القص، وتأكد بعد الطباعة أن جوال الماسح يقرأ الرمز.')));
+  // The set-once options in one box: open until cards were printed on this device, then one summary line.
+  const optionsSummary = h('summary', { class: 'cards-options-summary' });
+  const optionsBox = h('details', { class: 'cards-options-box' }, optionsSummary,
+    h('div', { class: 'cards-options-body' }, layoutField,
+      h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, parentRow, localNote, backNote, cutsRow)));
+  optionsBox.open = !Number.isFinite(settings.cardsPrintedAt);
+  let backsOn = false; // the back side prints now (refresh)
+  function paintOptionsSummary() {
+    const L = layoutOf(state.layout);
+    const size = L.kind === 'sticker' ? 'ملصقات' : L.preset === 'custom' ? 'مقاس مخصص' : L.label.replace(/\s*\(.*\)\s*$/, '');
+    const parts = [size, L.kind === 'badge' && L.preset !== 'custom' ? (L.orient === 'l' ? 'أفقي' : 'عمودي') : null,
+      state.cuts ? 'علامات القص' : null, backsOn ? 'الوجه الخلفي' : null].filter(Boolean);
+    optionsSummary.textContent = `خيارات الطباعة: ${parts.join(' · ')}`;
+  }
   const backLink = single ? h('a', { href: '#/cards', class: 'btn btn-sm btn-ghost cards-back' }, icon('back', 18), 'كل البطاقات') : null;
 
   page.append(h('div', { class: ['card card-hero cards-toolbar', !single && !all.length && 'is-empty'] },
@@ -852,8 +908,7 @@ export async function render(root, params = {}) {
       h('span', { class: 'cards-icon', 'aria-hidden': 'true' }, icon('qr')),
       h('div', { class: 'cards-head-text' }, title, sub),
       backLink),
-    h('div', { class: 'cards-controls' }, layoutField, (!single && all.length) ? filters : null,
-      h('div', { class: 'cards-options' }, halaqaRow, punchRow, backRow, parentRow, localNote, backNote, cutsRow)),
+    h('div', { class: 'cards-controls' }, (!single && all.length) ? filters : null, optionsBox),
     actions,
     tip));
 
@@ -886,8 +941,28 @@ export async function render(root, params = {}) {
   const onBeforePrint = () => {
     if (sheets.getAttribute('aria-busy') === 'true') toast('انتظر حتى تكتمل المعاينة ثم اطبع مرة أخرى — بعض البطاقات لم تُجهَّز بعد', 'warn');
   };
+  // After a print, `cardsPrintedAt` (the print time) records what went on paper. Only a complete, non-empty
+  // preview counts. Limit: Chrome (and the installed app) fire afterprint when the print dialog is cancelled too,
+  // and nothing tells a cancel from a print, so a cancelled print there counts as printed.
+  let printing = null; // { ids, at } of the print being made
+  const onPrintStart = () => {
+    const complete = sheets.getAttribute('aria-busy') !== 'true' && !!sheets.querySelector('.card-sheet');
+    const ids = complete ? shownNow().map((s) => s.id) : [];
+    printing = ids.length ? { ids, at: Date.now() } : null;
+  };
+  const onAfterPrint = () => {
+    const p = printing;
+    printing = null;
+    if (p) markPrinted(p.ids, p.at);
+  };
   window.addEventListener('beforeprint', onBeforePrint);
-  onCleanup(() => window.removeEventListener('beforeprint', onBeforePrint));
+  window.addEventListener('beforeprint', onPrintStart);
+  window.addEventListener('afterprint', onAfterPrint);
+  onCleanup(() => {
+    window.removeEventListener('beforeprint', onBeforePrint);
+    window.removeEventListener('beforeprint', onPrintStart);
+    window.removeEventListener('afterprint', onAfterPrint);
+  });
 
   let token = 0;
   async function refresh() {
@@ -907,14 +982,17 @@ export async function render(root, params = {}) {
     parentRow.hidden = !canParent || L.kind === 'sticker';
     paintBackRow();
     localNote.hidden = !(backs && withParent && localAddress());
+    backsOn = backs;
+    paintOptionsSummary();
     const backFits = backEntries.length && L.kind !== 'sticker'
       ? backLayout(state.layout, { count: backEntries.length, punch: state.punch, phone: backEntries.some((e) => e.key === 'phone'), parent: withParent }).count : 0;
     backNote.hidden = !(backs && backEntries.length && backFits < backEntries.length);
     backNote.textContent = backNote.hidden ? '' : `هذا المقاس يتسع لـ ${toArabicDigits(backFits)} من ${toArabicDigits(backEntries.length)} رموز تواصل`;
     onLayoutChange();
-    if (!single && all.length) paintPhotoChips();
+    if (!single && all.length) { paintPhotoChips(); paintNewChip(); }
     title.textContent = single ? `بطاقة ${student.name}`
       : state.picked ? 'بطاقات الطلاب المختارين'
+        : state.newOnly ? 'البطاقات الجديدة منذ آخر طباعة' + (state.halaqa === null ? '' : state.halaqa === '' ? ' — بدون حلقة' : ` — ${state.halaqa}`)
         : (state.halaqa === null ? 'بطاقات جميع الطلاب' : state.halaqa === '' ? 'بطاقات الطلاب بدون حلقة' : `بطاقات ${state.halaqa}`)
           + (state.photoFilter === 'none' ? ' — بدون صورة' : state.photoFilter === 'with' ? ' — بصورة' : '');
     sub.textContent = n ? `${countLabel(n, L.units)} — ${countLabel(pages, PAGES)}` : all.length ? 'لا يوجد طلاب في هذا الاختيار' : 'أضف طلاباً لتظهر بطاقاتهم هنا';
@@ -934,6 +1012,7 @@ export async function render(root, params = {}) {
       emptyHost.append(h('div', { class: 'card cards-empty' }, emptyState({
         icon: 'users',
         title: !all.length ? 'لا يوجد طلاب بعد' : state.picked ? 'لا يوجد طلاب مختارون في هذه التصفية'
+          : state.newOnly ? 'لا جديد منذ آخر طباعة'
           : state.photoFilter === 'none' ? 'لكل الطلاب هنا صور' : state.photoFilter === 'with' ? 'لا يوجد طلاب بصور هنا' : 'لا يوجد طلاب في هذه الحلقة',
         action: !all.length ? (isScanner() ? syncLink() : h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'))
           : state.picked ? h('button', { type: 'button', class: 'btn', onClick: () => { state.picked = null; refresh(); } }, 'إلغاء الاختيار')

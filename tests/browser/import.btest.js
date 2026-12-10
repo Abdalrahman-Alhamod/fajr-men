@@ -180,7 +180,8 @@ test('import: confirm creates every new student in one go, queues them for sync 
     const action = t.querySelector('.toast-action');
     assertEqual(action.textContent, 'طباعة بطاقاتهم');
     action.click();
-    assertEqual(location.hash, '#/cards');
+    // only the imported students' cards, not the whole roster (khalid was there before)
+    assertEqual(location.hash, `#/cards?ids=${ahmad.id},${saad.id}`);
     await waitFor(() => !t.isConnected, 'removed once its action is used');
   });
 });
