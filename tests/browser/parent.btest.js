@@ -568,14 +568,27 @@ test('portal: an already saved card opens the child without a second entry; a re
     await p.portal.settled();
     assertEqual([p.root.dataset.screen, p.root.querySelector('.pp-name').textContent], ['child', c.name], 'opened');
     assertEqual(loadChildren(storage).map((x) => x.name), [c.name, other.name], 'no duplicate, in the order added');
-    // a reprinted card after a rename: the entry follows it
+    // a reprinted card after a rename, before its data is published: the saved entry stays and opens
     const renamed = { id: c.id, name: `${c.name} حسن` };
+    const oldPid = (await cardParentIds(c.id, c.name)).pid;
+    assertEqual(await p.portal.addCard(encodeStudentQr(renamed)), 'kept');
+    await p.portal.settled();
+    assertEqual(p.root.querySelector('.pp-name').textContent, c.name, 'the saved child opened');
+    assertEqual(loadChildren(storage).map((x) => x.name), [c.name, other.name]);
+    // published: the entry follows the new card
+    await srv.publish(renamed, sampleSnapshot({ name: renamed.name }), Date.now() + 60_000);
     assertEqual(await p.portal.addCard(encodeStudentQr(renamed)), 'updated');
+    assertEqual(loadChildren(storage).map((x) => x.name), [renamed.name, other.name]);
+    assert(!storage.m.has(`fajr-parent:${oldPid}`), 'the old copy dropped');
+    // the old card again (its frozen row is still on the server, older): the rename is not undone
+    assertEqual(await p.portal.addCard(encodeStudentQr(c)), 'kept');
+    await p.portal.settled();
+    assertEqual(p.root.querySelector('.pp-name').textContent, renamed.name);
     assertEqual(loadChildren(storage).map((x) => x.name), [renamed.name, other.name]);
     p.portal.go({ name: 'home' });
     await p.portal.settled();
     assertEqual([...p.root.querySelectorAll('.pp-kid-name')].map((e) => e.textContent), [renamed.name, other.name], 'two children, two mosques');
-    assertEqual([...p.root.querySelectorAll('.pp-kid-mosque')].map((e) => e.textContent), ['لم تُنشر بيانات بعد', 'مسجد الهدى']);
+    assertEqual([...p.root.querySelectorAll('.pp-kid-mosque')].map((e) => e.textContent), ['مسجد النور', 'مسجد الهدى']);
   } finally { p.done(); }
 });
 
@@ -654,39 +667,158 @@ test('portal: camera states: unavailable, torch when the camera has one, stopped
   } finally { p.done(); }
 });
 
-test('portal: #s=<server> is remembered for the children added after it; each child keeps its own server', async () => {
+test('portal: #s=<server> holds for its session only; a card is looked up on the session, default and saved servers', async () => {
   assertEqual(parseHash('#s=' + encodeURIComponent('https://my.sync.example')).server, 'https://my.sync.example');
   assertEqual(parseHash('#s=' + encodeURIComponent('ftp://evil.example')).server, null, 'not a sync server');
   assertEqual(parseHash('#add&s=x').route, { name: 'add' });
   const own = 'https://my-sync.example.workers.dev';
   const a = parentServer(own), b = parentServer();
-  const ca = card('أنس'), cb = card('زيد');
+  const ca = card('أنس'), cb = card('زيد'), cc = card('حمزة'), cd = card('معاذ');
   await a.publish(ca, sampleSnapshot({ name: ca.name, mosque: 'مسجد أ' }));
   await b.publish(cb, sampleSnapshot({ name: cb.name, mosque: 'مسجد ب' }));
   const both = async (url, init) => (url.startsWith(own) ? a.fetch(url, init) : b.fetch(url, init));
   const storage = memoryStorage();
-  let p = await portal({ fetch: both, storage, href: `https://example.org/parent/#s=${encodeURIComponent(own)}` });
+  // mosque A's link: child A is found on A's server
+  const sessionA = memoryStorage();
+  let p = await portal({ fetch: both, storage, session: sessionA, href: `https://example.org/parent/#s=${encodeURIComponent(own)}` });
   try {
-    await p.portal.addCard(encodeStudentQr(ca));
+    assertEqual(await p.portal.addCard(encodeStudentQr(ca)), 'added');
     await p.portal.settled();
     assertEqual(p.root.dataset.state, 'snapshot');
-  } finally { p.done(); }
-  // a later visit without `s=` still adds to that server; a broken `s=` changes nothing
-  p = await portal({ fetch: both, storage, href: `https://example.org/parent/#s=${encodeURIComponent('javascript:alert(1)')}` });
-  try {
     assertEqual(loadChildren(storage)[0].server, own);
-    assertEqual(p.root.querySelector('.pp-kid-mosque').textContent, 'مسجد أ');
+    assert(!storage.m.has('fajr-portal:server'), 'never kept for later visits');
+    // in the same session, a card published on the default server is found there
+    assertEqual(await p.portal.addCard(encodeStudentQr(cb)), 'added');
+    assertEqual(loadChildren(storage)[1].server, DEFAULT_SYNC_SERVER);
+    // nothing published anywhere: saved with the session's server
+    assertEqual(await p.portal.addCard(encodeStudentQr(cc)), 'added');
+    assertEqual(loadChildren(storage)[2].server, own);
   } finally { p.done(); }
-  storage.removeItem('fajr-portal:server');
-  p = await portal({ fetch: both, storage });
+  // a reload of that tab keeps the session's server
+  p = await portal({ fetch: both, storage, session: sessionA });
   try {
-    await p.portal.addCard(encodeStudentQr(cb));
+    assertEqual(await p.portal.addCard(encodeStudentQr(cd)), 'added');
+    assertEqual(loadChildren(storage)[3].server, own, 'nothing anywhere: the session server');
+  } finally { p.done(); }
+  // a later visit from mosque B's ordinary link (no `s=`), a new session: child B on the default server
+  storage.setItem('fajr-portal:children', JSON.stringify(loadChildren(storage).slice(0, 1))); // only child A saved
+  const cb2 = card('زيد بن ثابت');
+  await b.publish(cb2, sampleSnapshot({ name: cb2.name, mosque: 'مسجد ب' }));
+  p = await portal({ fetch: both, storage, session: memoryStorage(), href: `https://example.org/parent/#s=${encodeURIComponent('javascript:alert(1)')}` });
+  try {
+    assertEqual(await p.portal.addCard(encodeStudentQr(cb2)), 'added');
     await p.portal.settled();
+    assertEqual(p.root.dataset.state, 'snapshot', 'B found');
     assertEqual(loadChildren(storage).map((x) => x.server), [own, DEFAULT_SYNC_SERVER]);
     p.portal.go({ name: 'home' });
     await p.portal.settled();
     assertEqual([...p.root.querySelectorAll('.pp-kid-mosque')].map((e) => e.textContent), ['مسجد أ', 'مسجد ب']);
   } finally { p.done(); }
+  // a card seen on a mosque's link that the saved children's servers know (no session server): found there
+  const ce = card('سعد');
+  await a.publish(ce, sampleSnapshot({ name: ce.name, mosque: 'مسجد أ' }));
+  p = await portal({ fetch: both, storage, session: memoryStorage() });
+  try {
+    assertEqual(await p.portal.addCard(encodeStudentQr(ce)), 'added');
+    assertEqual(loadChildren(storage)[2].server, own, 'a saved child\'s server');
+  } finally { p.done(); }
+});
+
+test('portal: a saved child without data looks again on the other servers when opened, and moves to the one that has it', async () => {
+  const own = 'https://my-sync.example.workers.dev';
+  const a = parentServer(own), b = parentServer();
+  const both = async (url, init) => (url.startsWith(own) ? a.fetch(url, init) : b.fetch(url, init));
+  const storage = memoryStorage();
+  const ca = card('أنس'), cx = card('يحيى');
+  await a.publish(ca, sampleSnapshot({ name: ca.name, mosque: 'مسجد أ' }));
+  let p = await portal({ fetch: both, storage, session: memoryStorage(), href: `https://example.org/parent/#s=${encodeURIComponent(own)}` });
+  try {
+    await p.portal.addCard(encodeStudentQr(ca));
+    assertEqual(await p.portal.addCard(encodeStudentQr(cx)), 'added');
+    await p.portal.settled();
+    assertEqual(p.root.dataset.state, 'no-data');
+    assertEqual(loadChildren(storage)[1].server, own, 'the session server while nothing is published');
+  } finally { p.done(); }
+  await b.publish(cx, sampleSnapshot({ name: cx.name, mosque: 'مسجد ب' }));
+  const { pid } = await cardParentIds(cx.id, cx.name);
+  p = await portal({ fetch: both, storage, session: memoryStorage(), href: `https://example.org/parent/#c=${pid}` });
+  try {
+    assertEqual(p.root.dataset.state, 'snapshot', 'found on the default server');
+    assertEqual(loadChildren(storage)[1].server, DEFAULT_SYNC_SERVER, 'moved');
+  } finally { p.done(); }
+  // the home screen does the same
+  const cy = card('إلياس');
+  p = await portal({ fetch: both, storage, session: memoryStorage(), href: `https://example.org/parent/#s=${encodeURIComponent(own)}` });
+  try { await p.portal.addCard(encodeStudentQr(cy)); } finally { p.done(); }
+  await b.publish(cy, sampleSnapshot({ name: cy.name, mosque: 'مسجد ب' }));
+  p = await portal({ fetch: both, storage, session: memoryStorage() });
+  try {
+    assertEqual([...p.root.querySelectorAll('.pp-kid-mosque')].map((e) => e.textContent), ['مسجد أ', 'مسجد ب', 'مسجد ب']);
+    assertEqual(loadChildren(storage)[2].server, DEFAULT_SYNC_SERVER);
+  } finally { p.done(); }
+});
+
+test('portal: home offline with nothing cached says «تعذّر الاتصال», not «لم تُنشر بيانات بعد»', async () => {
+  const c = card();
+  const ids = await cardParentIds(c.id, c.name);
+  const storage = memoryStorage();
+  storage.setItem('fajr-portal:children', JSON.stringify([{ id: c.id, name: c.name, server: DEFAULT_SYNC_SERVER, pid: ids.pid, pkey: ids.pkey, addedAt: 1 }]));
+  const srv = parentServer();
+  srv.down = true;
+  const p = await portal({ fetch: srv.fetch, storage });
+  try {
+    assertEqual(p.root.querySelector('.pp-kid-mosque').textContent, 'تعذّر الاتصال');
+  } finally { p.done(); }
+});
+
+test('portal: camera: one live stream at most (a slow start, the page hidden and shown), all stopped on leaving; a burst of frames adds once', async () => {
+  const streams = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slow = async (video, onText) => {
+    const s = { stopped: false, onText };
+    streams.push(s);
+    if (streams.length === 1) await gate; // the first start waits (a permission prompt)
+    return { stop: () => { s.stopped = true; }, hasTorch: false, setTorch: async () => {} };
+  };
+  let hidden = false;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+  const flip = (h) => { hidden = h; document.dispatchEvent(new Event('visibilitychange')); };
+  const srv = parentServer();
+  const c = card();
+  await srv.publish(c, sampleSnapshot({ name: c.name }));
+  let gets = 0;
+  const counting = async (url, init) => { gets++; return srv.fetch(url, init); };
+  const storage = memoryStorage();
+  const root = document.createElement('div');
+  document.body.append(root);
+  const p = createPortal({ root, href: 'https://example.org/parent/#add', storage, fetch: counting, startCamera: slow });
+  try {
+    await tick(10);
+    flip(true); flip(false); // away and back while the first start is pending
+    await tick(10);
+    assertEqual(streams.length, 1, 'no second start while one is starting');
+    release();
+    await p.settled();
+    assertEqual(streams.filter((s) => !s.stopped).length, 1, 'one live stream');
+    // hidden: the stream stops; shown: one new stream
+    flip(true);
+    assertEqual(streams.filter((s) => !s.stopped).length, 0, 'hidden: stopped');
+    flip(false);
+    await tick(10);
+    assertEqual(streams.filter((s) => !s.stopped).length, 1, 'shown again: one live stream');
+    // a burst of frames of the same card: one add, one child render
+    const live = streams.find((s) => !s.stopped);
+    for (let i = 0; i < 6; i++) live.onText(encodeStudentQr(c));
+    await until(() => root.dataset.screen === 'child', 'opened');
+    await p.settled();
+    assertEqual(loadChildren(storage).length, 1);
+    assertEqual(gets, 2, 'one lookup and one child refresh');
+    assertEqual(streams.filter((s) => !s.stopped).length, 0, 'all stopped after leaving');
+  } finally {
+    p.destroy(); root.remove();
+    delete document.visibilityState; // back to Document.prototype's
+  }
 });
 
 test('portal: broken storage never breaks the page (a corrupt list, no storage at all)', async () => {
@@ -762,7 +894,8 @@ test('portal page: parent/ adds a card from a photo, shows the served snapshot a
     assertEqual([doc.documentElement.lang, doc.documentElement.dir], ['ar', 'rtl']);
     assert(['light', 'dark'].includes(doc.documentElement.dataset.theme), 'a theme');
     assertEqual(frame.contentWindow.location.hash, '', '`s=` dropped from the address once remembered');
-    assertEqual(localStorage.getItem('fajr-portal:server'), `${location.origin}/__parent`);
+    assertEqual(sessionStorage.getItem('fajr-portal:server'), `${location.origin}/__parent`, 'kept for this session');
+    assertEqual(localStorage.getItem('fajr-portal:server'), null, 'not for later visits');
     doc.querySelector('[data-act="add"]').click();
     await waitIn(frame, (d) => d.getElementById('app').dataset.screen === 'add' && d.querySelector('[data-photo-input]'), 'the add screen');
     assertEqual(frame.contentWindow.location.hash, '#add');
@@ -780,7 +913,7 @@ test('portal page: parent/ adds a card from a photo, shows the served snapshot a
     await waitIn(frame, (d) => d.getElementById('app').dataset.state === 'list' && d.querySelector('.pp-kid'), 'home with the child');
   } finally {
     frame.remove();
-    for (const k of PORTAL_KEYS) localStorage.removeItem(k);
+    for (const k of PORTAL_KEYS) { localStorage.removeItem(k); sessionStorage.removeItem(k); }
     localStorage.removeItem(`fajr-parent:${ids.pid}`);
   }
 });
@@ -841,7 +974,7 @@ test('portal page: no element wider than the viewport and 44 px targets at 320, 
       }
     }
   } finally {
-    for (const k of PORTAL_KEYS) localStorage.removeItem(k);
+    for (const k of PORTAL_KEYS) { localStorage.removeItem(k); sessionStorage.removeItem(k); }
     localStorage.removeItem(`fajr-parent:${ids.pid}`);
   }
   assertEqual(problems, [], 'layout');

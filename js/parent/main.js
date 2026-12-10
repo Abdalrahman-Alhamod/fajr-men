@@ -4,11 +4,14 @@
 //
 // Screens (hash routes, so the phone's back button works): home `#` (the saved children), add `#add` (live camera
 // with jsQR, torch, «اختيار صورة للبطاقة»), child `#c=<pid>` (the 1.6 child view, «رجوع», «إزالة»).
-// A portal link may carry `#s=<server>` (a self-hosted mosque): it is remembered, and the children added after it keep
-// that server. The ids and key of a child come from the card text alone (core/parent cardParentIds).
+// A portal link may carry `#s=<server>` (a self-hosted mosque). It holds for the session that opened it only
+// (sessionStorage): a card is looked up on the session's server, then the default one, then the servers of the children
+// already saved, and the child is saved with the first that has its data (else the session's, else the default). A
+// child still without data looks again on that list each time it is opened, and moves to the server that has it.
+// The ids and key of a child come from the card text alone (core/parent cardParentIds).
 //
-// Storage (localStorage): `fajr-portal:children` [{id, name, server, pid, pkey, addedAt}], `fajr-portal:server`, and
-// the last snapshot of each child, still encrypted, under `fajr-parent:<pid>` (view.js). Offline, the last snapshot is
+// Storage (localStorage): `fajr-portal:children` [{id, name, server, pid, pkey, addedAt}] and the last snapshot of each
+// child, still encrypted, under `fajr-parent:<pid>` (view.js); sessionStorage: `fajr-portal:server`. Offline, the last snapshot is
 // shown with «آخر تحديث». Never a blank page, never a raw error.
 //
 // Light on purpose: only pure modules (no app shell, no IndexedDB, no router, no SheetJS).
@@ -17,7 +20,7 @@ import { cardParentIds, parseCardQr } from '../core/parent.js';
 import { DEFAULT_SYNC_SERVER, isSyncServer } from '../core/sync-code.js';
 import { initials, avatarHue, avatarColor } from '../core/format.js';
 import {
-  h, ar, TEXT as VIEW_TEXT, CACHE_PREFIX, safeStorage, drop, readCached, refreshSnapshot, brand, stateCard, childView,
+  h, ar, TEXT as VIEW_TEXT, CACHE_PREFIX, safeStorage, drop, readCached, refreshSnapshot, storeCached, brand, stateCard, childView,
   updatedText, outOfDays,
 } from './view.js';
 import { startCamera as realCamera, decodePhoto as realDecodePhoto } from './camera.js';
@@ -41,6 +44,8 @@ export const TEXT = Object.freeze({
   removeTitle: (name) => `إزالة ${name} من هذا الجوال؟`,
   removeText: 'تختفي متابعته من هذا الجوال فقط، ويمكنك إضافته مرة أخرى بمسح بطاقته.',
   local: 'يُحفظ أبناؤك على هذا الجوال فقط.',
+  opening: 'جارٍ فتح صفحة الطالب…',
+  unreachable: 'تعذّر الاتصال',
   reading: 'جارٍ قراءة الصورة…',
   unknownMosque: 'لم تُنشر بيانات بعد',
 });
@@ -96,15 +101,8 @@ function saveChildren(storage, list) {
   try { storage.setItem(CHILDREN_KEY, JSON.stringify(list)); return true; } catch (_) { return false; }
 }
 
-/** The server a new child is added with: the last portal link's `#s=`, else the default. */
-function portalServer(storage) {
-  let s = null;
-  try { s = storage?.getItem(SERVER_KEY) ?? null; } catch (_) { s = null; }
-  return isSyncServer(s) ? s : DEFAULT_SYNC_SERVER;
-}
-
-function rememberServer(storage, server) {
-  try { storage?.setItem(SERVER_KEY, server); } catch (_) { /* private mode */ }
+function safeSession() {
+  try { return globalThis.sessionStorage ?? null; } catch (_) { return null; }
 }
 
 // ---------- routes ----------
@@ -141,6 +139,8 @@ const routeHash = (r) => (r.name === 'add' ? '#add' : r.name === 'child' ? `#c=$
  * @property {boolean} [history]      follow and drive location.hash (the real page); else routes live in memory
  * @property {typeof fetch} [fetch]
  * @property {Storage|null} [storage]
+ * @property {Storage|null} [session]  where this session's `#s=` server is kept (default: sessionStorage on the real
+ *   page, none in memory mode)
  * @property {() => number} [now]
  * @property {number} [timeout]       ms before a request counts as failed
  * @property {typeof realCamera} [startCamera]
@@ -165,9 +165,66 @@ export function createPortal(opts) {
   const children = () => memoryChildren ?? loadChildren(storage);
   const setChildren = (list) => { memoryChildren = saveChildren(storage, list) ? null : list; };
 
+  const session = opts.session !== undefined ? opts.session : useHistory ? safeSession() : null;
+  // This session's server (`#s=` of the link that opened it), kept for a reload of the tab; never for later visits.
+  let sessionServer = null;
+  try { const v = session?.getItem(SERVER_KEY) ?? null; sessionServer = isSyncServer(v) ? v : null; } catch (_) { sessionServer = null; }
+  const setSessionServer = (server) => {
+    sessionServer = server;
+    try { session?.setItem(SERVER_KEY, server); } catch (_) { /* private mode */ }
+  };
   const start = parseHash(new URL(opts.href ?? location.href).hash);
-  if (start.server) rememberServer(storage, start.server);
+  if (start.server) setSessionServer(start.server);
   let current = start.route;
+
+  /** The servers a card is looked up on, in order and deduped: the session's, the default, the saved children's. */
+  function candidates(except = null) {
+    const norm = (u) => String(u).replace(/\/+$/, '');
+    const seen = new Set(except ? [norm(except)] : []);
+    const out = [];
+    for (const server of [sessionServer, DEFAULT_SYNC_SERVER, ...children().map((c) => c.server)]) {
+      if (!server || seen.has(norm(server))) continue;
+      seen.add(norm(server));
+      out.push(server);
+    }
+    return out;
+  }
+
+  /** The server stamp of a child's cached snapshot (0 when none). */
+  function cachedAt(pid) {
+    try { return Number(JSON.parse(storage?.getItem(CACHE_PREFIX + pid) || 'null')?.updatedAt) || 0; } catch (_) { return 0; }
+  }
+
+  /**
+   * The first of `servers` (in their order) that holds the pid's snapshot, the cache untouched. They are asked together;
+   * the answer comes as soon as every server before the one that has it has answered.
+   */
+  async function findServer(pid, pkey, servers) {
+    const asks = servers.map((server) => refreshSnapshot({ server, pid, pkey, storage: null, fetch: f, timeout }));
+    for (let i = 0; i < asks.length; i++) {
+      const r = await asks[i];
+      if (r.kind === 'snapshot') return { server: servers[i], ...r };
+    }
+    return null;
+  }
+
+  /**
+   * The latest snapshot of a saved child from its server; when that server has nothing, the other candidate servers are
+   * asked once, and the child moves to the one that has it.
+   */
+  async function refreshChild(child, cached, onNoData) {
+    const r = await refreshSnapshot({ server: child.server, pid: child.pid, pkey: child.pkey, storage, fetch: f, timeout, cached });
+    if (r.kind !== 'no-data') return r;
+    onNoData?.(); // shown meanwhile
+    const found = await findServer(child.pid, child.pkey, candidates(child.server));
+    if (!found) return r;
+    storeCached(storage, child.pid, found.data, found.updatedAt);
+    const list = children();
+    const at = list.findIndex((c) => c.pid === child.pid);
+    if (at >= 0) { list[at] = { ...list[at], server: found.server }; setChildren(list); }
+    child.server = found.server;
+    return found;
+  }
   let gen = 0;
   let pending = Promise.resolve();
   let cleanup = null; // the add screen's camera
@@ -180,7 +237,7 @@ export function createPortal(opts) {
     if (start.server) history.replaceState(history.state, '', routeHash(current) || plain());
     addEventListener('hashchange', () => {
       const r = parseHash(location.hash);
-      if (r.server) rememberServer(storage, r.server);
+      if (r.server) setSessionServer(r.server);
       show(r.route);
     });
   }
@@ -264,16 +321,17 @@ export function createPortal(opts) {
     frame(null, header, h('ul', { class: 'pp-kids', 'aria-label': 'الأبناء' }, items), addBtn(), h('p', { class: 'pp-foot' }, TEXT.local));
     // Refresh every child in the background; each card follows its answer.
     await Promise.all(list.map(async (c, i) => {
-      const r = await refreshSnapshot({ server: c.server, pid: c.pid, pkey: c.pkey, storage, fetch: f, timeout, cached: cached[i] });
+      const r = await refreshChild(c, cached[i], () => { if (!stale()) items[i].replaceChildren(kidCard(c, null, 'no-data')); });
       if (stale()) return;
       const snap = r.kind === 'snapshot' || r.kind === 'kept' ? r.snap : r.kind === 'offline' ? cached[i]?.snap ?? null : null;
       const had = items[i].contains(document.activeElement);
-      items[i].replaceChildren(kidCard(c, snap));
+      items[i].replaceChildren(kidCard(c, snap, r.kind));
       if (had) items[i].querySelector('button')?.focus({ preventScroll: true });
     }));
   }
 
-  function kidCard(c, snap) {
+  /** @param {any} c @param {any} snap @param {string} [kind] the server's answer (none yet: still asking) */
+  function kidCard(c, snap, kind) {
     const m = snap?.months?.[0];
     const mosque = snap && typeof snap.mosque === 'string' ? snap.mosque.trim() : '';
     const name = snap?.name || c.name;
@@ -282,7 +340,8 @@ export function createPortal(opts) {
       h('span', { class: 'pp-kid-avatar', style: `background:${avatarColor(avatarHue(c.id)).css}`, 'aria-hidden': 'true' }, initials(name)),
       h('span', { class: 'pp-kid-main' },
         h('span', { class: 'pp-kid-name' }, name),
-        h('span', { class: 'pp-kid-mosque' }, snap ? (mosque || VIEW_TEXT.app) : TEXT.unknownMosque),
+        h('span', { class: 'pp-kid-mosque' }, snap ? (mosque || VIEW_TEXT.app)
+          : kind === 'no-data' || kind === 'bad' ? TEXT.unknownMosque : kind === 'offline' ? TEXT.unreachable : '\u00a0'),
         m ? h('span', { class: 'pp-kid-month' },
           `حضور ${ar(m.title)}: `, h('strong', null, `${ar(m.present)} من ${ar(m.sessions)} ${outOfDays(m.sessions)}`)) : null,
         m ? h('span', { class: 'meter pp-kid-meter', 'aria-hidden': 'true' }, h('span', { style: `inline-size:${pct}%` })) : null,
@@ -310,7 +369,7 @@ export function createPortal(opts) {
       root.dataset.state = state;
     };
     if (cached) showSnap(cached.snap, 'cached'); else showState('loading', VIEW_TEXT.loading);
-    const r = await refreshSnapshot({ server: child.server, pid: child.pid, pkey: child.pkey, storage, fetch: f, timeout, cached });
+    const r = await refreshChild(child, cached, () => { if (!stale()) showState('no-data', VIEW_TEXT.noData); });
     if (stale()) return;
     if (r.kind === 'snapshot') showSnap(r.snap, 'snapshot');
     else if (r.kind === 'kept') root.dataset.state = 'snapshot';
@@ -353,8 +412,8 @@ export function createPortal(opts) {
   async function renderAdd(stale) {
     document.title = `${TEXT.add} — ${TEXT.portal}`;
     const video = h('video', { class: 'scan-video', muted: true, playsinline: true, autoplay: true, 'aria-hidden': 'true' });
-    const starting = () => h('div', { class: 'scan-starting', role: 'status' }, h('span', { class: 'scan-spinner', 'aria-hidden': 'true' }), TEXT.starting);
-    const status = h('div', { class: 'scan-status' }, starting());
+    const startingView = () => h('div', { class: 'scan-starting', role: 'status' }, h('span', { class: 'scan-spinner', 'aria-hidden': 'true' }), TEXT.starting);
+    const status = h('div', { class: 'scan-status' }, startingView());
     const stage = h('div', { class: 'scan-stage pp-stage' },
       video,
       h('div', { class: 'scan-frame', 'aria-hidden': 'true' },
@@ -382,14 +441,23 @@ export function createPortal(opts) {
     let cam = null;
     let done = false;
     let lastBad = { text: '', at: 0 };
+    let starting = false; // a camera start is in flight: never a second one meanwhile
+    let token = 0; // bumped when the screen goes: a start that resolves after it is stopped at once
+    let busy = false; // a card is being added: the camera's next frames are ignored
     const stopCam = () => { try { cam?.stop(); } catch (_) { /* stopped */ } cam = null; stage.classList.remove('is-live'); torch.hidden = true; };
-    const onVisible = () => { if (document.visibilityState === 'hidden') stopCam(); else if (!cam && !done && !stale()) startLive(); };
+    const onVisible = () => { if (document.visibilityState === 'hidden') stopCam(); else startLive(); };
     document.addEventListener('visibilitychange', onVisible);
-    cleanup = () => { done = true; stopCam(); document.removeEventListener('visibilitychange', onVisible); };
+    cleanup = () => { done = true; token++; stopCam(); document.removeEventListener('visibilitychange', onVisible); };
 
     async function accept(text, source) {
       if (done || stale()) return 'stale';
-      const res = await addCard(text);
+      if (busy) return 'busy';
+      busy = true;
+      let res;
+      try {
+        if (parseCardQr(text)) say(TEXT.opening, 'info');
+        res = await addCard(text);
+      } finally { busy = false; }
       if (res === 'not-card') {
         const t = now();
         if (source === 'photo' || text !== lastBad.text || t - lastBad.at > 3000) say(TEXT.notCard);
@@ -417,13 +485,17 @@ export function createPortal(opts) {
     });
 
     async function startLive() {
-      status.replaceChildren(starting());
+      if (cam || starting || done || stale() || document.visibilityState === 'hidden') return;
+      starting = true;
+      const my = token;
+      status.replaceChildren(startingView());
       stage.classList.remove('is-error');
       let c;
       try {
-        c = await startCam(video, (text) => { accept(text, 'camera'); });
+        c = await startCam(video, (text) => { if (cam === c) accept(text, 'camera'); });
       } catch (err) {
-        if (done || stale()) return;
+        starting = false;
+        if (done || stale() || my !== token) return;
         const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
         stage.classList.add('is-error');
         status.replaceChildren(h('div', { class: 'scan-error', role: 'alert', 'data-camera-error': '' },
@@ -431,38 +503,57 @@ export function createPortal(opts) {
           h('p', { class: 'scan-error-text' }, denied ? TEXT.cameraDenied : TEXT.cameraOff)));
         return;
       }
-      if (done || stale()) { try { c.stop(); } catch (_) { /* stopped */ } return; }
+      starting = false;
+      if (done || stale() || cam || my !== token || document.visibilityState === 'hidden') {
+        try { c.stop(); } catch (_) { /* stopped */ }
+        if (!done && !stale() && !cam && document.visibilityState === 'hidden') status.replaceChildren(startingView());
+        return;
+      }
       cam = c;
       status.replaceChildren();
       stage.classList.add('is-live');
       torch.hidden = !c.hasTorch;
       torch.setAttribute('aria-pressed', 'false');
     }
-    if (document.visibilityState !== 'hidden') await startLive();
+    await startLive();
   }
 
   /**
-   * Add the child of a scanned card text and open them. 'added', 'already' (opened), 'updated' (the same student under a
-   * new name: the saved entry follows the new card) or 'not-card' (nothing happens).
+   * Add the child of a scanned card text and open them (unless the screen changed meanwhile). The card is looked up on
+   * the candidate servers; the child is saved with the first that has its data, else with the session's (or the
+   * default) server. 'added'; 'already' (opened); 'updated' (the same student's new card after a rename, whose data
+   * exists: the saved entry follows it); 'kept' (another card of a saved student with no data of its own, e.g. an old
+   * card from before a rename: the saved entry stays and opens); 'not-card' (nothing happens).
    * @param {string} text
-   * @returns {Promise<'added'|'already'|'updated'|'not-card'>}
+   * @returns {Promise<'added'|'already'|'updated'|'kept'|'not-card'>}
    */
   async function addCard(text) {
     const card = parseCardQr(text);
     if (!card) return 'not-card';
-    const server = portalServer(storage);
+    const myGen = gen;
     const ids = await cardParentIds(card.id, card.name);
-    const list = children();
-    let res = /** @type {'added'|'already'|'updated'} */ ('added');
-    if (list.some((c) => c.pid === ids.pid)) res = 'already';
-    else {
-      const entry = { id: card.id, name: card.name, server, pid: ids.pid, pkey: ids.pkey, addedAt: now() };
-      const same = list.findIndex((c) => c.id === card.id && c.server === server);
-      if (same >= 0) { drop(storage, CACHE_PREFIX + list[same].pid); list[same] = { ...entry, addedAt: list[same].addedAt }; res = 'updated'; }
-      else list.push(entry);
-      setChildren(list);
+    let res = /** @type {'added'|'already'|'updated'|'kept'} */ ('already');
+    let open = ids.pid;
+    if (!children().some((c) => c.pid === ids.pid)) {
+      const found = await findServer(ids.pid, ids.pkey, candidates());
+      const list = children(); // again: it may have changed while asking
+      if (list.some((c) => c.pid === ids.pid)) res = 'already';
+      else {
+        const server = found ? found.server : sessionServer || DEFAULT_SYNC_SERVER;
+        const entry = { id: card.id, name: card.name, server, pid: ids.pid, pkey: ids.pkey, addedAt: now() };
+        const same = list.findIndex((c) => c.id === card.id && (!found || c.server === found.server));
+        // Replace a saved entry of the same student only with a card whose data exists and is not older than the saved
+        // entry's last copy (an old pre-rename card still has its frozen row on the server).
+        if (same >= 0 && (!found || found.updatedAt < cachedAt(list[same].pid))) { res = 'kept'; open = list[same].pid; }
+        else {
+          if (found) storeCached(storage, ids.pid, found.data, found.updatedAt);
+          if (same >= 0) { drop(storage, CACHE_PREFIX + list[same].pid); list[same] = { ...entry, addedAt: list[same].addedAt }; res = 'updated'; }
+          else { list.push(entry); res = 'added'; }
+          setChildren(list);
+        }
+      }
     }
-    go({ name: 'child', pid: ids.pid }, { replace: true });
+    if (gen === myGen) go({ name: 'child', pid: open }, { replace: true });
     return res;
   }
 

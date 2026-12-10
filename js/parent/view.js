@@ -98,7 +98,7 @@ export async function readCached(storage, pid, pkey) {
  * not be reached or answered an error (the cache stays); 'bad': the stored data does not open (dropped).
  * @param {{server: string, pid: string, pkey: string, storage: Storage|null, fetch: typeof fetch, timeout?: number,
  *   cached?: {snap: any, updatedAt: number}|null}} p
- * @returns {Promise<{kind: 'snapshot'|'kept'|'no-data'|'offline'|'bad', snap?: any}>}
+ * @returns {Promise<{kind: 'snapshot'|'kept'|'no-data'|'offline'|'bad', snap?: any, data?: string, updatedAt?: number}>}
  */
 export async function refreshSnapshot({ server, pid, pkey, storage, fetch: f, timeout = TIMEOUT, cached = null }) {
   const key = CACHE_PREFIX + pid;
@@ -125,8 +125,13 @@ export async function refreshSnapshot({ server, pid, pkey, storage, fetch: f, ti
   }
   const updatedAt = Number(body.updatedAt) || 0;
   if (cached && cached.updatedAt > updatedAt) return { kind: 'kept', snap: cached.snap }; // an older replica's copy
-  try { storage?.setItem(key, JSON.stringify({ data: body.data, updatedAt })); } catch (_) { /* full or private mode */ }
-  return { kind: 'snapshot', snap };
+  storeCached(storage, pid, body.data, updatedAt);
+  return { kind: 'snapshot', snap, data: body.data, updatedAt };
+}
+
+/** Keep a child's snapshot (still encrypted). */
+export function storeCached(storage, pid, data, updatedAt) {
+  try { storage?.setItem(CACHE_PREFIX + pid, JSON.stringify({ data, updatedAt })); } catch (_) { /* full or private mode */ }
 }
 
 async function getWithTimeout(f, url, ms) {
