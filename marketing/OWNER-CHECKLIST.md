@@ -12,8 +12,9 @@
   - من Settings ← Social preview، ارفع `marketing/assets/social/github-social-1280x640.png`.
   - إن لم تجد الصورة، شغّل `node marketing/tools/all.mjs` أولاً.
 - [ ] **GitHub: صفحات الإصدارات**
-  - شغّل `GH_TOKEN=… bash marketing/github/releases/publish-releases.sh`.
+  - مرة واحدة فقط، ودون أي مفتاح: GitHub ← تبويب **Actions** ← **release** ← **Run workflow** ← فعّل **all** ← Run.
   - يُنشئ صفحة لكل إصدار من v1.0.0 حتى آخر إصدار، ويحدّث الموجود منها بدل تكراره.
+  - بعدها تُنشأ صفحة كل إصدار جديد تلقائياً عند دفع وسمه (tag)، بعد نجاح كل الاختبارات.
 - [ ] **صفحة فيسبوك**
   - أنشئها باتباع [copy/facebook/page-setup.md](copy/facebook/page-setup.md): الاسم، الوصف، الزر، الصور من `assets/social/`.
 - [ ] **قناة واتساب ومجموعة الدعم**
@@ -69,6 +70,6 @@
 
 - [ ] **راجع المقاييس** الواردة في [copy/feedback/metrics.md](copy/feedback/metrics.md)، فهي لا تتطلب تتبّع أي مستخدم.
 - [ ] **مع كل إصدار جديد**
-  - أضف `github/releases/vX.Y.Z.md`.
-  - شغّل `publish-releases.sh`.
+  - أضف `github/releases/vX.Y.Z.md` (اختياري: دونه تُؤخذ الملاحظات من CHANGELOG).
+  - صفحة الإصدار تُنشأ تلقائياً عند دفع الوسم.
   - أعد توليد الصور بـ `node marketing/tools/all.mjs`، حتى تطابق الصور التطبيق دائماً.

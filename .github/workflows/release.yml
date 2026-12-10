@@ -1,0 +1,99 @@
+# Publishes a GitHub Release for every version tag. Push a tag (e.g. `git tag -a v1.9.0 -m … && git push origin v1.9.0`)
+# and this workflow:
+#   1. refuses the tag unless package.json, js/version.js and sw.js all carry that version and CHANGELOG.md has its
+#      section (.github/scripts/release-notes.mjs --check);
+#   2. runs the whole test suite (the tests workflow, reused);
+#   3. creates the release (or updates it if it exists), its notes taken from marketing/github/releases/<tag>.md, or
+#      else from the CHANGELOG section, and marks the highest version as «Latest».
+# Run it by hand (Actions → release → Run workflow) to (re)publish one tag, or every tag that has notes (`all`), e.g. to
+# backfill the releases of older versions. Only the built-in GITHUB_TOKEN is used: no personal token needed.
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to (re)publish, e.g. v1.8.1 (leave empty with «all»)'
+        required: false
+        default: ''
+      all:
+        description: 'Publish every existing tag that has notes (backfill)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: version check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tag, app version and changelog agree
+        run: node .github/scripts/release-notes.mjs "${GITHUB_REF_NAME}" --check > /dev/null
+
+  tests:
+    needs: check
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/test.yml
+
+  publish:
+    needs: [check, tests]
+    # Runs after a passing check + tests for a tag push, and on its own for a manual run.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Create or update the releases
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_ALL: ${{ inputs.all }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tags="${GITHUB_REF_NAME}"
+          elif [ "${INPUT_ALL}" = "true" ]; then
+            tags="$(git tag --list 'v*.*.*' | sort -V)"
+          elif [ -n "${INPUT_TAG}" ]; then
+            git rev-parse -q --verify "refs/tags/${INPUT_TAG}" > /dev/null || { echo "No tag ${INPUT_TAG}"; exit 1; }
+            tags="${INPUT_TAG}"
+          else
+            echo "Give a tag, or tick «all»."; exit 1
+          fi
+          for tag in $tags; do
+            if ! node .github/scripts/release-notes.mjs "$tag" > "$RUNNER_TEMP/notes.json" 2> "$RUNNER_TEMP/err.txt"; then
+              echo "skip   $tag: $(cat "$RUNNER_TEMP/err.txt")"; continue
+            fi
+            title="$(node -e 'console.log(require(process.argv[1]).title)' "$RUNNER_TEMP/notes.json")"
+            node -e 'process.stdout.write(require(process.argv[1]).body)' "$RUNNER_TEMP/notes.json" > "$RUNNER_TEMP/notes.md"
+            if gh release view "$tag" > /dev/null 2>&1; then
+              gh release edit "$tag" --title "$title" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
+              echo "update $tag: $title"
+            else
+              gh release create "$tag" --verify-tag --title "$title" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
+              echo "create $tag: $title"
+            fi
+          done
+          # «Latest» is always the highest version that has a release.
+          latest="$(gh release list --limit 200 --json tagName --jq '.[].tagName' | sort -V | tail -n 1)"
+          [ -n "$latest" ] && gh release edit "$latest" --latest && echo "latest: $latest"

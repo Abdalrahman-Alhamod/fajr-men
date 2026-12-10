@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Creates or updates GitHub Releases from the vX.Y.Z.md files next to this script.
+# NOTE: no longer needed — .github/workflows/release.yml publishes each tag automatically (and backfills with
+# Actions → release → Run workflow → «all»). Kept as a manual fallback.
 # Usage:  GH_TOKEN=<your token> bash marketing/github/releases/publish-releases.sh
 # The token comes from the environment only. Needs "repo" scope (or Contents: read and write on this repository).
 # Idempotent: a release that already exists for the tag is updated (PATCH); a tag that does not exist yet on

@@ -123,7 +123,14 @@ files when the service worker changes, so every release bumps the version in thr
 2. `version` in `package.json` to the same number without the `v`.
 3. Make sure every new file is in `ASSETS`.
 4. Move the `[Unreleased]` entries of [CHANGELOG.md](CHANGELOG.md) to a new version section with the date.
-5. Run all the checks above, then push to `main` (GitHub Pages deploys it). Phones show «يوجد تحديث جديد للتطبيق».
+5. Optionally add the release notes `marketing/github/releases/vX.Y.Z.md` (Arabic bullets, an English line; the
+   first line `# X.Y.Z — title` is the release title). Without it the CHANGELOG section is used.
+6. Run all the checks above, then push to `main` (GitHub Pages deploys it). Phones show «يوجد تحديث جديد للتطبيق».
+7. Tag and push the tag: `git tag -a vX.Y.Z -m "vX.Y.Z — …" && git push origin vX.Y.Z`. The **release** workflow
+   (`.github/workflows/release.yml`) refuses a tag whose version differs from `package.json`, `js/version.js`,
+   `sw.js` or the CHANGELOG (`node .github/scripts/release-notes.mjs vX.Y.Z --check` runs the same gate locally), runs
+   the whole test suite, then creates the GitHub Release with the notes and marks the highest version «Latest». To
+   (re)publish an older tag or backfill every release: Actions → release → Run workflow (a tag, or «all»).
 
 ## Commits and pull requests
 

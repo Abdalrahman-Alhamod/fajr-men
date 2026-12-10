@@ -9,6 +9,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # reused by release.yml: a version tag is published only after the whole suite passes
+  workflow_call:
 
 permissions:
   contents: read
