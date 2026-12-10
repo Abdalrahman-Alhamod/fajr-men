@@ -627,8 +627,8 @@ function compose(tl, F, raw, out, total) {
     '-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', F.mask,
     '-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', F.fg];
   const sh = h - bar;
-  // the clip under a status strip of its own top colour (1 px row stretched), rounded, into the screen
-  let fc = `[1:v]scale=${w}:${sh}:flags=lanczos,split[s1][s2];[s2]crop=iw:2:0:0,scale=${w}:${bar}[strip];[strip][s1]vstack,format=rgba[scr];`
+  // the clip under a status strip of its own top colour (the top rows averaged), rounded, into the screen
+  let fc = `[1:v]scale=${w}:${sh}:flags=lanczos,split[s1][s2];[s2]crop=iw:6:0:0,scale=1:1:flags=area,scale=${w}:${bar}:flags=neighbor[strip];[strip][s1]vstack,format=rgba[scr];`
     + `[2:v]format=gray[mk];[scr][mk]alphamerge[scrm];[0:v][scrm]overlay=${x}:${y}:shortest=1[v0];[v0][3:v]overlay=0:0[v1];`;
   let cur = 'v1';
   let k = 4;

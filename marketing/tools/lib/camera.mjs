@@ -87,14 +87,17 @@ export function buildCameraTimeline(dir, events, { duration, size = 480, fps = 1
   let filter = '[0:v]format=rgba[b0];';
   const out = [];
   events.forEach((ev, i) => {
-    inputs.push('-loop', '1', '-framerate', String(fps), '-i', ev.png);
+    // scaled and tilted once (ImageMagick), and only fed while it is on screen: fast even for a minute-long feed
+    const deg = [-2.9, 2.3, -1.4][i % 3];
+    const png = join(dir, `cam-tl-card-${i}.png`);
+    run('magick', [ev.png, '-resize', `x${H}`, '-background', 'none', '-rotate', String(deg), png]);
     const a = ev.at, b = a + slide, c = b + (ev.hold ?? 1.8), d = c + slide;
+    inputs.push('-loop', '1', '-framerate', String(fps), '-t', (d - a + 0.1).toFixed(2), '-i', png);
     out.push({ ...ev, centred: b });
-    const ang = [-0.05, 0.04, -0.025][i % 3];
-    filter += `[${i + 1}:v]scale=-1:${H},format=rgba,rotate=${ang}:c=none:ow=rotw(${ang}):oh=roth(${ang})[c${i}];`;
+    filter += `[${i + 1}:v]format=rgba,setpts=PTS+${a.toFixed(3)}/TB[c${i}];`;
     const yIn = `(H-h)/2-${Math.round(25 * k)}`; const yOff = `H+20`;
     const y = `if(lt(t,${b}),${yOff}+(${yIn}-(${yOff}))*(t-${a})/${slide},if(lt(t,${c}),${yIn}+${(4 * k).toFixed(1)}*sin(t*3),${yIn}+(${yOff}-(${yIn}))*(t-${c})/${slide}))`;
-    filter += `[b${i}][c${i}]overlay=x='(W-w)/2+${(6 * k).toFixed(1)}*sin(t*2)':y='${y}':enable='between(t,${a},${d})'[b${i + 1}];`;
+    filter += `[b${i}][c${i}]overlay=x='(W-w)/2+${(6 * k).toFixed(1)}*sin(t*2)':y='${y}':eof_action=pass:enable='between(t,${a},${d})'[b${i + 1}];`;
   });
   filter += `[b${events.length}]format=yuv420p[out]`;
   const file = join(dir, 'camera-timeline.y4m');
