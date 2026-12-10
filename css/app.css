@@ -1911,3 +1911,6 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .scan-empty-text .icon { color: var(--c-accent); flex: none; }
 .setup-join { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-block-start: 10px; border-block-start: 1px solid var(--c-border); }
 .setup-join-text { font-weight: 600; font-size: .9375rem; }
+.scanner-role { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.danger-card { border-color: color-mix(in srgb, var(--c-absent) 40%, transparent); }
+.danger-slot:empty { display: none; }

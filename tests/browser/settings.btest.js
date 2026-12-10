@@ -424,3 +424,44 @@ test('backup banner: shows when never/stale, hides when recent, dismiss sticks f
     assert(b.el.hidden, 'stays dismissed');
   } finally { await cleanup(); }
 });
+
+// ---------------------------------------------------------------- 1.8 tidy
+
+test('settings UI: عام lists theme, sound and vibration before the mosque name and logo', async () => {
+  let root;
+  try {
+    await fresh();
+    root = await mountSettings();
+    const g = root.querySelector('[data-settings-panel="general"]');
+    const pos = (sel) => {
+      const el = g.querySelector(sel);
+      assert(el, 'missing ' + sel);
+      return el;
+    };
+    const theme = pos('[data-theme-pref]');
+    const sound = [...g.querySelectorAll('.setting-rows input[type="checkbox"]')];
+    assertEqual(sound.length, 2, 'sound and vibration');
+    const name = pos('input[type="text"]');
+    const logo = pos('[data-file="logo"]');
+    const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const el of [theme, ...sound]) {
+      assert(before(el, name), 'preference above the mosque name');
+      assert(before(el, logo), 'preference above the logo');
+    }
+  } finally { root?.remove(); closeModals(); await cleanup(); }
+});
+
+test('settings UI: the reset sits alone in «منطقة الخطر», the last card of البيانات', async () => {
+  let root;
+  try {
+    await fresh();
+    root = await mountSettings();
+    const data = root.querySelector('[data-settings-panel="data"]');
+    const danger = data.querySelector('[data-danger-card]');
+    assert(danger, 'danger card');
+    assert(danger.textContent.includes('منطقة الخطر'), 'titled');
+    assert(danger.querySelector('[data-act="reset"]'), 'holds the reset');
+    assert(!data.querySelector('[data-data-card] [data-act="reset"]'), 'not in the backup card');
+    assertEqual(data.lastElementChild, danger.parentElement, 'last card');
+  } finally { root?.remove(); closeModals(); await cleanup(); }
+});

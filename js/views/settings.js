@@ -205,16 +205,16 @@ export async function render(root, params = {}) {
     // One kind of setting per tab (the open tab is remembered while the app runs).
     const panels = scanner
       ? {
-        general: [scannerOnlyNotice(), generalCard()],
+        general: [scannerRoleLine(), scannerOnlyNotice(), generalCard()],
         posts: [postsCard()],
-        data: [dataCard(), installCard(), infoCard(students, records)],
+        data: [dataCard(), installCard(), infoCard(students, records), dangerSlot()],
         sync: [syncEl],
       }
       : {
         general: [generalCard(), calendarCard(), halaqatCard(students)],
         posts: [postsCard(), whatsappCard()],
         cards: [photosCard(students), socialCard()],
-        data: [dataCard(), installCard(), infoCard(students, records)],
+        data: [dataCard(), installCard(), infoCard(students, records), dangerSlot()],
         sync: [syncEl],
       };
     const panelEls = tabs.map((t) => h('div', {
@@ -259,6 +259,7 @@ export async function render(root, params = {}) {
     if (!card) return;
     const next = dataCard();
     card.replaceWith(next);
+    page.querySelector('[data-danger-slot]')?.replaceChildren(...[dangerCard()].filter(Boolean));
     lastBackupNodes = lastBackupNodes.filter((n) => n.isConnected);
     paintLastBackup();
     if (busy) for (const b of next.querySelectorAll('[data-act]')) b.disabled = true;
@@ -320,19 +321,19 @@ export async function render(root, params = {}) {
     return h('div', { class: 'card' },
       cardTitle('settings', 'عام'),
       h('div', { class: 'form-fields' },
-        // The mosque name and logo sync: a scanner keeps only this device's choices.
-        scanner ? null : h('div', { class: 'field' },
-          h('label', { class: 'field-label', for: nameId }, 'اسم المسجد/البرنامج'),
-          nameInput,
-          h('span', { class: 'field-hint' }, 'يظهر في لوحات الشرف والتقارير وبطاقات QR.')),
-        scanner ? null : logoField(),
         theme.el,
         h('div', { class: 'setting-rows' },
           toggleRow({ label: 'الصوت عند المسح', checked: settings.sound !== false, onChange: (v) => save({ sound: v }) }),
           toggleRow({
             label: 'الاهتزاز عند المسح', checked: settings.vibrate !== false, onChange: (v) => save({ vibrate: v }),
             hint: canVibrate ? null : 'هذا الجهاز لا يدعم الاهتزاز من المتصفح.',
-          }))));
+          })),
+        // The mosque name and logo sync: a scanner keeps only this device's choices.
+        scanner ? null : h('div', { class: 'field' },
+          h('label', { class: 'field-label', for: nameId }, 'اسم المسجد/البرنامج'),
+          nameInput,
+          h('span', { class: 'field-hint' }, 'يظهر في لوحات الشرف والتقارير وبطاقات QR.')),
+        scanner ? null : logoField()));
   }
 
   // ---------- الصور ----------
@@ -862,13 +863,30 @@ export async function render(root, params = {}) {
             h('strong', null, 'استيراد طلاب من Excel'),
             h('span', { class: 'muted' }, 'إضافة قائمة طلاب من ملف Excel أو CSV دفعة واحدة، مع معاينة قبل الحفظ.')),
           h('a', { href: '#/students/import', class: 'btn', 'data-act': 'import' },
-            icon('sheet'), h('span', null, 'استيراد'))),
-        syncRole === 'member' || scanner ? null : h('div', { class: 'data-action is-danger' },
+            icon('sheet'), h('span', null, 'استيراد')))));
+  }
+
+  // «منطقة الخطر»: the reset alone, last in البيانات. A member and a scanner never see it. The slot stays so a change
+  // of role (onRole) can add or remove the card in place.
+  function dangerSlot() { return h('div', { 'data-danger-slot': '', class: 'danger-slot' }, ...[dangerCard()].filter(Boolean)); }
+  function dangerCard() {
+    if (syncRole === 'member' || isScanner() || syncRole === 'scanner') return null;
+    return h('div', { class: 'card danger-card', 'data-danger-card': '' },
+      cardTitle('trash', 'منطقة الخطر'),
+      h('div', { class: 'data-actions' },
+        h('div', { class: 'data-action is-danger' },
           h('div', { class: 'data-action-text' },
             h('strong', null, 'تصفير الحضور'),
             h('span', { class: 'muted' }, 'يحذف كل سجلات الحضور ويُبقي الطلاب. تُحفظ نسخة احتياطية تلقائياً قبل التصفير.')),
           h('button', { type: 'button', class: 'btn btn-danger-soft', 'data-act': 'reset', onClick: onReset },
             icon('trash'), 'تصفير الحضور'))));
+  }
+
+  // A scanner opens on its role and the way to sync (the notice below keeps the reason).
+  function scannerRoleLine() {
+    return h('div', { class: 'scanner-role', 'data-scanner-role': '' },
+      h('strong', null, 'هذا الجهاز ماسح: يسجّل الحضور فقط'),
+      h('a', { href: '#/settings?tab=sync', class: 'btn btn-sm' }, icon('sync'), 'المزامنة'));
   }
 
   async function onBackup(btn) {

@@ -396,6 +396,11 @@ test('roles (settings): a scanner keeps theme, sound, vibration and post options
     for (const p of root.querySelectorAll('[data-settings-panel]')) assert(p.children.length, `${p.dataset.settingsPanel}: not blank`);
     const general = root.querySelector('[data-settings-panel="general"]');
     assert(general.textContent.includes(SCANNER_ONLY_TEXT), 'the notice says why');
+    const line = general.querySelector('[data-scanner-role]');
+    assert(line && line.textContent.includes('هذا الجهاز ماسح: يسجّل الحضور فقط'), 'role line');
+    assert(line.querySelector('a[href="#/settings?tab=sync"]')?.textContent.includes('المزامنة'), 'sync link');
+    assertEqual(general.firstElementChild, line, 'the role line comes first');
+    assert(line.compareDocumentPosition(general.querySelector('[data-scanner-only]')) & Node.DOCUMENT_POSITION_FOLLOWING, 'notice kept below');
     assert(general.querySelector('[data-theme-pref]'), 'theme');
     assertEqual(general.querySelectorAll('.setting-rows input[type="checkbox"]').length, 2, 'sound and vibration');
     assert(!general.querySelector('input[type="text"]'), 'no mosque name');
