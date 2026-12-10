@@ -1384,27 +1384,26 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .qr-back { display: block; padding: 0; }
 .qr-back > * { position: absolute; box-sizing: border-box; margin: 0; }
 .back-head {
-  display: flex; align-items: center; justify-content: center; gap: 2mm; padding: 1mm 3mm; min-width: 0; border-radius: 2.4mm;
+  display: grid; grid-template-columns: auto minmax(0, max-content); justify-content: center; align-items: center; gap: 2mm;
+  padding: .6mm 3mm; min-width: 0; border-radius: 2.4mm;
   background: linear-gradient(160deg, #0B1B33 0%, #1F3263 100%); color: #FFFFFF;
 }
 .back-logo { flex: none; inline-size: 6.5mm; block-size: 6.5mm; padding: .4mm; border-radius: 1.4mm; object-fit: contain; background: #FFFFFF; box-sizing: border-box; }
 .back-logo.plate-dark { background: #0B1B33; box-shadow: 0 0 0 .25mm rgba(242, 181, 68, .7); }
 .back-logo.is-mark { padding: 0; background: none; }
-.back-brand { min-width: 0; font-size: 2.6mm; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; text-align: center;
-  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* the QR in a gold frame, its name on a navy tab under it: one tile */
-.back-qr { line-height: 0; background: #FFFFFF; border: .35mm solid #D9A441; border-block-end: 0; border-radius: 2.2mm 2.2mm 0 0; padding: .5mm .5mm 0; }
+.back-brand { min-width: 0; font-weight: 700; line-height: 1.2; text-align: center; overflow: hidden; }
+.back-qr { line-height: 0; background: #FFFFFF; }
 .back-qr svg { display: block; inline-size: 100%; block-size: 100%; }
-.back-label { display: flex; align-items: center; justify-content: center; font-size: 2.6mm; font-weight: 700; line-height: 1.2;
-  white-space: nowrap; text-align: center; color: #FFFFFF; background: linear-gradient(160deg, #0B1B33 0%, #1F3263 100%);
-  border-radius: 0 0 2.2mm 2.2mm; }
-.back-label::before { content: ''; inline-size: 1.4mm; block-size: 1.4mm; margin-inline-end: .8mm; border-radius: 50%; background: #F2B544; flex: none; }
-/* the portal line: «تابع حضور ابنك: بوابة الأهل» and the portal's short link */
+.back-label { display: flex; align-items: center; justify-content: center; font-weight: 800; color: #0B1B33; line-height: 1.2;
+  white-space: nowrap; text-align: center; }
+/* under the QR: the mosque's contact number (and, in older layouts, the portal line) */
 .back-portal { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4mm; min-width: 0;
-  text-align: center; color: #0F1E36; background: #FBF1DC; border: .25mm solid #E3C68A; border-radius: 1.8mm; padding: .4mm .6mm; }
+  text-align: center; color: #0F1E36; }
 .back-portal-line { font-weight: 700; color: #0B1B33; line-height: 1.25; }
 .back-portal-url { font-weight: 700; color: #8A5205; line-height: 1.25; unicode-bidi: isolate; }
 .back-url-part { white-space: nowrap; }
+.back-phone { display: block; font-weight: 700; color: #8A5205; line-height: 1.3; white-space: nowrap; }
+.back-phone bdi { unicode-bidi: isolate; color: #0B1B33; font-weight: 800; letter-spacing: .08mm; }
 
 /* stickers (48×56 mm): QR + name only */
 .qr-sticker { grid-template-rows: auto minmax(0, 1fr); justify-items: center; padding: 3.5mm 3mm 2.5mm; }

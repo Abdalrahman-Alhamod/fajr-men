@@ -33,7 +33,7 @@ const DEFAULTS = Object.freeze({
   // QR cards page (device-local): print layout (new installs: the standard badge, portrait; a layout stored by an
   // older version moves to its new value once, see getSettings), crop marks, halaqa on the card, lanyard
   // punch-hole guide on badges.
-  cardLayout: DEFAULT_LAYOUT, cardCutMarks: true, cardHalaqa: true, cardPunchMark: true, cardBack: false,
+  cardLayout: DEFAULT_LAYOUT, cardCutMarks: true, cardHalaqa: false, cardPunchMark: true, cardBack: false,
   // the card back prints the QR of the mosque page (mosque/: the name and every link), on by default (device-local;
   // replaces the 1.9 `cardBackLink` choice, whose «بلا رمز» reads as off)
   cardBackMosque: true, shareTime: true, shareNames: 'full', waAllNames: false,

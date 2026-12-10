@@ -9,6 +9,17 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.3] — 2026-12-10
+
+### Changed
+- **The card back as before 1.9, with one QR:** the navy header with the mosque's logo and name (a long name now shrinks
+  to fit on two lines instead of being cut), one large QR (up to 38 mm) with «صفحة المسجد» under it, and the mosque's
+  contact number at the bottom as it is dialled at home, without the country code («للتواصل: 0944…»).
+- **No portal line on the card back:** parents reach «بوابة الأهل» from the mosque page, where it now comes first under
+  the mosque name.
+- **The halaqa on the card front is off by default:** the side panel shows the logo, the mosque name and «رجال الفجر»
+  («إظهار الحلقة على البطاقة» in «خيارات الطباعة» turns it back on).
+
 ## [1.10.2] — 2026-12-10
 
 ### Changed

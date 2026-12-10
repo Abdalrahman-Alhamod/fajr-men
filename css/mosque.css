@@ -95,3 +95,13 @@
   .mq-name { font-size: 2rem; }
   .mq-head { padding-block: 40px 112px; }
 }
+
+/* «بوابة الأهل» right under the mosque name: a gold card, the parents' way in */
+.mq-portal-card {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  min-block-size: 76px; padding: 12px 14px; color: var(--c-text); text-decoration: none;
+  background: linear-gradient(135deg, rgba(242, 181, 68, .22), rgba(240, 138, 93, .18)); border: 1px solid rgba(242, 181, 68, .55);
+}
+.mq-portal-card:hover { text-decoration: none; box-shadow: var(--shadow-2); }
+.mq-portal-card:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.mq-portal-card .mq-feature-icon { inline-size: 52px; block-size: 52px; border-radius: 14px; background: #0B1B33; color: #F2B544; }

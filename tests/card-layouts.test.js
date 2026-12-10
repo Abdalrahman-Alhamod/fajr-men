@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PRESETS, PRESET_VALUES, DEFAULT_LAYOUT, PAGE_MM, PAGE_MARGIN_MM, MIN_QR_MM, layoutOf, legacyLayoutPatch, parseCustom,
   packSheet, perPage, sheetCount, cardSlots, cropMarks, qrSymbolMm, badgeBoxes, badgeBrandBox, checkLayout, symbolMmInBox, BADGE_BAND_MM,
-  BADGE_NAME_LH, BRAND_MIN_MM, backLayout, BACK_MIN_QR_MM, PORTAL_BLOCK_MM, PORTAL_SIDE_MIN_W } from '../js/core/card-layouts.js';
+  BADGE_NAME_LH, BRAND_MIN_MM, backLayout, BACK_MIN_QR_MM, PORTAL_BLOCK_MM, PORTAL_SIDE_MIN_W, PHONE_LINE_MM } from '../js/core/card-layouts.js';
 
 const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 const ALL = [...PRESET_VALUES, 'custom:82x102', 'custom:188x268', 'custom:44.5x61.2'];
@@ -552,9 +552,9 @@ test('backLayout: the QR ≥ 15 mm and square, the parts inside the bleed-safe a
   assert.ok(values.length > 25, `sizes swept: ${values.length}`);
   for (const value of values) {
     const L = layoutOf(value);
-    for (const punch of [true, false]) for (const qr of [true, false]) for (const portal of [true, false]) {
-      const tag = `${value} punch=${punch} qr=${qr} portal=${portal}`;
-      const r = backLayout(value, { qr, portal, punch });
+    for (const punch of [true, false]) for (const qr of [true, false]) for (const portal of [true, false]) for (const phone of [false, true]) {
+      const tag = `${value} punch=${punch} qr=${qr} portal=${portal} phone=${phone}`;
+      const r = backLayout(value, { qr, portal, punch, phone });
       const safe = { x: L.safeMm, y: punch ? BADGE_BAND_MM : L.safeMm, w: L.cardW - 2 * L.safeMm, h: L.cardH - L.safeMm - (punch ? BADGE_BAND_MM : L.safeMm) };
       assert.equal(!!r.band, punch, `${tag}: band`);
       if (qr) {
@@ -562,10 +562,11 @@ test('backLayout: the QR ≥ 15 mm and square, the parts inside the bleed-safe a
         assert.ok(r.code.w <= 38 + 1e-9, `${tag}: QR at most 38 mm`);
         assert.ok(r.label && r.label.h >= 4 - 1e-9 && r.label.w >= r.code.w - 1e-9, `${tag}: label`);
       } else assert.equal(r.code, null, `${tag}: no QR`);
-      if (portal) {
+      if (portal || phone) {
         assert.ok(r.portal, `${tag}: portal block`);
+        const need = (portal ? PORTAL_BLOCK_MM : 0) + (phone ? PHONE_LINE_MM : 0);
         if (r.arr === 'side') assert.ok(r.portal.w >= PORTAL_SIDE_MIN_W - 1e-9, `${tag}: side block width ${r.portal.w}`);
-        else assert.ok(r.portal.h >= PORTAL_BLOCK_MM - 1e-9 || !qr, `${tag}: block height ${r.portal.h}`);
+        else assert.ok(r.portal.h >= need - 1e-9 || !qr, `${tag}: block height ${r.portal.h}`);
       } else assert.equal(r.portal, null, `${tag}: no portal block`);
       const boxes = [r.head, r.code, r.label, r.portal].filter(Boolean);
       for (const b of boxes) assert.ok(within(b, safe), `${tag}: ${JSON.stringify(b)} inside the safe area ${JSON.stringify(safe)}`);

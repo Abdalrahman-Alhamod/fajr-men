@@ -590,17 +590,15 @@ test('card back portal text: the live site\'s link and a long self-hosted one fi
   }
 });
 
-test('card back with sync: the portal line and the short link, one mosque QR; at every size and orientation nothing overflows and the text stays in the bleed-safe area', async () => {
+test('card back (final design): the logo and the mosque name in the header, one mosque QR, the contact number; at every size and orientation nothing overlaps, overflows or leaves the bleed-safe area, long names whole', async () => {
   await withDb(async (root) => {
     await seed(2);
     await repo.setSyncState(syncState());
-    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, mosqueName: 'جامع الإمام محمد بن عبدالوهاب بالرياض' });
-    const site = new URL('.', location.href).href; // the runner page's folder: the app site in the tests is the runner's
-    const short = new URL('parent/', site).href.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    await repo.saveSettings({ socialLinks: SOCIAL, countryCode: '966', cardBack: true, mosqueName: 'جامع الإمام محمد بن عبدالوهاب بالرياض' });
     for (const punch of [true, false]) for (const qrChoice of ['', 'none']) {
       await repo.saveSettings({ cardPunchMark: punch, cardBackMosque: qrChoice !== 'none' });
       for (const value of BACK_VALUES) {
-        const tag = `${value} punch=${punch} qr=${qrChoice || 'first'}`;
+        const tag = `${value} punch=${punch} qr=${qrChoice || 'on'}`;
         await repo.saveSettings({ cardLayout: value });
         await view(root);
         const L = layoutOf(value);
@@ -611,27 +609,42 @@ test('card back with sync: the portal line and the short link, one mosque QR; at
         const back = cards[0];
         assert(!back.dataset.id, `${tag}: the back is the same for every student`);
         if (cards[1]) assertEqual(back.outerHTML.replace(/style="[^"]*"/, ''), cards[1].outerHTML.replace(/style="[^"]*"/, ''), `${tag}: one design`);
-        // measured in the card's own frame (offsets ignore the slot's turn; whole CSS px, so within 0.3 mm): px per mm
         const px = back.offsetWidth / L.cardW;
         const own = (el) => ({ x: el.offsetLeft / px, y: el.offsetTop / px, w: el.offsetWidth / px, h: el.offsetHeight / px });
         const safe = { x: L.safeMm, y: punch ? 8 : L.safeMm, w: L.cardW - 2 * L.safeMm, h: L.cardH - L.safeMm - (punch ? 8 : L.safeMm) };
+        assertEqual(back.querySelector('.back-portal-line'), null, `${tag}: no portal line`);
         const block = back.querySelector('.back-portal');
-        assert(block, `${tag}: the portal block`);
-        assertEqual(block.querySelector('.back-portal-line').textContent, PORTAL_LINE, `${tag}: the line`);
-        assertEqual(block.querySelector('.back-portal-url').textContent, short, `${tag}: the short link`);
-        assert(!block.querySelector('.back-portal-url').textContent.includes('://'), `${tag}: no scheme`);
-        for (const el of [block, back.querySelector('.back-head'), back.querySelector('.back-qr'), back.querySelector('.back-label')].filter(Boolean)) {
-          assert(inside(own(el), safe), `${tag}: ${el.className} ${JSON.stringify(own(el))} inside the safe area ${JSON.stringify(safe)}`);
+        assert(block, `${tag}: the contact block`);
+        const tel = block.querySelector('[data-back-phone]');
+        assert(tel && tel.textContent.includes('0501234567') && !tel.textContent.includes('966'), `${tag}: the number without the country code (${tel?.textContent})`);
+        const head = back.querySelector('.back-head');
+        const parts = [block, head, back.querySelector('.back-qr'), back.querySelector('.back-label')].filter(Boolean);
+        for (const el of parts) assert(inside(own(el), safe, 0.45), `${tag}: ${el.className} ${JSON.stringify(own(el))} inside the safe area ${JSON.stringify(safe)}`);
+        for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+          const a = own(parts[i]), b = own(parts[j]);
+          // touching is fine (the label sits right under its QR); whole CSS px round to ~0.3 mm
+          const ow = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), oh = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+          assert(!(ow > 0.35 && oh > 0.35), `${tag}: ${parts[i].className} and ${parts[j].className} overlap (${ow.toFixed(2)}×${oh.toFixed(2)} mm)`);
         }
-        // no text overflows its box (the portal block, its line and link, the label)
+        if (head) {
+          // the header's pieces side by side, none over another, all inside it (the header's own frame: a slot may be turned)
+          const pieces = [...head.children];
+          const box = (el) => ({ l: el.offsetLeft, r: el.offsetLeft + el.offsetWidth, t: el.offsetTop, b: el.offsetTop + el.offsetHeight });
+          for (const el of pieces) {
+            const r = box(el);
+            assert(r.l >= -1 && r.r <= head.clientWidth + 1 && r.t >= -1 && r.b <= head.clientHeight + 1, `${tag}: ${el.className} inside the header`);
+          }
+          for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) {
+            const a = box(pieces[i]), b = box(pieces[j]);
+            assert(Math.min(a.r, b.r) - Math.max(a.l, b.l) < 0.5, `${tag}: header pieces ${pieces[i].className} / ${pieces[j].className} overlap`);
+          }
+          const name = head.querySelector('.back-brand');
+          assert(name.scrollHeight <= name.clientHeight + 1 && name.scrollWidth <= name.clientWidth + 1, `${tag}: the mosque name whole (${name.scrollWidth}×${name.scrollHeight} in ${name.clientWidth}×${name.clientHeight})`);
+          assert(parseFloat(name.style.fontSize) >= 1.5, `${tag}: the name readable (${name.style.fontSize})`);
+        }
         for (const el of [block, ...block.children, back.querySelector('.back-label')].filter(Boolean)) {
           assert(el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
             `${tag}: ${el.className} overflows (${el.scrollWidth}×${el.scrollHeight} in ${el.clientWidth}×${el.clientHeight})`);
-        }
-        const lineBox = block.querySelector('.back-portal-line').getBoundingClientRect(), urlBox = block.querySelector('.back-portal-url').getBoundingClientRect();
-        const blockBox = block.getBoundingClientRect();
-        for (const r of [lineBox, urlBox]) {
-          assert(r.left >= blockBox.left - 1 && r.right <= blockBox.right + 1 && r.top >= blockBox.top - 1 && r.bottom <= blockBox.bottom + 1, `${tag}: text inside its block`);
         }
         const qrs = back.querySelectorAll('.back-qr');
         assertEqual(qrs.length, qrChoice === 'none' ? 0 : 1, `${tag}: at most one QR`);
@@ -650,7 +663,7 @@ test('card back with sync: the option says what prints; printed from a local add
     assertEqual(root.querySelector('[data-card-parent]'), null, 'no parent QR option');
     const input = root.querySelector('[data-card-back]');
     assert(!input.disabled && input.checked, 'sync alone gives the back something to print');
-    assert(input.closest('label').textContent.includes('سطر بوابة الأهل'), 'the hint names the portal line');
+    assert(input.closest('label').textContent.includes('صفحة المسجد'), 'the hint names the mosque page QR');
     assertEqual(root.querySelectorAll('.card-sheet.is-back .qr-back').length, 3);
     assertEqual(root.querySelectorAll('.back-qr').length, 3, 'the mosque page QR without any link too');
     const note = root.querySelector('[data-portal-local]');
@@ -660,7 +673,7 @@ test('card back with sync: the option says what prints; printed from a local add
     await repo.setSyncState(null);
     await repo.saveSettings({ socialLinks: SOCIAL });
     await view(root);
-    assertEqual(root.querySelectorAll('.back-portal').length, 0, 'no portal line without sync');
+    assertEqual(root.querySelectorAll('.back-portal-line').length, 0, 'no portal line');
     assertEqual(root.querySelectorAll('.card-sheet.is-back .back-qr').length, 3, 'the mosque QR still prints');
   });
 });

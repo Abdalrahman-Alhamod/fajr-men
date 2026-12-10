@@ -53,7 +53,8 @@ const want = (name) => !opt.only || opt.only.has(name);
 const DEMO_SETTINGS = {
   mosqueName: 'مسجد النور',
   lastBackupAt: Date.now(), // no «لم تُحفظ أي نسخة احتياطية بعد» nudge on the shots
-  socialLinks: { whatsapp: 'chat.whatsapp.com/DemoGroup', telegram: 'fajr_men', facebook: '', phone: '' },
+  countryCode: '963',
+  socialLinks: { whatsapp: 'chat.whatsapp.com/DemoGroup', telegram: 'fajr_men', facebook: '', phone: '0944123456' },
 };
 const saveSettings = (patch) => `import('/js/data/repo.js').then((m) => m.saveSettings(${JSON.stringify(patch)})).then(() => true)`;
 // A sync group on the default sync server that only exists in this browser: its requests are answered inside the

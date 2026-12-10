@@ -77,3 +77,13 @@ test('a phone with no country code is not a link of the mosque page (it would ne
   assert.deepEqual(socialEntries({ phone: '0501234567', telegram: '@m' }, '').map((e) => e.key), ['telegram']);
   assert.deepEqual(socialEntries({ phone: '0501234567' }, '966').map((e) => e.key), ['phone']);
 });
+
+test('localPhone: the mosque number as dialled at home, no country code', async () => {
+  const { localPhone } = await import('../js/core/whatsapp.js');
+  assert.equal(localPhone('+963 944 123 456', '963'), '0944123456');
+  assert.equal(localPhone('00963944123456', '+963'), '0944123456');
+  assert.equal(localPhone('0944123456', '963'), '0944123456');
+  assert.equal(localPhone('0944123456', ''), '0944123456');
+  assert.equal(localPhone('+966501234567', '963'), '+966501234567');
+  assert.equal(localPhone('', '963'), '');
+});

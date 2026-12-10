@@ -19,6 +19,8 @@ export const MOSQUE_TEXT = Object.freeze({
     ['family', 'وليّ الأمر يتابع حضور ابنه من «بوابة الأهل»'],
   ]),
   portal: 'افتح بوابة الأهل',
+  portalTitle: 'تابع حضور ابنك: بوابة الأهل',
+  portalHint: 'افتح البوابة وامسح بطاقة ابنك (الوجه الأمامي) مرة واحدة',
   bad: 'هذا الرابط لا يحمل صفحة مسجد — امسح الرمز على ظهر البطاقة مرة أخرى، أو اطلب الرابط من المسجد.',
   opens: 'يفتح في نافذة جديدة',
   hints: Object.freeze({
@@ -95,6 +97,15 @@ export function mosqueView(data, { icon, heading = 'h1', portal }) {
     el('p', { class: 'mq-sub' }, `${MOSQUE_TEXT.page} · `, el('span', { class: 'brand-name' }, MOSQUE_TEXT.app)));
 
   const out = [head];
+  // Parents reach «بوابة الأهل» from here (the card back has no portal line since 1.10.3): first, under the name.
+  if (portal) {
+    out.push(el('a', { class: ['card', 'mq-portal-card'], href: portal, 'data-mosque-portal': '' },
+      el('span', { class: 'mq-feature-icon' }, svg('family', 26)),
+      el('span', { class: 'mq-link-text' },
+        el('span', { class: 'mq-link-label' }, MOSQUE_TEXT.portalTitle),
+        el('span', { class: 'mq-link-hint' }, MOSQUE_TEXT.portalHint)),
+      el('span', { class: 'mq-link-go' }, svg('chevron', 22))));
+  }
   if (data.entries.length) {
     out.push(el('section', { class: 'mq-section', 'aria-label': MOSQUE_TEXT.links },
       el(sub, { class: 'mq-section-title' }, MOSQUE_TEXT.contact),
@@ -117,7 +128,6 @@ export function mosqueView(data, { icon, heading = 'h1', portal }) {
     el(sub, { class: 'mq-section-title' }, MOSQUE_TEXT.aboutTitle),
     el('ul', { class: 'mq-features' }, MOSQUE_TEXT.features.map(([ic, text]) =>
       el('li', null, el('span', { class: 'mq-feature-icon' }, svg(ic, 22)), el('span', null, text)))));
-  if (portal) info.append(el('a', { class: ['btn', 'btn-primary', 'mq-portal'], href: portal, 'data-mosque-portal': '' }, MOSQUE_TEXT.portal));
   out.push(info);
   return out;
 }

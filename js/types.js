@@ -76,7 +76,7 @@
  * @property {number} studentsPerImage           students per shared board/report image, 5–40 (shared; default 15)
  * @property {{whatsapp: string, telegram: string, facebook: string, phone: string}} socialLinks mosque contacts
  *   (shown on the mosque page whose QR the card back prints, cardBackMosque; '' when unset; shared)
- * @property {boolean} cardHalaqa                halaqa line on the printed cards (local; default true)
+ * @property {boolean} cardHalaqa                halaqa line on the printed cards (local; default false since 1.10.3)
  * @property {boolean} cardPunchMark             punch-hole guide on lanyard badges (local; default true)
  * @property {boolean} cardBack                  print the card back pages (local; default false): the mosque brand, the
  *   mosque page QR and, with sync, the portal line

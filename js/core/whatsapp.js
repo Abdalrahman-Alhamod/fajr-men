@@ -386,3 +386,19 @@ export function parentMessage(kind, { template, studentName = '', mosqueName = '
     'الحلقة': halaqa || 'بدون حلقة',
   }).trim();
 }
+
+/**
+ * A phone number as people in the mosque's country dial it: the configured country code becomes the trunk 0
+ * («+963 944…» → «0944…»). Another country's number keeps its «+». '' when there is none.
+ * @param {string} raw @param {string} countryCode
+ * @returns {string}
+ */
+export function localPhone(raw, countryCode) {
+  const s = cleanPhone(raw || '');
+  if (!s) return '';
+  const cc = normalizeCountryCode(countryCode);
+  const intl = toIntlPhone(raw, countryCode);
+  if (!intl) return s.startsWith('+') ? s : s.replace(/^00/, '+');
+  if (cc && intl.startsWith(cc)) return '0' + intl.slice(cc.length);
+  return s.startsWith('0') && !s.startsWith('00') ? s : '+' + intl;
+}

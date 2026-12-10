@@ -599,6 +599,8 @@ export const PORTAL_BLOCK_MM = 9.5;
 /** Narrowest portal block beside the QR (a landscape back). */
 export const PORTAL_SIDE_MIN_W = 24;
 const BACK_GAP = 1;
+/** Height of the contact line («للتواصل: 0944 …», since 1.10.3) at the bottom of the block. */
+export const PHONE_LINE_MM = 6.5;
 
 /**
  * The boxes (mm) of a card back in any badge size and orientation, inside the bleed-safe margin (`safeMm`): the band
@@ -612,7 +614,8 @@ const BACK_GAP = 1;
  * @returns {{band: Box|null, hole: Box|null, head: Box|null, code: Box|null, label: Box|null, portal: Box|null,
  *   arr: 'stack'|'side'|null}}
  */
-export function backLayout(value, { qr = true, portal = false, punch = true } = {}) {
+export function backLayout(value, { qr = true, portal = false, punch = true, phone = false } = {}) {
+  const blockH = (portal ? PORTAL_BLOCK_MM : 0) + (phone ? PHONE_LINE_MM : 0);
   const L = layoutOf(value);
   const W = L.cardW, H = L.cardH, p = L.safeMm;
   const top = punch ? BADGE_BAND_MM + 0.8 : p;
@@ -625,12 +628,12 @@ export function backLayout(value, { qr = true, portal = false, punch = true } = 
   };
   if (!qr) {
     const { head, body } = frame(BACK_HEADS[0]);
-    const ph = Math.min(body.h, PORTAL_BLOCK_MM + 4);
-    return { band, hole, head, code: null, label: null, portal: portal ? { x: body.x, y: body.y + (body.h - ph) / 2, w: body.w, h: ph } : null, arr: null };
+    const ph = Math.min(body.h, blockH + 4);
+    return { band, hole, head, code: null, label: null, portal: blockH ? { x: body.x, y: body.y + (body.h - ph) / 2, w: body.w, h: ph } : null, arr: null };
   }
   for (const headH of BACK_HEADS) {
     const { head, body } = frame(headH);
-    const both = [stackArr(body, portal), portal ? sideArr(body) : null];
+    const both = [stackArr(body, blockH), blockH ? sideArr(body) : null];
     // a tie goes to the shape of the card: side by side on a landscape one
     const options = (W > H ? both.reverse() : both).filter((o) => o && o.q >= BACK_MIN_QR_MM - 1e-9);
     if (!options.length) continue;
@@ -644,16 +647,16 @@ export function backLayout(value, { qr = true, portal = false, punch = true } = 
     label: { x: body.x, y: body.y + q, w: body.w, h: BACK_LABEL_MM }, portal: null, arr: 'stack' };
 }
 
-/** The QR and its label in the middle of `body`, the portal block (when shown) across its bottom. */
-function stackArr(body, portal) {
-  const ph = portal ? PORTAL_BLOCK_MM + BACK_GAP : 0;
+/** The QR and its label in the middle of `body`, the block (portal line and/or contact line; `blockH` mm) across its bottom. */
+function stackArr(body, blockH) {
+  const ph = blockH ? blockH + BACK_GAP : 0;
   const room = body.h - ph; // for the QR and its label
   const q = Math.min(room - BACK_LABEL_MM, body.w, BACK_MAX_QR_MM);
   const y = body.y + (room - q - BACK_LABEL_MM) / 2;
   return { q, arr: /** @type {const} */ ('stack'), boxes: {
     code: { x: body.x + (body.w - q) / 2, y, w: q, h: q },
     label: { x: body.x, y: y + q, w: body.w, h: BACK_LABEL_MM },
-    portal: portal ? { x: body.x, y: body.y + body.h - PORTAL_BLOCK_MM, w: body.w, h: PORTAL_BLOCK_MM } : null,
+    portal: blockH ? { x: body.x, y: body.y + body.h - blockH, w: body.w, h: blockH } : null,
   } };
 }
 
