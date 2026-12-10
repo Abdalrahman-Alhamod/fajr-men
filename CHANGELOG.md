@@ -9,6 +9,13 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.4] — 2026-12-10
+
+### Changed
+- **The card back is the 1.5 design again** (before the parent QR): the navy header with the mosque's logo and name,
+  «تواصلوا معنا», one large QR (up to 40 mm) labelled «صفحة المسجد» in place of the four contact codes, and the navy
+  «للتواصل» bar with the number as dialled at home (no country code).
+
 ## [1.10.3] — 2026-12-10
 
 ### Changed

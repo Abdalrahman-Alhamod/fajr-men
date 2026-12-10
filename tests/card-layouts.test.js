@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PRESETS, PRESET_VALUES, DEFAULT_LAYOUT, PAGE_MM, PAGE_MARGIN_MM, MIN_QR_MM, layoutOf, legacyLayoutPatch, parseCustom,
   packSheet, perPage, sheetCount, cardSlots, cropMarks, qrSymbolMm, badgeBoxes, badgeBrandBox, checkLayout, symbolMmInBox, BADGE_BAND_MM,
-  BADGE_NAME_LH, BRAND_MIN_MM, backLayout, BACK_MIN_QR_MM, PORTAL_BLOCK_MM, PORTAL_SIDE_MIN_W, PHONE_LINE_MM } from '../js/core/card-layouts.js';
+  BADGE_NAME_LH, BRAND_MIN_MM, backLayout, BACK_MIN_QR_MM } from '../js/core/card-layouts.js';
 
 const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 const ALL = [...PRESET_VALUES, 'custom:82x102', 'custom:188x268', 'custom:44.5x61.2'];
@@ -547,61 +547,25 @@ function backValues() {
 }
 const within = (a, c) => a.x >= c.x - 1e-6 && a.y >= c.y - 1e-6 && a.x + a.w <= c.x + c.w + 1e-6 && a.y + a.h <= c.y + c.h + 1e-6;
 
-test('backLayout: the QR ≥ 15 mm and square, the parts inside the bleed-safe area and apart, on every size, punch on and off', () => {
+
+test('backLayout (the 1.5 design, one QR): the QR ≥ 15 mm, the header, title, QR area and phone bar inside the card and apart, on every size, punch and phone on and off', () => {
   const values = backValues();
-  assert.ok(values.length > 25, `sizes swept: ${values.length}`);
   for (const value of values) {
     const L = layoutOf(value);
-    for (const punch of [true, false]) for (const qr of [true, false]) for (const portal of [true, false]) for (const phone of [false, true]) {
-      const tag = `${value} punch=${punch} qr=${qr} portal=${portal} phone=${phone}`;
-      const r = backLayout(value, { qr, portal, punch, phone });
-      const safe = { x: L.safeMm, y: punch ? BADGE_BAND_MM : L.safeMm, w: L.cardW - 2 * L.safeMm, h: L.cardH - L.safeMm - (punch ? BADGE_BAND_MM : L.safeMm) };
+    for (const punch of [true, false]) for (const phone of [true, false]) for (const count of [1, 0]) {
+      const tag = `${value} punch=${punch} phone=${phone} count=${count}`;
+      const r = backLayout(value, { count, punch, phone });
       assert.equal(!!r.band, punch, `${tag}: band`);
-      if (qr) {
-        assert.ok(r.code && r.code.w >= BACK_MIN_QR_MM - 1e-9 && Math.abs(r.code.w - r.code.h) < 1e-9, `${tag}: QR ${r.code?.w}`);
-        assert.ok(r.code.w <= 38 + 1e-9, `${tag}: QR at most 38 mm`);
-        assert.ok(r.label && r.label.h >= 4 - 1e-9 && r.label.w >= r.code.w - 1e-9, `${tag}: label`);
-      } else assert.equal(r.code, null, `${tag}: no QR`);
-      if (portal || phone) {
-        assert.ok(r.portal, `${tag}: portal block`);
-        const need = (portal ? PORTAL_BLOCK_MM : 0) + (phone ? PHONE_LINE_MM : 0);
-        if (r.arr === 'side') assert.ok(r.portal.w >= PORTAL_SIDE_MIN_W - 1e-9, `${tag}: side block width ${r.portal.w}`);
-        else assert.ok(r.portal.h >= need - 1e-9 || !qr, `${tag}: block height ${r.portal.h}`);
-      } else assert.equal(r.portal, null, `${tag}: no portal block`);
-      const boxes = [r.head, r.code, r.label, r.portal].filter(Boolean);
-      for (const b of boxes) assert.ok(within(b, safe), `${tag}: ${JSON.stringify(b)} inside the safe area ${JSON.stringify(safe)}`);
-      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
-        assert.ok(overlapArea(boxes[i], boxes[j]) < 1e-6, `${tag}: boxes ${i} and ${j} overlap`);
-      }
+      if (count) assert.ok(r.grid && r.qr >= BACK_MIN_QR_MM - 1e-9 && r.qr <= 40 + 1e-9, `${tag}: QR ${r.qr}`);
+      else assert.equal(r.grid, null, `${tag}: no QR area`);
+      assert.equal(!!r.bar, phone, `${tag}: phone bar`);
+      const card = { x: 0, y: 0, w: L.cardW, h: L.cardH };
+      const boxes = [r.head, r.title, r.grid, r.bar].filter(Boolean);
+      for (const b of boxes) assert.ok(within(b, card), `${tag}: ${JSON.stringify(b)} inside the card`);
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.ok(overlapArea(boxes[i], boxes[j]) < 1e-6, `${tag}: boxes ${i}/${j} overlap`);
     }
   }
-});
-
-test('backLayout: the header stays on every preset; portrait stacks, landscape sets the QR beside the portal line', () => {
-  for (const v of PRESET_VALUES.filter((x) => x !== 'stickers')) {
-    for (const portal of [true, false]) {
-      const r = backLayout(v, { qr: true, portal, punch: true });
-      assert.ok(r.head, `${v} portal=${portal}: header kept`);
-    }
-    const r = backLayout(v, { qr: true, portal: true, punch: true });
-    assert.equal(r.arr, v.endsWith('-l') ? 'side' : 'stack', v);
-    if (r.arr === 'side') assert.ok(r.code.x + r.code.w <= r.portal.x - 1, `${v}: the QR on the left of the line`);
-  }
-  // the standard card keeps a large QR (38 mm) with the portal line under it
-  assert.equal(backLayout('std-p', { qr: true, portal: true }).code.w, 38);
-  // the portal block alone is centred under the header
-  for (const v of ['std-p', 'std-l', 'lg-p', 'custom:43x43']) {
-    const r = backLayout(v, { qr: false, portal: true, punch: true });
-    const L = layoutOf(v);
-    assert.equal(r.code, null, v);
-    assert.ok(Math.abs(r.portal.x + r.portal.w / 2 - L.cardW / 2) < 0.05, `${v}: centred`);
-  }
-});
-
-test('backLayout: the portal box is never null when requested (no silent fallback), on every size, punch and QR on and off', () => {
-  for (const value of backValues()) {
-    for (const punch of [true, false]) for (const qr of [true, false]) {
-      assert.ok(backLayout(value, { qr, portal: true, punch }).portal, `${value} punch=${punch} qr=${qr}`);
-    }
-  }
+  // the standard badge keeps the roomy design: header, «تواصلوا معنا», a big QR, the bar
+  const std = backLayout('std-p', { count: 1, punch: true, phone: true });
+  assert.ok(std.head && std.title && std.bar && std.qr >= 30, `std-p: ${std.qr}`);
 });

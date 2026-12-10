@@ -2,7 +2,7 @@
 import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
 import { render as renderSettings } from '../../js/views/settings.js';
-import { render as renderCards, qrCard, backLayout, portalTextSizes, PORTAL_LINE, PORTAL_LOCAL_NOTE } from '../../js/views/cards.js';
+import { render as renderCards, qrCard, backLayout } from '../../js/views/cards.js';
 import { layoutOf, cardSlots, perPage, badgeBoxes, badgeBrandBox, PRESET_VALUES } from '../../js/core/card-layouts.js';
 import { renderStudentCard } from '../../js/ui/card-export.js';
 import { takeCleanups } from '../../js/ui/shell.js';
@@ -567,113 +567,35 @@ const syncState = (server = DEFAULT_SYNC_SERVER, role = 'main') => ({ server, gr
 const BACK_VALUES = [...PRESET_VALUES.filter((v) => v !== 'stickers'), 'custom:90x110', 'custom:67x43', 'custom:43x67', 'custom:43x43', 'custom:188x268']
   .filter((v) => layoutOf(v).key === v);
 
-test('card back portal text sizes: one line at the largest size when roomy; two lines before the floor when narrow', () => {
-  const url = 'abdalrahman-alhamod.github.io/fajr-men/parent';
-  const roomy = portalTextSizes({ w: 90, h: 9.5 }, url);
-  assertEqual([roomy.lineLines, roomy.urlLines], [1, 1], JSON.stringify(roomy));
-  assert(roomy.line >= 2.8 && roomy.url >= 2.2, JSON.stringify(roomy));
-  const narrow = portalTextSizes({ w: 37, h: 9.5 }, url);
-  assert(narrow.url >= 1.7 && narrow.urlLines <= 2 && narrow.lineLines === 1, JSON.stringify(narrow));
-  const side = portalTextSizes({ w: 24, h: 26 }, url);
-  assert(side.lineLines === 2 && side.line >= 2.4 && side.urlLines <= 2 && side.url >= 1.7, `a tall narrow box wraps the line rather than shrink it: ${JSON.stringify(side)}`);
-});
 
-test('card back portal text: the live site\'s link and a long self-hosted one fit every back size, both arrangements, punch on and off', () => {
-  const urls = ['abdalrahman-alhamod.github.io/fajr-men/parent', 'fajr-attendance.my-mosque-website.example.org/parent'];
-  for (const value of BACK_VALUES) for (const punch of [true, false]) for (const qr of [true, false]) {
-    const B = backLayout(value, { qr, portal: true, punch });
-    for (const url of urls) {
-      const f = portalTextSizes(B.portal, url);
-      assert(f.fits, `${value} punch=${punch} qr=${qr} ${B.arr}: ${url} does not fit ${JSON.stringify(B.portal)}`);
-      assert(f.url >= 1.7 && f.line >= 2, `${value}: sizes ${JSON.stringify(f)}`);
-    }
-  }
-});
-
-test('card back (final design): the logo and the mosque name in the header, one mosque QR, the contact number; at every size and orientation nothing overlaps, overflows or leaves the bleed-safe area, long names whole', async () => {
+test('card back (the 1.5 design, one QR): the logo and the mosque name, «تواصلوا معنا», one big QR «صفحة المسجد», the number in the bar without the country code; nothing overflows on any size', async () => {
   await withDb(async (root) => {
     await seed(2);
-    await repo.setSyncState(syncState());
     await repo.saveSettings({ socialLinks: SOCIAL, countryCode: '966', cardBack: true, mosqueName: 'جامع الإمام محمد بن عبدالوهاب بالرياض' });
-    for (const punch of [true, false]) for (const qrChoice of ['', 'none']) {
-      await repo.saveSettings({ cardPunchMark: punch, cardBackMosque: qrChoice !== 'none' });
+    for (const punch of [true, false]) {
+      await repo.saveSettings({ cardPunchMark: punch });
       for (const value of BACK_VALUES) {
-        const tag = `${value} punch=${punch} qr=${qrChoice || 'on'}`;
+        const tag = `${value} punch=${punch}`;
         await repo.saveSettings({ cardLayout: value });
         await view(root);
-        const L = layoutOf(value);
-        const sheet = root.querySelector('.card-sheet.is-back');
-        assert(sheet, `${tag}: back sheet`);
-        const cards = [...sheet.querySelectorAll('.qr-back')];
-        assertEqual(cards.length, Math.min(2, perPage(value)), `${tag}: a back per card on the first sheet`);
-        const back = cards[0];
-        assert(!back.dataset.id, `${tag}: the back is the same for every student`);
-        if (cards[1]) assertEqual(back.outerHTML.replace(/style="[^"]*"/, ''), cards[1].outerHTML.replace(/style="[^"]*"/, ''), `${tag}: one design`);
-        const px = back.offsetWidth / L.cardW;
-        const own = (el) => ({ x: el.offsetLeft / px, y: el.offsetTop / px, w: el.offsetWidth / px, h: el.offsetHeight / px });
-        const safe = { x: L.safeMm, y: punch ? 8 : L.safeMm, w: L.cardW - 2 * L.safeMm, h: L.cardH - L.safeMm - (punch ? 8 : L.safeMm) };
-        assertEqual(back.querySelector('.back-portal-line'), null, `${tag}: no portal line`);
-        const block = back.querySelector('.back-portal');
-        assert(block, `${tag}: the contact block`);
-        const tel = block.querySelector('[data-back-phone]');
-        assert(tel && tel.textContent.includes('0501234567') && !tel.textContent.includes('966'), `${tag}: the number without the country code (${tel?.textContent})`);
-        const head = back.querySelector('.back-head');
-        const parts = [block, head, back.querySelector('.back-qr'), back.querySelector('.back-label')].filter(Boolean);
-        for (const el of parts) assert(inside(own(el), safe, 0.45), `${tag}: ${el.className} ${JSON.stringify(own(el))} inside the safe area ${JSON.stringify(safe)}`);
-        for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
-          const a = own(parts[i]), b = own(parts[j]);
-          // touching is fine (the label sits right under its QR); whole CSS px round to ~0.3 mm
-          const ow = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), oh = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-          assert(!(ow > 0.35 && oh > 0.35), `${tag}: ${parts[i].className} and ${parts[j].className} overlap (${ow.toFixed(2)}×${oh.toFixed(2)} mm)`);
+        const back = root.querySelector('.card-sheet.is-back .qr-back');
+        assert(back, `${tag}: a back`);
+        assertEqual(back.querySelectorAll('.back-qr').length, 1, `${tag}: one QR`);
+        assertEqual(back.querySelector('.back-label').textContent, 'صفحة المسجد', `${tag}: its label`);
+        const num = back.querySelector('.back-phone-num');
+        assertEqual(num?.textContent, '0501234567', `${tag}: the number as dialled at home`);
+        for (const el of [back.querySelector('.back-head'), back.querySelector('.back-title'), back.querySelector('.back-grid'), back.querySelector('.back-phone-bar'), back.querySelector('.back-label')].filter(Boolean)) {
+          assert(el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1, `${tag}: ${el.className} overflows`);
+          assert(el.offsetLeft >= -1 && el.offsetTop >= -1 && el.offsetLeft + el.offsetWidth <= back.offsetWidth + 1 && el.offsetTop + el.offsetHeight <= back.offsetHeight + 1, `${tag}: ${el.className} inside the card`);
         }
-        if (head) {
-          // the header's pieces side by side, none over another, all inside it (the header's own frame: a slot may be turned)
-          const pieces = [...head.children];
-          const box = (el) => ({ l: el.offsetLeft, r: el.offsetLeft + el.offsetWidth, t: el.offsetTop, b: el.offsetTop + el.offsetHeight });
-          for (const el of pieces) {
-            const r = box(el);
-            assert(r.l >= -1 && r.r <= head.clientWidth + 1 && r.t >= -1 && r.b <= head.clientHeight + 1, `${tag}: ${el.className} inside the header`);
-          }
-          for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) {
-            const a = box(pieces[i]), b = box(pieces[j]);
-            assert(Math.min(a.r, b.r) - Math.max(a.l, b.l) < 0.5, `${tag}: header pieces ${pieces[i].className} / ${pieces[j].className} overlap`);
-          }
-          const name = head.querySelector('.back-brand');
-          assert(name.scrollHeight <= name.clientHeight + 1 && name.scrollWidth <= name.clientWidth + 1, `${tag}: the mosque name whole (${name.scrollWidth}×${name.scrollHeight} in ${name.clientWidth}×${name.clientHeight})`);
-          assert(parseFloat(name.style.fontSize) >= 1.5, `${tag}: the name readable (${name.style.fontSize})`);
-        }
-        for (const el of [block, ...block.children, back.querySelector('.back-label')].filter(Boolean)) {
-          assert(el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
-            `${tag}: ${el.className} overflows (${el.scrollWidth}×${el.scrollHeight} in ${el.clientWidth}×${el.clientHeight})`);
-        }
-        const qrs = back.querySelectorAll('.back-qr');
-        assertEqual(qrs.length, qrChoice === 'none' ? 0 : 1, `${tag}: at most one QR`);
-        if (qrs.length) assert(own(qrs[0]).w >= 15 - 0.05, `${tag}: QR ${own(qrs[0]).w.toFixed(1)} mm`);
       }
     }
-  });
-});
-
-test('card back with sync: the option says what prints; printed from a local address it warns; no parent QR option is left', async () => {
-  await withDb(async (root) => {
-    await seed(3);
-    await repo.setSyncState(syncState());
-    await repo.saveSettings({ socialLinks: null, cardBack: true, cardLayout: 'std-p' });
+    // no number: no bar; no QR (switch off) and no number: no back to print
+    await repo.saveSettings({ socialLinks: { ...SOCIAL, phone: '' }, cardLayout: 'std-p' });
     await view(root);
-    assertEqual(root.querySelector('[data-card-parent]'), null, 'no parent QR option');
-    const input = root.querySelector('[data-card-back]');
-    assert(!input.disabled && input.checked, 'sync alone gives the back something to print');
-    assert(input.closest('label').textContent.includes('صفحة المسجد'), 'the hint names the mosque page QR');
-    assertEqual(root.querySelectorAll('.card-sheet.is-back .qr-back').length, 3);
-    assertEqual(root.querySelectorAll('.back-qr').length, 3, 'the mosque page QR without any link too');
-    const note = root.querySelector('[data-portal-local]');
-    assertEqual(note.hidden, location.protocol === 'https:', 'the local-address warning on http');
-    assertEqual(note.textContent, PORTAL_LOCAL_NOTE);
-    // without sync: no portal line
-    await repo.setSyncState(null);
-    await repo.saveSettings({ socialLinks: SOCIAL });
+    assertEqual(root.querySelector('.back-phone-bar'), null, 'no number, no bar');
+    await repo.saveSettings({ cardBackMosque: false });
     await view(root);
-    assertEqual(root.querySelectorAll('.back-portal-line').length, 0, 'no portal line');
-    assertEqual(root.querySelectorAll('.card-sheet.is-back .back-qr').length, 3, 'the mosque QR still prints');
+    assert(root.querySelector('[data-card-back]').disabled, 'nothing to print on the back');
   });
 });

@@ -586,89 +586,62 @@ export function badgeBrandBox(value, opts = {}) {
   return brandOf(r.b, r.arr, r.t, !!halaqa, brandMinOf(r.L));
 }
 
-// ---------- card back (1.9): one shared design — the mosque brand, at most one QR for the mosque's pages, and with
-// sync the line pointing parents to the portal ----------
+// ---------- card back (as in 1.6–1.8): the mosque brand, «تواصلوا معنا», the mosque page's QR and the phone bar ----------
 
-/** Smallest mosque QR on a back (mm, quiet zone included), as the contact codes had before 1.9. */
+const BACK_TEXT_MM = 4; // the label under each QR
+/** Smallest QR on a back (mm, quiet zone included). */
 export const BACK_MIN_QR_MM = 15;
-const BACK_MAX_QR_MM = 38;
-const BACK_LABEL_MM = 4; // the link's name under its QR
-const BACK_HEADS = [9, 7, 0]; // the brand header, roomiest first; it goes only when nothing else fits (smallest sizes)
-/** Height of the portal block under the QR: «تابع حضور ابنك: بوابة الأهل» and the portal's short link (≤ 2 lines). */
-export const PORTAL_BLOCK_MM = 9.5;
-/** Narrowest portal block beside the QR (a landscape back). */
-export const PORTAL_SIDE_MIN_W = 24;
-const BACK_GAP = 1;
-/** Height of the contact line («للتواصل: 0944 …», since 1.10.3) at the bottom of the block. */
-export const PHONE_LINE_MM = 6.5;
+const BACK_TITLE_MM = 4.5; // «تواصلوا معنا» with its margins
+// From the roomiest back to the most compact: header height, title shown, phone bar height.
+const BACK_STEPS = [{ head: 9, title: true, bar: 7.5 }, { head: 9, title: false, bar: 7.5 }, { head: 7, title: false, bar: 6 }];
 
 /**
- * The boxes (mm) of a card back in any badge size and orientation, inside the bleed-safe margin (`safeMm`): the band
- * and its punch-hole guide (punch on only), the brand header (logo + mosque name), the mosque's QR (`qr`) with its
- * label under it, and the portal block (`portal`, sync on). The QR is the largest that fits, between 15 and 32 mm:
- * `stack` puts the QR and its label in the middle and the portal block across the bottom; `side` (wide bodies) puts
- * the portal block on the right (the reading start) and the QR on the left. The roomier arrangement wins; the header
- * shrinks, then goes, only when the QR would be under 15 mm. Without a QR the portal block is centred in the body.
- * @param {string} value layout value
- * @param {{qr?: boolean, portal?: boolean, punch?: boolean}} [opts]
- * @returns {{band: Box|null, hole: Box|null, head: Box|null, code: Box|null, label: Box|null, portal: Box|null,
- *   arr: 'stack'|'side'|null}}
+ * Best grid for `n` QR codes in a w×h mm area: the column count giving the largest QR.
+ * @param {number} n @param {number} w @param {number} h @param {number} maxQr
+ * @returns {{cols: number, qr: number}}
  */
-export function backLayout(value, { qr = true, portal = false, punch = true, phone = false } = {}) {
-  const blockH = (portal ? PORTAL_BLOCK_MM : 0) + (phone ? PHONE_LINE_MM : 0);
+export function backGrid(n, w, h, maxQr) {
+  let best = { cols: 1, qr: 0 };
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const qr = Math.min(w / cols - 2, h / rows - BACK_TEXT_MM - 1.5, maxQr);
+    if (qr > best.qr + 0.01) best = { cols, qr };
+  }
+  return best;
+}
+
+/**
+ * The boxes (mm) of a card back in any badge size and orientation (the 1.6–1.8 design): the band (punch on only),
+ * the brand header, the title «تواصلوا معنا», the grid of `count` QR codes (since 1.10.4 one: the mosque page, up to
+ * 40 mm) and the phone bar (`phone`). The QR stays at least 15 mm: the title goes first, then the header and bar get
+ * smaller; as a last resort on the smallest cards the header goes too.
+ * @param {string} value layout value
+ * @param {{count?: number, punch?: boolean, phone?: boolean}} [opts]
+ * @returns {{band: Box|null, hole: Box|null, head: Box|null, title: Box|null, grid: Box|null, bar: Box|null,
+ *   cols: number, qr: number, count: number}}
+ */
+export function backLayout(value, { count = 1, punch = true, phone = false } = {}) {
   const L = layoutOf(value);
   const W = L.cardW, H = L.cardH, p = L.safeMm;
   const top = punch ? BADGE_BAND_MM + 0.8 : p;
-  const bottom = H - p;
-  const band = punch ? { x: 0, y: 0, w: W, h: BADGE_BAND_MM } : null;
-  const hole = punch ? { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 } : null; // the front's punch-hole guide (badgeBoxes)
-  const frame = (head) => {
-    const y = top + head + (head ? BACK_GAP : 0);
-    return { head: head ? { x: p, y: top, w: W - 2 * p, h: head } : null, body: { x: p, y, w: W - 2 * p, h: bottom - y } };
+  const build = (n, { head, title, bar }) => {
+    const headBox = head ? { x: p, y: top, w: W - 2 * p, h: head } : null;
+    const barBox = phone ? { x: p, y: H - p - bar, w: W - 2 * p, h: bar } : null;
+    const titleBox = title ? { x: p, y: top + head + 0.6, w: W - 2 * p, h: BACK_TITLE_MM - 0.6 } : null;
+    const gy = top + head + (title ? BACK_TITLE_MM : head ? 1 : 0);
+    const grid = n ? { x: p, y: gy, w: W - 2 * p, h: (barBox ? barBox.y - 0.8 : H - p) - gy } : null;
+    const g = n ? backGrid(n, grid.w, grid.h, n === 1 ? 40 : 32) : { cols: 1, qr: 0 };
+    return { head: headBox, title: n ? titleBox : null, grid, bar: barBox, cols: g.cols, qr: g.qr, count: n };
   };
-  if (!qr) {
-    const { head, body } = frame(BACK_HEADS[0]);
-    const ph = Math.min(body.h, blockH + 4);
-    return { band, hole, head, code: null, label: null, portal: blockH ? { x: body.x, y: body.y + (body.h - ph) / 2, w: body.w, h: ph } : null, arr: null };
+  let r = null;
+  if (count < 1) r = build(0, BACK_STEPS[0]);
+  for (let n = count; n >= 1 && !r; n--) {
+    for (const step of n === count ? BACK_STEPS : BACK_STEPS.slice(-1)) {
+      const c = build(n, step);
+      if (c.qr >= BACK_MIN_QR_MM - 1e-9) { r = c; break; }
+    }
   }
-  for (const headH of BACK_HEADS) {
-    const { head, body } = frame(headH);
-    const both = [stackArr(body, blockH), blockH ? sideArr(body) : null];
-    // a tie goes to the shape of the card: side by side on a landscape one
-    const options = (W > H ? both.reverse() : both).filter((o) => o && o.q >= BACK_MIN_QR_MM - 1e-9);
-    if (!options.length) continue;
-    const best = options.reduce((a, o) => (o.q > a.q + 0.01 ? o : a));
-    return { band, hole, head, ...best.boxes, arr: best.arr };
-  }
-  // Unreachable for an accepted size (tests sweep them): the QR at its minimum under the band.
-  const { body } = frame(0);
-  const q = BACK_MIN_QR_MM;
-  return { band, hole, head: null, code: { x: body.x + (body.w - q) / 2, y: body.y, w: q, h: q },
-    label: { x: body.x, y: body.y + q, w: body.w, h: BACK_LABEL_MM }, portal: null, arr: 'stack' };
-}
-
-/** The QR and its label in the middle of `body`, the block (portal line and/or contact line; `blockH` mm) across its bottom. */
-function stackArr(body, blockH) {
-  const ph = blockH ? blockH + BACK_GAP : 0;
-  const room = body.h - ph; // for the QR and its label
-  const q = Math.min(room - BACK_LABEL_MM, body.w, BACK_MAX_QR_MM);
-  const y = body.y + (room - q - BACK_LABEL_MM) / 2;
-  return { q, arr: /** @type {const} */ ('stack'), boxes: {
-    code: { x: body.x + (body.w - q) / 2, y, w: q, h: q },
-    label: { x: body.x, y: y + q, w: body.w, h: BACK_LABEL_MM },
-    portal: blockH ? { x: body.x, y: body.y + body.h - blockH, w: body.w, h: blockH } : null,
-  } };
-}
-
-/** The portal block on the right of `body` (RTL: read first), the QR and its label on the left. */
-function sideArr(body) {
-  const q = Math.min(body.h - BACK_LABEL_MM, body.w - PORTAL_SIDE_MIN_W - 2 * BACK_GAP, BACK_MAX_QR_MM);
-  const col = Math.max(q, 0);
-  const y = body.y + (body.h - col - BACK_LABEL_MM) / 2;
-  const tx = body.x + col + 2 * BACK_GAP;
-  return { q, arr: /** @type {const} */ ('side'), boxes: {
-    code: { x: body.x, y, w: col, h: col },
-    label: { x: body.x, y: y + col, w: col, h: BACK_LABEL_MM },
-    portal: { x: tx, y: body.y, w: body.x + body.w - tx, h: body.h },
-  } };
+  r ||= build(1, { head: 0, title: false, bar: 6 });
+  const hole = { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 }; // the front's punch-hole guide (badgeBoxes)
+  return { band: punch ? { x: 0, y: 0, w: W, h: BADGE_BAND_MM } : null, hole: punch ? hole : null, ...r };
 }

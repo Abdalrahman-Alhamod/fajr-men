@@ -1,6 +1,6 @@
 {
   "name": "fajr-attendance",
-  "version": "1.10.3",
+  "version": "1.10.4",
   "license": "MIT",
   "description": "رجال الفجر — offline Arabic PWA for recording Fajr prayer attendance with QR cards",
   "private": true,
