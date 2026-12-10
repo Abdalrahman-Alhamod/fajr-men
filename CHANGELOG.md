@@ -9,6 +9,33 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.9.0] — 2026-12-10
+
+### Added
+- **بوابة الأهل (the parent portal)** at `parent/`, one link for every parent:
+  https://abdalrahman-alhamod.github.io/fajr-men/parent/. A parent taps «إضافة ابن» and scans the child's card
+  (the same front the door scanner reads) with the camera, or picks a photo of it; one phone follows several children,
+  each with this month at a glance, and opens the 1.6 page (two months, calendar, honor board). It installs on its own
+  («بوابة الأهل», its own icon and service worker) and works offline with the last copy. «إزالة» forgets a child.
+- **Settings → المزامنة → «بوابة الأهل»** on every role: «مشاركة الرابط» (the share sheet, or WhatsApp with a ready
+  message), «نسخ الرابط» and «عرض الرمز» (a large QR for a poster or a parents' meeting). A self-hosted server's link
+  carries it. If another group already holds the page of some cards, it says how many and what to do.
+- **Settings → الصور والبطاقات → «الرابط على ظهر البطاقة»**: which mosque link the card back prints, or «بلا رمز».
+
+### Changed
+- **One card back for everyone** again: the logo and the mosque name, at most one QR (the chosen mosque link) with
+  its label, and with sync «تابع حضور ابنك: بوابة الأهل» with the portal's short address. Every part stays inside the
+  card at every size and orientation, punch hole on or off. The per-student parent QR and its switch are gone: the
+  card's own front now opens the child's page in the portal.
+- A child's page is now keyed from the card text (id and name), so a rename gives a new page; reprint the card.
+- The door scanner says «هذا رابط بوابة الأهل، وليس بطاقة طالب» for the portal's link and records nothing.
+- `parent.html` (the 1.6 page) now opens the portal.
+- Privacy: how the portal is open by design, what `#s=` carries, and how to stop a page.
+
+### Removed
+- The parent QR on the card back («رمز ولي الأمر على ظهر البطاقة») and the per-student back links. Cards printed with
+  1.6–1.8 backs still work at the door; their back QR now opens the portal, where the parent adds the child by scanning the card's front.
+
 ## [1.8.1] — 2026-12-10
 
 ### Fixed
