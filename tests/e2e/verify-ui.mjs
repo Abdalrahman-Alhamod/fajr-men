@@ -96,7 +96,7 @@ import { devtoolsPage, DEVTOOLS_PORT_FLAG } from '../devtools.mjs';
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir(), 'verify-ui-'));
 mkdirSync(outDir, { recursive: true });
-const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,setup,matrix,backdate,pages,import,roles,parent').split(',').map((s) => s.trim()));
+const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,setup,matrix,backdate,pages,import,tools,roles,parent').split(',').map((s) => s.trim()));
 const CHROME = process.env.CHROME_BIN || 'chromium';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -604,6 +604,10 @@ async function nextDownload(b, seen, ms = 30000) {
   return null;
 }
 
+// The print options sit in «خيارات الطباعة» (closed once cards were printed on this device): open it as a user would.
+async function openCardsOptions(b) {
+  await b.evaluate(`(() => { const d = document.querySelector('#view details.cards-options-box'); if (d) d.open = true; return true; })()`);
+}
 async function cardsReady(b) {
   await b.waitFor(`!!document.querySelector('#view .cards-toolbar') && !document.querySelector('#view .card-sheets[aria-busy="true"]')`, 60000);
   await b.evaluate('document.fonts.ready.then(() => true)');
@@ -718,6 +722,7 @@ async function qrPicker(dir) {
         await b.hash('#/students');
         await b.hash('#/cards');
         await cardsReady(b);
+        await openCardsOptions(b);
         const shot = async (state) => {
           await b.evaluate(`document.querySelector('#view .cards-layout').scrollIntoView({ block: 'start' }), scrollBy(0, -80), true`);
           await sleep(250);
@@ -3221,6 +3226,110 @@ async function createGroup(A, serverUrl) {
   return main;
 }
 
+/**
+ * 1.8.0: the students «أدوات» menu (closed, open, Escape), the cards «خيارات الطباعة» box (open on first use, one
+ * line after a print) with the «جديدة» chip and its screen, and the settings order (daily preferences first, the
+ * danger card last in البيانات). At 390 and 1280 px, light and dark; a11y and overflow audits on each state.
+ */
+async function phaseTools() {
+  const dir = join(outDir, 'tools');
+  mkdirSync(dir, { recursive: true });
+  const confs = [
+    { name: '390-light', w: 390, h: 844, dark: false },
+    { name: '390-dark', w: 390, h: 844, dark: true },
+    { name: '1280-light', w: 1280, h: 800, dark: false },
+    { name: '1280-dark', w: 1280, h: 800, dark: true },
+  ];
+  for (const conf of confs) {
+    const b = await launch();
+    const tag = `tools ${conf.name}`;
+    const audit = async (what) => {
+      const p = a11yProblems(await b.evaluate(A11Y_AUDIT));
+      check(`a11y ${tag} ${what}`, !p.length, p.join('; '));
+      const a = await b.evaluate(AUDIT);
+      check(`${tag} ${what}: no overflow and no Latin digits`, a.overflow <= 1 && !a.latin.length, `overflow ${a.overflow}; ${JSON.stringify(a.latin.slice(0, 5))}`);
+    };
+    try {
+      await b.viewport(conf.w, conf.h, { dark: conf.dark });
+      await b.goto(SEED_ROUTE('#/students'));
+      await b.settled();
+      // ---- the «أدوات» menu ----
+      const closed = await b.evaluate(`(() => { const d = document.querySelector('#view details.students-tools'); const s = d?.querySelector('summary');
+        return { there: !!d, open: !!d?.open, label: s?.textContent.trim(), popup: s?.hasAttribute('aria-haspopup'), oldIcon: !!document.querySelector('#view .cards-link') }; })()`);
+      check(`${tag}: «أدوات» is a closed menu without aria-haspopup, the old cards icon is gone`, closed.there && !closed.open && closed.label === 'أدوات' && !closed.popup && !closed.oldIcon, JSON.stringify(closed));
+      await b.screenshot(join(dir, `${conf.name}-students-closed.png`));
+      await audit('students, menu closed');
+      await b.click('#view details.students-tools summary');
+      await sleep(250);
+      const open = await b.evaluate(`(() => { const d = document.querySelector('#view details.students-tools'); const r = d.querySelector('.students-tools-panel').getBoundingClientRect();
+        return { open: d.open, items: [...d.querySelectorAll('[data-action], select[data-sort]')].map((e) => e.dataset.action || 'sort').join(','),
+          inside: r.left >= 0 && r.right <= innerWidth && r.height > 0, small: [...d.querySelectorAll('.tools-item')].filter((e) => e.getBoundingClientRect().height < 44).length }; })()`);
+      check(`${tag}: the open menu lists print, print-new, quick photos, import and sort inside the screen, every item ≥ 44 px`,
+        open.open && open.items === 'print-cards,print-new,quick-photos,import,sort' && open.inside && open.small === 0, JSON.stringify(open));
+      await b.screenshot(join(dir, `${conf.name}-tools-open.png`));
+      await audit('students, menu open');
+      await b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`);
+      check(`${tag}: Escape closes the menu and focus returns to «أدوات»`, await b.evaluate(`!document.querySelector('#view details.students-tools').open && document.activeElement === document.querySelector('#view details.students-tools summary')`));
+
+      // ---- the cards options box and the «جديدة» chip ----
+      await b.hash('#/cards');
+      await cardsReady(b);
+      const first = await b.evaluate(`({ open: document.querySelector('#view details.cards-options-box')?.open, chip: document.querySelector('#view [data-new-filter]')?.textContent })`);
+      check(`${tag}: no cards printed yet: the options box is open`, first.open === true, JSON.stringify(first));
+      await b.screenshot(join(dir, `${conf.name}-cards-first.png`));
+      await b.evaluate(saveSettingsJs({ cardsPrintedAt: Date.now() }));
+      await sleep(30);
+      await b.evaluate(`import('/js/data/repo.js').then((m) => m.createStudent({ name: 'طالب جديد للبطاقات' })).then(() => true)`);
+      await b.hash('#/students');
+      await b.hash('#/cards');
+      await cardsReady(b);
+      const after = await b.evaluate(`(() => { const d = document.querySelector('#view details.cards-options-box');
+        return { open: d.open, summary: d.querySelector('summary').textContent.trim(), chip: document.querySelector('#view [data-new-filter]').textContent,
+          inBox: ['[data-size]', '[data-card-punch]', '[data-card-back]', '[data-cuts]'].every((q) => !!d.querySelector(q)),
+          outside: !!document.querySelector('#view [data-new-filter]') && !d.contains(document.querySelector('#view [data-new-filter]')) }; })()`);
+      check(`${tag}: after a print the options box is one line «خيارات الطباعة: …»; the «جديدة» chip stays outside it with a count`,
+        !after.open && /^خيارات الطباعة: /.test(after.summary) && after.chip === 'الجديدة منذ آخر طباعة (١)' && after.inBox && after.outside, JSON.stringify(after));
+      await b.screenshot(join(dir, `${conf.name}-cards-closed.png`));
+      await audit('cards, options closed');
+      await b.click('#view details.cards-options-box summary');
+      await sleep(250);
+      await b.screenshot(join(dir, `${conf.name}-cards-options-open.png`));
+      await audit('cards, options open');
+      await b.hash('#/cards?new=1');
+      await cardsReady(b);
+      const onlyNew = await b.evaluate(`({ n: document.querySelectorAll('#view .card-sheet:not(.is-back) .qr-card').length, title: document.querySelector('#view .cards-title').textContent,
+        pressed: document.querySelector('#view [data-new-filter]').getAttribute('aria-pressed') })`);
+      check(`${tag}: ?new=1 prints only the new student, the chip is pressed`, onlyNew.n === 1 && onlyNew.pressed === 'true' && onlyNew.title === 'البطاقات الجديدة منذ آخر طباعة', JSON.stringify(onlyNew));
+      await b.screenshot(join(dir, `${conf.name}-cards-new.png`));
+      await audit('cards, only the new');
+
+      // ---- the settings order ----
+      await b.hash('#/settings');
+      await b.settled();
+      const order = await b.evaluate(`(() => { const q = (x) => document.querySelector('#view ' + x);
+        const rows = q('.setting-rows'); const name = q('input[type="text"]');
+        return { rowsBeforeName: !!rows && !!name && !!(rows.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING), theme: !!q('[role="radiogroup"], .segmented') }; })()`);
+      check(`${tag}: settings «عام»: theme, sound and vibration come before the mosque name`, order.rowsBeforeName && order.theme, JSON.stringify(order));
+      await b.screenshot(join(dir, `${conf.name}-settings-general.png`));
+      await b.hash('#/settings?tab=data');
+      await b.settled();
+      const danger = await b.evaluate(`(() => { const slot = document.querySelector('#view [data-danger-slot]');
+        return { last: !!slot && slot.parentElement.lastElementChild === slot && !!slot.querySelector('[data-danger-card]'), title: slot?.querySelector('.card-title')?.textContent.trim(),
+          reset: !!slot?.querySelector('[data-act="reset"]'), elsewhere: [...document.querySelectorAll('#view [data-act="reset"]')].length }; })()`);
+      check(`${tag}: «منطقة الخطر» (the reset alone) is the last card of «البيانات»`, danger.last && danger.title === 'منطقة الخطر' && danger.reset && danger.elsewhere === 1, JSON.stringify(danger));
+      await b.evaluate(`window.scrollTo(0, document.body.scrollHeight); true`);
+      await sleep(250);
+      await b.screenshot(join(dir, `${conf.name}-settings-data-danger.png`));
+      await audit('settings, data');
+      check(`${tag}: no page JS errors`, !b.errors.length, b.errors.join(' | '));
+    } catch (err) {
+      check(`${tag}: completed without exception`, false, String(err?.stack || err));
+      await b.screenshot(join(dir, `zz-failure-${conf.name}.png`)).catch(() => {});
+    } finally { await b.close(); }
+  }
+  console.log(`tools: screenshots in ${dir}`);
+}
+
 async function phaseRoles() {
   const dir = join(outDir, 'roles');
   mkdirSync(dir, { recursive: true });
@@ -3393,6 +3502,7 @@ async function phaseParent() {
     await A.hash('#/students');
     await A.hash('#/cards');
     await cardsReady(A);
+    await openCardsOptions(A);
     const sw = await A.evaluate(`(() => { const el = document.querySelector('#view [data-card-parent]');
       const row = el?.closest('label, .option-row, .field') || el; return { shown: !!el && !!row && row.offsetParent !== null && !row.closest('[hidden]'), on: !!el && (el.checked ?? el.getAttribute('aria-checked') === 'true') }; })()`);
     const backs = await A.evaluate(`(() => { const all = [...document.querySelectorAll('#view .card-sheet.is-back .qr-back')];
@@ -3529,6 +3639,7 @@ try {
   if (only.has('backdate')) await phaseBackdate();
   if (only.has('pages')) await phasePages();
   if (only.has('import')) await phaseImport();
+  if (only.has('tools')) await phaseTools();
   if (only.has('roles')) await phaseRoles();
   if (only.has('parent')) await phaseParent();
 } catch (err) {

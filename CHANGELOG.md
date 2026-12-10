@@ -9,6 +9,30 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.8.0] — 2026-12-10
+
+### Added
+- **«أدوات» on the students list:** one menu holds what is used now and then: «طباعة البطاقات», «طباعة الجديدة (ن)»,
+  «إضافة الصور بسرعة (ن)», «استيراد من Excel» and the sort. A «ماسح» phone gets print and sort only. It closes on Escape,
+  on a tap outside and when focus leaves it.
+- **Print only what changed.** The cards screen has «الجديدة منذ آخر طباعة (ن)»: students added, or whose photo changed,
+  since the last print (a name or halaqa edit alone does not count). The phone remembers when you last printed or saved
+  the cards as ZIP; a cancelled ZIP, an empty print and a half-drawn preview are not counted, and printing one student
+  or one halaqa leaves the other new students new. «تم» in «تجهيز البرنامج» empties «الجديدة» too. A phone that has not
+  printed yet (new, or upgraded) shows every student as new until the first print, ZIP or «تم».
+- **«طباعة بطاقته»** after adding a student, next to the existing «طباعة بطاقاتهم» after an import: they stay until used or
+  until you leave the page, and open only those cards. The end of «إضافة الصور بسرعة» prints only the students
+  photographed in that session.
+- **«خيارات الطباعة»:** size, orientation, crop marks, back side and the other set-once options sit in one box: open
+  until the first print on this phone, then one summary line.
+
+### Changed
+- **Settings, daily first:** the theme, sound and vibration come before the mosque name and logo; the reset is alone in
+  «منطقة الخطر», last in «البيانات» (not shown on «مشرف» and «ماسح» phones). A «ماسح» phone opens «عام» on its role and a
+  «المزامنة» link.
+- The cards link keeps the chosen halaqa and the selection in the address; «إلغاء الاختيار» clears it, and an expired
+  long selection says so («لم يعد هذا الاختيار محفوظاً»).
+
 ## [1.7.0] — 2026-12-10
 
 ### Added
