@@ -22,20 +22,23 @@ export function photosDeclined(photoDisplay) {
 
 /**
  * Which setup items are done.
- * @param {{settings: object, students: Array<{photo?: unknown}>, syncOn?: boolean, standalone?: boolean}} input
+ * @param {{settings: object, students: Array<{photo?: unknown}>, syncOn?: boolean, standalone?: boolean, hasAttendance?: boolean}} input
  * @returns {{name: boolean, students: boolean, photos: boolean, declined: boolean, missing: number, cards: boolean,
  *   sync: boolean, install: boolean, done: number, total: number}}
  */
-export function setupStatus({ settings = {}, students = [], syncOn = false, standalone = false }) {
+export function setupStatus({ settings = {}, students = [], syncOn = false, standalone = false, hasAttendance = false }) {
   const missing = students.filter((s) => !(s.photo instanceof Blob)).length;
   const declined = photosDeclined(settings.photoDisplay);
   const out = {
     name: typeof settings.mosqueName === 'string' && settings.mosqueName.trim() !== '',
     students: students.length > 0,
-    photos: declined || (students.length > 0 && missing === 0),
+    // Done once photos are off, or at least one student has a photo (not every student).
+    photos: declined || students.length > missing,
     declined,
     missing,
-    cards: Number.isFinite(settings.cardsPrintedAt),
+    // «تم» was pressed, or attendance exists (an upgraded device or a member phone never pressed it). `cardsPrintedAt`
+    // itself is never written for this: it stays the «new since the last print» anchor.
+    cards: Number.isFinite(settings.cardsPrintedAt) || !!hasAttendance,
     sync: !!syncOn,
     install: !!standalone,
   };

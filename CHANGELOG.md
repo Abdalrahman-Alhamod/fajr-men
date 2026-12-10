@@ -16,7 +16,8 @@ All notable changes to «رجال الفجر» are documented here. The format f
   dawn: «اسم المسجد وشعاره», «الطلاب», «صور الطلاب», «طباعة البطاقات», and the optional «أجهزة أخرى» and «تثبيت التطبيق».
   Each step ticks itself when it is done, wherever you did it, and has a button to the screen that does it. The top
   shows the progress, e.g. «٢ من ٤», and «البرنامج جاهز» when the four main steps are done. «ابدأ المسح» goes to the scan
-  screen; «إخفاء قائمة التجهيز» makes the app open on the scan screen from now on.
+  screen; «إخفاء قائمة التجهيز» makes the app open on the scan screen on this phone from now on (the choice is not synced).
+- «صور الطلاب» counts as done once photos are hidden or at least one student has a photo (not every student), and «طباعة البطاقات» once «تم» is pressed or any attendance exists, so phones upgraded from 1.6 and «مشرف» phones do not show the setup as unfinished.
 - Type the mosque name right on the setup screen.
 - **«لن نستخدم الصور»** for mosques that do not want photos: photos are hidden everywhere and the reminders to add
   them stop. No photo is deleted, and «إظهار الصور» brings them back.

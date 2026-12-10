@@ -243,7 +243,7 @@ export async function render(root, params = {}) {
       },
     }, icon(t.icon, 18), h('span', { class: t.short ? 'tab-long' : null }, t.label), t.short ? h('span', { class: 'tab-short', 'aria-hidden': 'true' }, t.short) : null));
     mount(page,
-      scanner ? null : setupRow(students, syncState),
+      scanner ? null : setupRow(students, syncState, records.length > 0),
       h('div', { class: 'segmented is-block settings-tabs', role: 'tablist', 'aria-label': 'أقسام الإعدادات' }, tabBtns),
       ...panelEls,
       scanner ? null : fileInput);
@@ -277,8 +277,8 @@ export async function render(root, params = {}) {
 
   // ---------- «تجهيز البرنامج» ----------
   // Always the first row (above the tabs): the way back to the setup list, with how many required items are done.
-  function setupRow(students, syncState) {
-    const st = setupStatus({ settings, students, syncOn: !!syncState, standalone: isStandalone() });
+  function setupRow(students, syncState, hasAttendance) {
+    const st = setupStatus({ settings, students, syncOn: !!syncState, standalone: isStandalone(), hasAttendance });
     const ready = st.done === st.total;
     return h('a', { href: '#/setup', class: 'card setup-row', 'data-setup-row': '' },
       h('span', { class: 'info-icon', 'aria-hidden': 'true' }, icon(ready ? 'check' : 'sunrise', 20)),

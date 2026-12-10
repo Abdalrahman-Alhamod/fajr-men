@@ -23,7 +23,8 @@ test('each item ticks from its own data', () => {
   assert.equal(st({ settings: { mosqueName: '   ' } }).name, false, 'blank name');
   assert.equal(st({ students: [{ id: 'A' }] }).students, true);
   assert.equal(st({ students: [{ id: 'A', photo }] }).photos, true, 'no photo missing');
-  assert.equal(st({ students: [{ id: 'A', photo }, { id: 'B' }] }).photos, false, 'one missing');
+  assert.equal(st({ students: [{ id: 'A', photo }, { id: 'B' }] }).photos, true, 'one photo is enough');
+  assert.equal(st({ students: [{ id: 'A' }, { id: 'B' }] }).photos, false, 'no photo at all');
   assert.equal(st({ students: [{ id: 'A', photo }, { id: 'B' }] }).missing, 1);
   assert.equal(st().photos, false, 'no students: photos are not done yet');
   assert.equal(st({ settings: { photoDisplay: OFF } }).photos, true, 'photos declined');
@@ -31,6 +32,13 @@ test('each item ticks from its own data', () => {
   assert.equal(st({ settings: { cardsPrintedAt: 'x' } }).cards, false);
   assert.equal(st({ syncOn: true }).sync, true);
   assert.equal(st({ standalone: true }).install, true);
+});
+
+test('cards count as done once attendance exists, without cardsPrintedAt', () => {
+  const s = st({ hasAttendance: true });
+  assert.equal(s.cards, true);
+  assert.equal(st({ hasAttendance: false }).cards, false);
+  assert.equal(st({ settings: { mosqueName: 'م' }, students: [{ id: 'A', photo }], hasAttendance: true }).done, 4, 'upgraded 1.6 device');
 });
 
 test('progress counts name, students, photos and cards; sync and install are optional', () => {

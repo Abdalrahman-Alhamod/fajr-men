@@ -9,7 +9,7 @@ import { setPageTitle, onDataChange } from '../ui/shell.js';
 import { announceSettings } from '../ui/backup-flow.js';
 import { isStandalone } from '../ui/pwa.js';
 import { isScanner, scannerOnlyCard } from '../ui/sync-gate.js';
-import { getSettings, saveSettings, listStudents, getSyncState } from '../data/repo.js';
+import { getSettings, saveSettings, listStudents, getSyncState, listAttendance } from '../data/repo.js';
 import { setupStatus, PHOTOS_OFF } from '../core/setup.js';
 import { toArabicDigits, countLabel } from '../core/format.js';
 
@@ -71,7 +71,7 @@ export async function render(root) {
   nameInput.addEventListener('input', () => { clearTimeout(nameTimer); nameTimer = setTimeout(flushName, 500); });
   nameInput.addEventListener('change', flushName);
 
-  const hero = h('div', { class: 'card card-hero setup-hero' });
+  const hero = h('div', { class: 'card card-hero setup-hero', 'aria-live': 'polite' });
   const list = h('ol', { class: 'card setup-list', role: 'list' }); // list-style none: keep the list semantics (Safari)
   const actions = h('div', { class: 'setup-actions' });
   const tools = h('nav', { class: 'setup-tools', 'data-setup-tools': '', 'aria-labelledby': 'setup-tools-title' },
@@ -89,11 +89,14 @@ export async function render(root) {
     try { await fn(); } finally { busy = false; }
   }
 
+  let paintSeq = 0;
   async function paint() {
-    const [s, students, sync] = await Promise.all([getSettings(), listStudents(), getSyncState()]);
+    const seq = ++paintSeq;
+    const [s, students, sync, att] = await Promise.all([getSettings(), listStudents(), getSyncState(), listAttendance()]);
+    if (seq !== paintSeq) return; // a newer paint started: never draw over it with older data
     settings = s;
     if (document.activeElement !== nameInput) nameInput.value = s.mosqueName || '';
-    const st = setupStatus({ settings: s, students, syncOn: !!sync, standalone: isStandalone() });
+    const st = setupStatus({ settings: s, students, syncOn: !!sync, standalone: isStandalone(), hasAttendance: att.length > 0 });
 
     const ready = st.done === st.total;
     mount(hero,
@@ -128,7 +131,7 @@ export async function render(root) {
       // A required decision: add the photos, or «لن نستخدم الصور».
       item('photos', 'صور الطلاب', st.photos, false,
         st.declined ? `الصور مخفية في كل مكان${st.sync ? ' (على كل أجهزة المسجد)' : ''}، ولم تُحذف أي صورة.`
-          : st.photos ? 'لكل الطلاب صور.'
+          : st.photos ? (st.missing ? `بعض الطلاب بلا صور (${num(st.missing)}).` : 'لكل الطلاب صور.')
             : 'أضف الصور، أو اختر ألّا تستخدمها.' + (st.missing ? ` بدون صورة: ${countLabel(st.missing, STUDENTS)}.` : ''), null,
         st.declined
           ? [link('#/settings?tab=cards', 'إظهار الصور')]

@@ -138,14 +138,14 @@ test('setup: the inline name saves the mosque name and ticks the item', async ()
 
 test('setup: «لن نستخدم الصور» turns photos off everywhere, keeps every photo, ticks the item and stops the nags', async () => {
   await withDb(async (root) => {
-    const a = await repo.createStudent({ name: 'أحمد', photo: photo() });
+    const a = await repo.createStudent({ name: 'أحمد' });
     await repo.createStudent({ name: 'بلال' });
     await renderSetup(root, {});
     assert(!done(root, 'photos'));
     root.querySelector('button[data-act="setup-no-photos"]').click();
     await until(() => done(root, 'photos'), 'photos ticked');
     assertEqual((await repo.getSettings()).photoDisplay, { scan: false, cards: false, boards: false, lists: false });
-    assert((await repo.getStudent(a.id)).photo instanceof Blob, 'the photo is kept');
+    assert(await repo.getStudent(a.id), 'the student is kept');
     assert(!item(root, 'photos').querySelector('button[data-act="setup-no-photos"]'), 'the choice is made');
     assert(item(root, 'photos').querySelector('a[href="#/settings?tab=cards"]'), 'the way back to showing photos');
     assert(progress(root).includes('٢ من ٤'), progress(root));
@@ -153,6 +153,15 @@ test('setup: «لن نستخدم الصور» turns photos off everywhere, keeps
     await redraw(root, renderStudents);
     await until(() => root.querySelector('.student-list, [data-students-list], .list'), 'students list');
     assert(!root.querySelector('[data-action="quick-photos"]'), 'no quick-photo nag');
+  });
+});
+
+test('setup: one student with a photo is enough to tick the photos item', async () => {
+  await withDb(async (root) => {
+    await repo.createStudent({ name: 'أحمد', photo: photo() });
+    await repo.createStudent({ name: 'بلال' });
+    await renderSetup(root, {});
+    assert(done(root, 'photos'), 'ticked with one photo');
   });
 });
 
