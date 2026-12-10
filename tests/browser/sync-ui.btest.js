@@ -2,7 +2,7 @@
 // the header dot, sync codes on the attendance camera, and the role-aware duplicates gate.
 import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
-import { syncPanel, _setSyncApi, TEXT, countdownText, uploadOutcome, UPLOAD_INCOMPLETE } from '../../js/views/settings-sync.js';
+import { syncPanel, _setSyncApi, TEXT, countdownText, uploadOutcome, UPLOAD_INCOMPLETE, PORTAL_TEXT, portalMessage, portalRefusedText } from '../../js/views/settings-sync.js';
 import { render as renderSettings } from '../../js/views/settings.js';
 import { createSyncIndicator, syncStatusText, pendingText, syncTone, ensureSyncedBeforeSend, _setSendApi } from '../../js/ui/sync-status.js';
 import { render as renderToday } from '../../js/views/today.js';
@@ -465,6 +465,89 @@ test('sync tab: the invite QR decodes to a join code; the countdown runs out and
     assertEqual(n, 2);
   });
   assertEqual(countdownText(61_000), '١:٠١');
+});
+
+// ---------- «بوابة الأهل» ----------
+
+const PORTAL = new URL('parent/', new URL('.', location.href)).href;
+
+test('portal card: on every role with sync on, absent with sync off; the exact line, the link with #s= only off the default server', async () => {
+  for (const state of [MAIN, MEMBER, { ...MAIN, role: 'scanner' }]) {
+    await withPanel(stubApi({ state, defaultServer: 'https://default.example' }), async (panel) => {
+      const card = await waitFor(() => panel.querySelector('[data-portal-card]'), `portal card (${state.role})`);
+      assertEqual(card.querySelector('.card-title').textContent, 'بوابة الأهل');
+      assertEqual(card.querySelector('.portal-line').textContent, 'يمسح وليّ الأمر بطاقة ابنه من البوابة فيرى حضوره، ومن يحمل البطاقة يرى حضور الطالب');
+      assertEqual(card.querySelector('[data-portal-link]').textContent, `${PORTAL}#s=${encodeURIComponent(SERVER)}`, 'a self-hosted server goes in the link');
+      assertEqual(texts(card), ['مشاركة الرابط', 'نسخ الرابط', 'عرض الرمز']);
+      assert(card.querySelector('[data-portal-refused]').hidden, 'no warning');
+    });
+  }
+  await withPanel(stubApi({ state: MAIN, defaultServer: SERVER }), async (panel) => {
+    const card = await waitFor(() => panel.querySelector('[data-portal-card]'), 'portal card');
+    assertEqual(card.querySelector('[data-portal-link]').textContent, PORTAL, 'the default server: no #s=');
+  });
+  await withPanel(stubApi({ state: null }), async (panel) => {
+    assertEqual(panel.dataset.state, 'off');
+    assert(!panel.querySelector('[data-portal-card]'), 'no portal card without sync');
+  });
+});
+
+test('portal card: «مشاركة الرابط» uses the share sheet, else WhatsApp with the ready message; «نسخ الرابط» copies it', async () => {
+  const realShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+  const realOpen = window.open;
+  const realClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const shared = [], opened = [], copied = [];
+  try {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async (d) => { shared.push(d); } });
+    window.open = (u) => { opened.push(String(u)); return null; };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { copied.push(t); } } });
+    await withPanel(stubApi({ state: MAIN, defaultServer: SERVER }), async (panel) => {
+      await repo.saveSettings({ mosqueName: 'مسجد النور' });
+      const card = await waitFor(() => panel.querySelector('[data-portal-card]'), 'portal card');
+      card.querySelector('[data-act="portal-share"]').click();
+      await waitFor(() => shared.length, 'shared');
+      assertEqual(shared[0].text, portalMessage(PORTAL, 'مسجد النور'));
+      assert(shared[0].text.endsWith(`\n${PORTAL}`) && shared[0].text.includes('في مسجد النور') && shared[0].text.includes('«بوابة الأهل»'), shared[0].text);
+      // no share sheet (a laptop): WhatsApp opens with the message
+      Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+      card.querySelector('[data-act="portal-share"]').click();
+      await waitFor(() => opened.length, 'whatsapp opened');
+      assert(opened[0].includes('wa.me') || opened[0].includes('whatsapp'), opened[0]);
+      assert(decodeURIComponent(opened[0]).includes(PORTAL), 'the link in the message');
+      card.querySelector('[data-act="portal-copy"]').click();
+      await waitFor(() => copied.length, 'copied');
+      assertEqual(copied, [PORTAL]);
+      await waitFor(() => [...document.querySelectorAll('#toasts .toast-text, .toast-text')].some((t) => t.textContent === 'تم نسخ الرابط'), 'the toast');
+    });
+  } finally {
+    if (realShare) Object.defineProperty(navigator, 'share', realShare); else delete navigator.share;
+    if (realClip) Object.defineProperty(navigator, 'clipboard', realClip); else delete navigator.clipboard;
+    window.open = realOpen;
+  }
+});
+
+test('portal card: «عرض الرمز» shows a large QR of the link that decodes to it, and closes', async () => {
+  await withPanel(stubApi({ state: MEMBER, defaultServer: 'https://default.example' }), async (panel) => {
+    const card = await waitFor(() => panel.querySelector('[data-portal-card]'), 'portal card');
+    card.querySelector('[data-act="portal-qr"]').click();
+    const dlg = await waitFor(openModal, 'the QR dialog');
+    assertEqual(dlg.querySelector('.modal-title').textContent, 'بوابة الأهل');
+    const qr = dlg.querySelector('[data-portal-qr]');
+    assertEqual(await decodeQr(qr), `${PORTAL}#s=${encodeURIComponent(SERVER)}`);
+    assert(qr.getAttribute('aria-label').startsWith('رمز بوابة الأهل'), 'a labelled image');
+    assertEqual(dlg.querySelector('.portal-qr-link').textContent, PORTAL.replace(/^https?:\/\//, '').replace(/\/$/, ''));
+    dlg.querySelector('[data-action="close"]').click();
+    await waitFor(() => !openModal(), 'closed');
+  });
+});
+
+test('portal card: pages refused by the server (a pid held by another group) are counted, with a hint', async () => {
+  await withPanel(stubApi({ state: MAIN, parentRefused: async () => 3 }), async (panel) => {
+    const warn = await waitFor(() => { const w = panel.querySelector('[data-portal-refused]'); return w && !w.hidden && w; }, 'warning');
+    assertEqual(warn.querySelector('.portal-refused-line').textContent, 'تعذّر نشر صفحات ٣ من الطلاب لأن رمزها محجوز على الخادم');
+    assertEqual(warn.querySelector('.portal-refused-hint').textContent, PORTAL_TEXT.refusedHint);
+  });
+  assertEqual(portalRefusedText(12), 'تعذّر نشر صفحات ١٢ من الطلاب لأن رمزها محجوز على الخادم');
 });
 
 // ---------- joining ----------

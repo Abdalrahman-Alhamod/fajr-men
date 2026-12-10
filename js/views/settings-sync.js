@@ -16,6 +16,9 @@ import { getSyncState, getSettings, saveSettings } from '../data/repo.js';
 import { parseSyncCode, recoveryGroups, isSyncServer } from '../core/sync-code.js';
 import { isSyncCodeText } from '../core/qr-payload.js';
 import { toArabicDigits, timeAgo } from '../core/format.js';
+import { portalUrl, portalShortText } from '../core/parent.js';
+import { refusedCount } from '../data/parent-publish.js';
+import { shareToWhatsApp } from '../ui/whatsapp-share.js';
 
 const REAL = Object.freeze({
   syncStatus: sync.syncStatus, onSyncStatus: sync.onSyncStatus, syncNow: sync.syncNow,
@@ -23,7 +26,7 @@ const REAL = Object.freeze({
   createInvite: sync.createInvite, reissueRecovery: sync.reissueRecovery, listDevices: sync.listDevices,
   removeDevice: sync.removeDevice, promoteDevice: sync.promoteDevice, setDeviceRole: sync.setDeviceRole, leaveGroup: sync.leaveGroup, leaveLocally: sync.leaveLocally,
   deleteGroup: sync.deleteGroup, defaultServer: sync.DEFAULT_SYNC_SERVER, getSyncState, startScanner,
-  now: () => Date.now(),
+  now: () => Date.now(), parentRefused: refusedCount,
 });
 let api = REAL;
 
@@ -113,6 +116,47 @@ function cardTitle(iconName, text) {
 
 const privacyNote = () => h('p', { class: 'field-hint sync-privacy' }, icon('shield', 16), h('span', null, TEXT.privacy));
 
+// ---------- «بوابة الأهل»: the one link a supervisor shares with every parent ----------
+
+export const PORTAL_TEXT = Object.freeze({
+  title: 'بوابة الأهل',
+  line: 'يمسح وليّ الأمر بطاقة ابنه من البوابة فيرى حضوره، ومن يحمل البطاقة يرى حضور الطالب',
+  share: 'مشاركة الرابط',
+  copy: 'نسخ الرابط',
+  qr: 'عرض الرمز',
+  qrHint: 'يمسحه وليّ الأمر بكاميرا جواله ليفتح البوابة، ثم يمسح بطاقة ابنه منها',
+  refusedHint: 'عدّل اسم الطالب قليلاً (حرفاً أو مسافة) واطبع له بطاقة جديدة',
+});
+
+/** «تعذّر نشر صفحات N من الطلاب لأن رمزها محجوز على الخادم» (ruling I-3: a pid held by another group's row). */
+export const portalRefusedText = (n) => `تعذّر نشر صفحات ${toArabicDigits(n)} من الطلاب لأن رمزها محجوز على الخادم`;
+
+/** The ready message «مشاركة الرابط» sends (share sheet or WhatsApp). */
+export function portalMessage(url, mosqueName = '') {
+  const where = mosqueName ? ` في ${mosqueName}` : '';
+  return `السلام عليكم ورحمة الله\nتابعوا حضور أبنائكم في صلاة الفجر${where} من «بوابة الأهل»: افتحوا الرابط وامسحوا بطاقة ابنكم مرة واحدة، فتبقى صفحته محفوظة على الجوال.\n${url}`;
+}
+
+/** The portal's link for this group: the app's base URL + parent/, with #s= only for a server not the default. */
+export function portalLinkOf(server) {
+  return portalUrl(new URL('.', location.href).href, server, api.defaultServer);
+}
+
+/** A large QR of the portal link on screen (for parents at the mosque door), closable. */
+function showPortalQr(url) {
+  const qr = h('div', { class: 'portal-qr', role: 'img', 'aria-label': `رمز بوابة الأهل: ${portalShortText(url)}`, 'data-portal-qr': '' });
+  qr.innerHTML = qrSvg(url, 4);
+  qr.querySelector('svg')?.setAttribute('aria-hidden', 'true');
+  return modal({
+    title: PORTAL_TEXT.title,
+    body: h('div', { class: 'portal-qr-body' },
+      qr,
+      h('p', { class: 'portal-qr-link', dir: 'ltr' }, portalShortText(url)),
+      h('p', { class: 'field-hint portal-qr-hint' }, PORTAL_TEXT.qrHint)),
+    actions: [{ label: 'إغلاق', value: 'close', kind: 'primary' }],
+  });
+}
+
 let uid = 0;
 
 /** The device-name field: empty, required (a placeholder, never a made-up default). */
@@ -163,15 +207,15 @@ function uploadProgress() {
   };
 }
 
-function copyText(text, fallbackEl) {
-  const done = () => toast('تم نسخ الرمز', 'success');
+function copyText(text, fallbackEl, what = 'الرمز') {
+  const done = () => toast(`تم نسخ ${what}`, 'success');
   const select = () => {
     const r = document.createRange();
     r.selectNodeContents(fallbackEl);
     const sel = getSelection();
     sel?.removeAllRanges();
     sel?.addRange(r);
-    toast('حُدّد الرمز — انسخه من القائمة');
+    toast(`حُدّد ${what} — انسخه من القائمة`);
   };
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, select);
   else select();
@@ -601,7 +645,41 @@ export function syncPanel({ onRole, startJoin = false } = {}) {
       h('p', { class: 'sync-device muted', 'data-sync-device': '' }, 'هذا الجهاز: ', h('bdi', null, st.deviceName || ''), ` — ${roleLabel(st.role)}`),
       advancedOn(isMain),
       privacyNote());
-    return isMain ? [statusCard, devicesCard()] : [statusCard];
+    return isMain ? [statusCard, portalCard(), devicesCard()] : [statusCard, portalCard()];
+  }
+
+  /** Settings → «المزامنة» → «بوابة الأهل»: on every role while sync is on. */
+  function portalCard() {
+    const url = portalLinkOf(st.server);
+    const warn = h('div', { class: 'notice notice-warn sync-note', role: 'status', hidden: true, 'data-portal-refused': '' });
+    api.parentRefused().then((n) => {
+      if (!(n > 0)) return;
+      warn.replaceChildren(icon('alert', 18), h('span', { class: 'grow' },
+        h('strong', { class: 'portal-refused-line' }, portalRefusedText(n)), h('span', { class: 'portal-refused-hint' }, PORTAL_TEXT.refusedHint)));
+      warn.hidden = false;
+    }).catch(() => {});
+    const link = h('p', { class: 'portal-link', dir: 'ltr', 'data-portal-link': '' }, url);
+    async function onShare() {
+      let mosque = '';
+      try { mosque = (await getSettings()).mosqueName || ''; } catch (_) { /* no name */ }
+      const text = portalMessage(url, mosque);
+      if (typeof navigator.share === 'function') {
+        try { await navigator.share({ title: PORTAL_TEXT.title, text }); return; } catch (err) {
+          if (err?.name === 'AbortError') return;
+          // e.g. NotAllowedError: WhatsApp below
+        }
+      }
+      shareToWhatsApp({ text });
+    }
+    return h('div', { class: 'card portal-card', 'data-portal-card': '' },
+      cardTitle('users', PORTAL_TEXT.title),
+      h('p', { class: 'portal-line' }, PORTAL_TEXT.line),
+      link,
+      h('div', { class: 'portal-actions' },
+        h('button', { type: 'button', class: 'btn btn-primary', 'data-act': 'portal-share', onClick: onShare }, icon('share'), PORTAL_TEXT.share),
+        h('button', { type: 'button', class: 'btn', 'data-act': 'portal-copy', onClick: () => copyText(url, link, 'الرابط') }, icon('doc'), PORTAL_TEXT.copy),
+        h('button', { type: 'button', class: 'btn', 'data-act': 'portal-qr', onClick: () => showPortalQr(url) }, icon('qr'), PORTAL_TEXT.qr)),
+      warn);
   }
 
   function advancedOn(isMain) {

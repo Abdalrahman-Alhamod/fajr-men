@@ -11,12 +11,15 @@
 // the time; this device's clock is never sent. The group-wide work (session days, presence, the month's ranking) is
 // done once per run (makeSnapshotContext).
 //
-// Bookkeeping (repo meta `parent-publish`, device-local, cleared when the group is left): {group, at, hashes}. `at` is
+// Bookkeeping (repo meta `parent-publish`, device-local, cleared when the group is left): {group, at, hashes, refused}. `at` is
 // claimed before the work, so a failing run also waits 30 minutes. Hashes are stored per uploaded chunk of ≤ 100: on a
 // failure (offline, rate limited, 507 group_full, 409 no_data, …) the rest keep their old hashes and go out next time,
 // quietly. A chunk the server always rejects (422: an app/server mismatch) is therefore retried only every 30 minutes,
 // by design: a cheap bounded retry, never a loop. A pid the server refuses (another group's) counts as done: retrying
-// gets the same answer. Pids of students gone since are forgotten.
+// gets the same answer. It is listed in `refused` (the pids of live students whose row is another group's: a forged
+// row put there before this group's first publish, ruling I-3) so Settings → «بوابة الأهل» can say how many children's
+// pages could not be published; a later accepted upload of that pid takes it off. Pids of students gone since are
+// forgotten, in both.
 // It never throws to its caller (sync.js fires it and forgets), and never logs (keys and names stay private).
 
 import * as repo from './repo.js';
@@ -63,6 +66,18 @@ export async function publishIdle() {
   while (running) await running;
 }
 
+/**
+ * How many live students' pages the server refused on this device's last uploads (their pid holds another group's
+ * row), for Settings → «بوابة الأهل». 0 without sync or bookkeeping.
+ * @returns {Promise<number>}
+ */
+export async function refusedCount() {
+  try {
+    const [state, book] = await Promise.all([repo.getSyncState(), repo.getParentPublish()]);
+    return state && book && book.group === state.group && Array.isArray(book.refused) ? book.refused.length : 0;
+  } catch (_) { return 0; }
+}
+
 /** @param {PublishOpts} o */
 async function publish(o) {
   const now = o.now || (() => Date.now());
@@ -77,7 +92,8 @@ async function publish(o) {
   }
   /** @type {Record<string, string>} */
   const old = same && prev.hashes && typeof prev.hashes === 'object' ? prev.hashes : {};
-  const book = { group: state.group, at: t, hashes: { ...old } };
+  const refused = new Set(same && Array.isArray(prev.refused) ? prev.refused : []);
+  const book = { group: state.group, at: t, hashes: { ...old }, refused: [...refused] };
   if (!(await repo.setParentPublish(book))) return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('off') };
 
   const [students, records, settings] = await Promise.all([repo.listStudents(), repo.listAttendance(), repo.getSettings()]);
@@ -97,6 +113,8 @@ async function publish(o) {
   }
   // Forget the students gone since (their pids would never be asked again).
   book.hashes = Object.fromEntries(Object.entries(live).filter(([, h]) => h !== undefined));
+  for (const pid of refused) if (!Object.hasOwn(live, pid)) refused.delete(pid);
+  book.refused = [...refused];
 
   const call = { server: state.server, token: state.token, fetch: o.fetch, setTimeout: o.setTimeout, clearTimeout: o.clearTimeout };
   let uploaded = 0;
@@ -107,8 +125,13 @@ async function publish(o) {
         pid: c.pid, data: await encryptSnapshot(c.pkey, c.snap), tag: await snapshotTag(c.pkey, c.hash),
       })));
       // A refused pid is another group's, an unwritten one already holds this content: done all the same.
-      await api.putParent(call, items);
-      for (const c of part) book.hashes[c.pid] = c.hash;
+      const answer = await api.putParent(call, items);
+      const no = new Set(Array.isArray(answer?.refused) ? answer.refused : []);
+      for (const c of part) {
+        book.hashes[c.pid] = c.hash;
+        if (no.has(c.pid)) refused.add(c.pid); else refused.delete(c.pid);
+      }
+      book.refused = [...refused];
       uploaded += part.length;
       if (!(await repo.setParentPublish(book))) break; // the group was left meanwhile
     }

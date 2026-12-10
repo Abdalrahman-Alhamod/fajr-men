@@ -71,7 +71,7 @@ const same = (a, b) => canonical(a) === canonical(b);
 
 /**
  * The parent-page publisher's bookkeeping (data/parent-publish.js), or null.
- * @returns {Promise<{group: string, at: number, hashes: Record<string, string>}|null>}
+ * @returns {Promise<{group: string, at: number, hashes: Record<string, string>, refused?: string[]}|null>}
  */
 export async function getParentPublish() {
   const row = await I.tx(['meta'], 'readonly', (t) => req(t.objectStore('meta').get(PARENT_PUBLISH)));
@@ -83,7 +83,7 @@ export async function getParentPublish() {
 /**
  * Store the parent-page publisher's bookkeeping, only while sync is on with the same `group` (a leave or another
  * group meanwhile wins: nothing is written). True when written.
- * @param {{group: string, at: number, hashes: Record<string, string>}} v
+ * @param {{group: string, at: number, hashes: Record<string, string>, refused?: string[]}} v
  * @returns {Promise<boolean>}
  */
 export function setParentPublish(v) {
