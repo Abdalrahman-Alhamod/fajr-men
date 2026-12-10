@@ -204,12 +204,14 @@ test('print-new: a ZIP downloaded sets cardsPrintedAt; a cancelled one does not'
     dlg.querySelector('[data-action="cancel"]').click();
     await sleep(150);
     assertEqual(await printedAt(), null, 'cancelled');
+    const clicked = Date.now();
     root.querySelector('[data-action="zip"]').click();
     dlg = await until(() => document.querySelector('.zip-modal.is-ready'), 'zip ready', 20000);
+    await sleep(20);
     const t0 = Date.now();
     dlg.querySelector('[data-action="zip-download"]').click();
     const at = await until(async () => { const v = await printedAt(); return Number.isFinite(v) ? v : null; }, 'cardsPrintedAt');
-    assert(at <= Date.now() && at >= t0 - 30000, String(at));
+    assert(at >= clicked && at < t0, `the mark is the time of the click, not of the download: ${at} ${clicked} ${t0}`);
   });
 });
 
@@ -274,9 +276,83 @@ test('print-new: adding one student offers «طباعة بطاقته» → that 
     const t = await until(() => [...document.querySelectorAll('#toasts .toast')].find((x) => x.textContent.includes('تمت إضافة الطالب')), 'toast');
     const action = t.querySelector('.toast-action');
     assertEqual(action?.textContent, 'طباعة بطاقته');
+    assert(t.classList.contains('is-sticky'), 'stays until used or the page is left');
     const made = (await repo.listStudents()).find((s) => s.name === 'طالب جديد');
     action.click();
     await until(() => location.hash === `#/cards?id=${made.id}`, 'to the card: ' + location.hash);
     assert(!t.isConnected, 'the toast goes once used');
+  });
+});
+
+test('print-new: print while the preview is still being built records nothing', async () => {
+  await withDb(async (root) => {
+    await repo.createStudent({ name: 'أ' });
+    await view(root, renderCards);
+    root.querySelector('.card-sheets').setAttribute('aria-busy', 'true'); // as while the sheets are being drawn
+    firePrint();
+    await sleep(150);
+    assertEqual(await printedAt(), null, 'a partial preview is not a print');
+    document.querySelectorAll('#toasts .toast').forEach((t) => t.remove());
+    root.querySelector('.card-sheets').removeAttribute('aria-busy');
+    firePrint();
+    await until(async () => Number.isFinite(await printedAt()), 'the complete preview counts');
+  });
+});
+
+test('print-new: a halaqa change keeps the link selection in the hash; «إلغاء الاختيار» drops it', async () => {
+  await withDb(async (root) => {
+    const a = await repo.createStudent({ name: 'أ', halaqa: 'النور' });
+    const b = await repo.createStudent({ name: 'ب', halaqa: 'الهدى' });
+    history.replaceState(null, '', `#/cards?ids=${a.id},${b.id}`);
+    await view(root, renderCards, { ids: `${a.id},${b.id}` });
+    const sel = root.querySelector('select.halaqa-filter');
+    sel.value = [...sel.options].find((o) => o.textContent.includes('النور')).value;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => shownIds(root).length === 1, 'one halaqa');
+    const q = new URLSearchParams(location.hash.split('?')[1]);
+    assertEqual(q.get('ids'), `${a.id},${b.id}`, 'the selection stays in the hash: ' + location.hash);
+    assertEqual(q.get('halaqa'), 'النور');
+    root.querySelector('[data-action="clear-pick"]').click();
+    await until(() => shownIds(root).length === 1 && root.querySelector('[data-action="clear-pick"]').hidden, 'cleared');
+    assertEqual(location.hash, '#/cards?halaqa=' + encodeURIComponent('النور'), 'no stale selection in the hash');
+  });
+});
+
+test('print-new: an expired ?sel= says so and offers all the cards', async () => {
+  await withDb(async (root) => {
+    await repo.createStudent({ name: 'أ' });
+    await view(root, renderCards, { sel: 'gone' });
+    assertEqual(root.querySelector('.cards-empty .empty-title').textContent, 'لم يعد هذا الاختيار محفوظاً');
+    assert(root.querySelector('.cards-empty .empty-text'), 'explains why');
+    root.querySelector('.cards-empty button').click();
+    await until(() => shownIds(root).length === 1, 'everyone');
+    assertEqual(location.hash.includes('sel='), false, 'the dead token is out of the hash');
+  });
+});
+
+test('print-new: the «جديدة» title keeps the photo filter suffix', async () => {
+  await withDb(async (root) => {
+    await seedSincePrint();
+    await view(root, renderCards, { new: '1', photo: 'none' });
+    assertEqual(root.querySelector('.cards-title').textContent, 'البطاقات الجديدة منذ آخر طباعة — بدون صورة');
+  });
+});
+
+test('print-new: the «طباعة بطاقته» toast goes once the student page is left', async () => {
+  const prev = window.fajrUnsupported;
+  window.fajrUnsupported = true;
+  let renderForm;
+  try { ({ render: renderForm } = await import('../../js/views/student-form.js')); } finally { window.fajrUnsupported = prev; }
+  await withDb(async (root) => {
+    await renderForm(root, {});
+    const name = root.querySelector('form.student-form input[aria-required="true"]');
+    name.value = 'طالب آخر';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector('form.student-form').requestSubmit();
+    const t = await until(() => [...document.querySelectorAll('#toasts .toast')].find((x) => x.textContent.includes('تمت إضافة الطالب')), 'toast');
+    await sleep(3600); // longer than a plain toast lives
+    assert(t.isConnected, 'still there on the student page');
+    location.hash = '#/students';
+    await until(() => !t.isConnected, 'gone after leaving');
   });
 });

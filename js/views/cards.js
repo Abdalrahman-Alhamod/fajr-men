@@ -63,8 +63,9 @@ function mmInput(text) {
 const STICKER_NAME = { w: 41, max: 3.8, min: 2.7 };
 const FONT_STACK = '"Fajr Sans", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif';
 
-function cardsHash(halaqa, newOnly = false) {
-  const q = [halaqa === null ? null : `halaqa=${encodeURIComponent(halaqa)}`, newOnly ? 'new=1' : null].filter(Boolean);
+// `link`: the `ids=…` / `sel=…` part of a hand-off link while its selection is still the one in force.
+function cardsHash(halaqa, newOnly = false, link = null) {
+  const q = [link, halaqa === null ? null : `halaqa=${encodeURIComponent(halaqa)}`, newOnly ? 'new=1' : null].filter(Boolean);
   return q.length ? `#/cards?${q.join('&')}` : '#/cards';
 }
 
@@ -590,6 +591,8 @@ export async function render(root, params = {}) {
     cuts: settings.cardCutMarks !== false,
     halaqa: !single && Object.prototype.hasOwnProperty.call(params, 'halaqa') ? String(params.halaqa) : null,
     picked: null, // Set of hand-picked ids, or null = everyone in the filter
+    link: null, // the `ids=…`/`sel=…` query the picked set came from (kept in the hash until the selection changes)
+    selExpired: false, // a `?sel=` link whose list is gone (another tab, a closed tab)
     newOnly: !single && params.new === '1', // only the «جديدة» set
     showHalaqa: settings.cardHalaqa !== false,
     punch: settings.cardPunchMark !== false,
@@ -626,8 +629,11 @@ export async function render(root, params = {}) {
     all = await listStudents();
     // a set given by link (a hand-off: the imported students, the ones just photographed): exactly those, unknown
     // ids ignored; a `?sel=` token with nothing behind it (another tab) selects nobody, never the whole roster
+    const stored = params.sel !== undefined && params.ids === undefined ? readSelection(String(params.sel), tabStore()) : null;
     const linked = params.ids !== undefined ? parseIdList(params.ids)
-      : params.sel !== undefined ? readSelection(String(params.sel), tabStore()) ?? [] : null;
+      : params.sel !== undefined ? stored ?? [] : null;
+    if (params.ids !== undefined) state.link = `ids=${parseIdList(params.ids).map(encodeURIComponent).join(',')}`;
+    else if (params.sel !== undefined) { state.link = `sel=${encodeURIComponent(String(params.sel))}`; state.selExpired = stored === null; }
     if (linked) {
       const known = new Set(all.map((s) => s.id));
       state.picked = new Set(linked.filter((id) => known.has(id)));
@@ -805,14 +811,18 @@ export async function render(root, params = {}) {
   // a small size holds fewer contact codes on its back than are set: say so under the option
   const backNote = h('p', { class: 'field-hint cards-back-note', 'data-back-note': '', hidden: true });
 
+  // The hash follows the screen: the link's selection stays in it only while that selection is the one shown.
+  const syncHash = () => history.replaceState(history.state, '', cardsHash(state.halaqa, state.newOnly, state.picked ? state.link : null));
+  const dropLink = () => { state.link = null; state.selExpired = false; syncHash(); };
   const pickBtn = h('button', { type: 'button', class: 'btn', 'data-action': 'pick', onClick: async () => {
     const sel = await pickStudents(base(), state.picked);
     if (sel === undefined) return;
     state.picked = sel.size ? sel : null;
+    dropLink();
     refresh();
   } }, icon('users'), h('span', { class: 'pick-label' }, 'اختيار الطلاب'));
   const clearPick = h('button', { type: 'button', class: 'chip is-active pick-clear', 'data-action': 'clear-pick', hidden: true,
-    onClick: () => { state.picked = null; refresh(); } }, icon('x'), 'إلغاء الاختيار');
+    onClick: () => { state.picked = null; dropLink(); refresh(); } }, icon('x'), 'إلغاء الاختيار');
 
   let onLayoutChange = () => {};
   const printBtn = h('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'print', onClick: () => window.print() }, icon('print'), 'طباعة / PDF');
@@ -843,9 +853,10 @@ export async function render(root, params = {}) {
     zipBtn = h('button', { type: 'button', class: 'btn', 'data-action': 'zip', onClick: () => {
       const list = shownNow();
       if (!list.length) return;
+      const at = Date.now(); // the click, not the end of a long export: a student added meanwhile stays «جديدة»
       const scope = state.picked ? `مختارون-${list.length}` : state.halaqa === null ? 'الكل' : state.halaqa === '' ? 'بدون حلقة' : state.halaqa;
       exportZip(list, { mosqueName, logo, scope: state.photoFilter === 'none' ? `${scope}-بدون-صورة` : state.photoFilter === 'with' ? `${scope}-بصورة` : scope,
-        card: { layout: state.layout, ...cardOpts() }, onDone: () => markPrinted(list.map((s) => s.id), Date.now()) });
+        card: { layout: state.layout, ...cardOpts() }, onDone: () => markPrinted(list.map((s) => s.id), at) });
     } }, icon('download'), 'الصور (ZIP)');
     actions.append(zipBtn);
   }
@@ -870,7 +881,7 @@ export async function render(root, params = {}) {
   const newChip = h('button', { type: 'button', class: 'chip', 'data-new-filter': '', 'aria-pressed': String(state.newOnly), onClick: () => {
     state.newOnly = !state.newOnly;
     newChip.setAttribute('aria-pressed', String(state.newOnly));
-    if (!state.picked) history.replaceState(history.state, '', cardsHash(state.halaqa, state.newOnly));
+    syncHash();
     refresh();
   } });
   const paintNewChip = () => {
@@ -879,7 +890,7 @@ export async function render(root, params = {}) {
   if (!single && all.length) {
     filters.append(halaqaFilter(all, state.halaqa, (v) => {
       state.halaqa = v;
-      history.replaceState(history.state, '', cardsHash(v, state.newOnly)); // keep the hand-picked selection (no re-route)
+      syncHash(); // keeps the link's selection in the hash (no re-route)
       refresh();
     }), h('div', { class: 'chips cards-photo-filter', role: 'group', 'aria-label': 'الصور' }, photoChips),
     h('div', { class: 'chips cards-new-filter' }, newChip), pickBtn, clearPick);
@@ -992,8 +1003,9 @@ export async function render(root, params = {}) {
     if (!single && all.length) { paintPhotoChips(); paintNewChip(); }
     title.textContent = single ? `بطاقة ${student.name}`
       : state.picked ? 'بطاقات الطلاب المختارين'
-        : state.newOnly ? 'البطاقات الجديدة منذ آخر طباعة' + (state.halaqa === null ? '' : state.halaqa === '' ? ' — بدون حلقة' : ` — ${state.halaqa}`)
-        : (state.halaqa === null ? 'بطاقات جميع الطلاب' : state.halaqa === '' ? 'بطاقات الطلاب بدون حلقة' : `بطاقات ${state.halaqa}`)
+        : (state.newOnly ? 'البطاقات الجديدة منذ آخر طباعة'
+          : state.halaqa === null ? 'بطاقات جميع الطلاب' : state.halaqa === '' ? 'بطاقات الطلاب بدون حلقة' : `بطاقات ${state.halaqa}`)
+          + (state.newOnly && state.halaqa !== null ? (state.halaqa === '' ? ' — بدون حلقة' : ` — ${state.halaqa}`) : '')
           + (state.photoFilter === 'none' ? ' — بدون صورة' : state.photoFilter === 'with' ? ' — بصورة' : '');
     sub.textContent = n ? `${countLabel(n, L.units)} — ${countLabel(pages, PAGES)}` : all.length ? 'لا يوجد طلاب في هذا الاختيار' : 'أضف طلاباً لتظهر بطاقاتهم هنا';
     if (single) caption.textContent = `تُطبع في وسط صفحة A4 بحجمها الحقيقي${state.cuts ? ' مع علامات القص' : ''}.`;
@@ -1011,11 +1023,13 @@ export async function render(root, params = {}) {
       sheets.removeAttribute('aria-busy');
       emptyHost.append(h('div', { class: 'card cards-empty' }, emptyState({
         icon: 'users',
-        title: !all.length ? 'لا يوجد طلاب بعد' : state.picked ? 'لا يوجد طلاب مختارون في هذه التصفية'
+        title: !all.length ? 'لا يوجد طلاب بعد' : state.selExpired ? 'لم يعد هذا الاختيار محفوظاً'
+          : state.picked ? 'لا يوجد طلاب مختارون في هذه التصفية'
           : state.newOnly ? 'لا جديد منذ آخر طباعة'
           : state.photoFilter === 'none' ? 'لكل الطلاب هنا صور' : state.photoFilter === 'with' ? 'لا يوجد طلاب بصور هنا' : 'لا يوجد طلاب في هذه الحلقة',
+        text: state.selExpired && all.length ? 'رابط الاختيار يعمل في النافذة التي فُتح منها فقط. اختر الطلاب من جديد، أو اعرض كل البطاقات.' : undefined,
         action: !all.length ? (isScanner() ? syncLink() : h('a', { href: '#/students/new', class: 'btn btn-primary' }, icon('plus'), 'إضافة طالب'))
-          : state.picked ? h('button', { type: 'button', class: 'btn', onClick: () => { state.picked = null; refresh(); } }, 'إلغاء الاختيار')
+          : state.picked ? h('button', { type: 'button', class: 'btn', onClick: () => { state.picked = null; dropLink(); refresh(); } }, 'إلغاء الاختيار')
             : h('a', { href: '#/cards', class: 'btn' }, 'كل البطاقات'),
       })));
       return;

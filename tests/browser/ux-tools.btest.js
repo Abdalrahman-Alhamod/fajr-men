@@ -71,7 +71,7 @@ test('tools menu: a scanner gets only print cards and sort', async () => {
 
 test('tools menu: «طباعة الجديدة» only when something is new; the halaqa filter reaches print cards', async () => {
   await withDb(async (root) => {
-    const a = await repo.createStudent({ name: 'أحمد', halaqa: 'النور', photo: await photoBlob() });
+    await repo.createStudent({ name: 'أحمد', halaqa: 'النور', photo: await photoBlob() });
     await repo.saveSettings({ cardsPrintedAt: Date.now() + 60000 });
     await view(root);
     assert(!root.querySelector('[data-action="print-new"]'), 'nothing new after the print');
@@ -82,7 +82,6 @@ test('tools menu: «طباعة الجديدة» only when something is new; the 
     sel.dispatchEvent(new Event('change'));
     await tick(20);
     assertEqual(root.querySelector('[data-action="print-cards"]').getAttribute('href'), '#/cards?halaqa=' + encodeURIComponent('النور'));
-    assert(a.id);
     sel.value = sel.options[0].value; sel.dispatchEvent(new Event('change'));
   });
 });
@@ -127,6 +126,13 @@ test('tools menu: keyboard opens it; Escape and an outside tap close it; focus r
     assert(d.open, 'a tap inside keeps it open');
     sum.click();
     assert(!d.open, 'the summary toggles it shut');
+    assert(!sum.hasAttribute('aria-haspopup'), 'a details summary needs no aria-haspopup');
+    sum.click();
+    root.querySelector('[data-action="import"]').focus();
+    root.querySelector('[data-action="import"]').dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: root.querySelector('[data-action="print-cards"]') }));
+    assert(d.open, 'focus moving inside keeps it open');
+    d.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }));
+    assert(!d.open, 'focus leaving the menu closes it');
   });
 });
 

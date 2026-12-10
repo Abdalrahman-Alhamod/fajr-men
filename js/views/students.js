@@ -138,7 +138,7 @@ export async function render(root) {
     const cardsLink = h('a', { class: 'tools-item', 'data-action': 'print-cards' }, icon('qr', 20), 'طباعة البطاقات');
     const toolItem = (action, href, ic, label) => h('a', { class: 'tools-item', href, 'data-action': action }, icon(ic, 20), label);
     tools = h('details', { class: 'students-tools' },
-      h('summary', { class: 'btn btn-sm', 'aria-haspopup': 'true' }, icon('more', 18), 'أدوات'),
+      h('summary', { class: 'btn btn-sm' }, icon('more', 18), 'أدوات'),
       h('div', { class: 'students-tools-panel' },
         cardsLink,
         newCount > 0 ? toolItem('print-new', '#/cards?new=1', 'qr', `طباعة الجديدة (${toArabicDigits(newCount)})`) : null,
@@ -146,6 +146,10 @@ export async function render(root) {
           ? toolItem('quick-photos', '#/students/photos', 'camera', `إضافة الصور بسرعة (${toArabicDigits(missing)})`) : null,
         !scanner ? toolItem('import', '#/students/import', 'sheet', 'استيراد من Excel') : null,
         h('label', { class: 'tools-sort' }, h('span', null, 'ترتيب'), sortSel)));
+    // Tabbing out of the open menu closes it (focus moving to somewhere outside it).
+    tools.addEventListener('focusout', (e) => {
+      if (tools.open && e.relatedTarget && !tools.contains(e.relatedTarget)) tools.open = false;
+    });
     const meta = h('div', { class: 'list-meta' }, countEl, tools,
       h('span', { class: 'list-meta-month' }, icon('calendar', 16), 'الحضور في ', monthTitle(month)));
     const listHost = h('div');

@@ -7,6 +7,7 @@ import { h, icon, mount, toast, emptyState } from '../ui/dom.js';
 import { avatar } from '../ui/avatar.js';
 import { resizePhoto } from '../ui/image.js';
 import { appState, navigate } from '../app.js';
+import { matchRoute } from '../routes.js';
 import { listStudents, getStudent, createStudent, updateStudent, getSettings, listAttendance } from '../data/repo.js';
 import { presentDaysBefore } from '../core/attendance.js';
 import { listHalaqat } from '../core/search.js';
@@ -230,9 +231,18 @@ export async function render(root, params = {}) {
         navigate(`#/student/${encodeURIComponent(student.id)}`);
       } else {
         const created = await createStudent(fields);
+        // Sticky, so «طباعة بطاقته» can still be used on the student's page; it goes once used or once the user leaves it.
         const done = toast('تمت إضافة الطالب', 'success', {
-          action: { label: 'طباعة بطاقته', onClick: () => { done.remove(); navigate(`#/cards?id=${encodeURIComponent(created.id)}`); } },
+          sticky: true,
+          action: { label: 'طباعة بطاقته', onClick: () => { done.remove(); window.removeEventListener('hashchange', onLeave); navigate(`#/cards?id=${encodeURIComponent(created.id)}`); } },
         });
+        const onLeave = () => {
+          const m = matchRoute(location.hash);
+          if (m?.route?.path === '/student/:id' && m.params.id === created.id) return;
+          done.remove();
+          window.removeEventListener('hashchange', onLeave);
+        };
+        window.addEventListener('hashchange', onLeave);
         navigate(`#/student/${encodeURIComponent(created.id)}`);
       }
     } catch (err) {
