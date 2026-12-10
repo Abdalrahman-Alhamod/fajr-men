@@ -213,15 +213,20 @@ export function createPortal(opts) {
    * asked once, and the child moves to the one that has it.
    */
   async function refreshChild(child, cached, onNoData) {
+    const saved = () => children().some((c) => c.pid === child.pid);
     const r = await refreshSnapshot({ server: child.server, pid: child.pid, pkey: child.pkey, storage, fetch: f, timeout, cached });
+    // removed while the answer was on its way: no cache left behind for a child no longer saved
+    if (!saved()) { drop(storage, CACHE_PREFIX + child.pid); return r; }
     if (r.kind !== 'no-data') return r;
     onNoData?.(); // shown meanwhile
     const found = await findServer(child.pid, child.pkey, candidates(child.server));
     if (!found) return r;
-    storeCached(storage, child.pid, found.data, found.updatedAt);
     const list = children();
     const at = list.findIndex((c) => c.pid === child.pid);
-    if (at >= 0) { list[at] = { ...list[at], server: found.server }; setChildren(list); }
+    if (at < 0) return found; // removed meanwhile: nothing stored
+    storeCached(storage, child.pid, found.data, found.updatedAt);
+    list[at] = { ...list[at], server: found.server };
+    setChildren(list);
     child.server = found.server;
     return found;
   }
@@ -541,7 +546,9 @@ export function createPortal(opts) {
       else {
         const server = found ? found.server : sessionServer || DEFAULT_SYNC_SERVER;
         const entry = { id: card.id, name: card.name, server, pid: ids.pid, pkey: ids.pkey, addedAt: now() };
-        const same = list.findIndex((c) => c.id === card.id && (!found || c.server === found.server));
+        // the same student: with data, the same id on the server that has it (a rename keeps the id); without data, the
+        // same id and name (an id alone could be another mosque's student)
+        const same = list.findIndex((c) => c.id === card.id && (found ? c.server === found.server : c.name === card.name));
         // Replace a saved entry of the same student only with a card whose data exists and is not older than the saved
         // entry's last copy (an old pre-rename card still has its frozen row on the server).
         if (same >= 0 && (!found || found.updatedAt < cachedAt(list[same].pid))) { res = 'kept'; open = list[same].pid; }

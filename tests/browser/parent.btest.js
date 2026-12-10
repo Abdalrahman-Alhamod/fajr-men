@@ -4,7 +4,7 @@
 import { test, assert, assertEqual } from './harness.js';
 import * as repo from '../../js/data/repo.js';
 import * as sync from '../../js/data/sync.js';
-import { publishParents, publishIdle, PUBLISH_EVERY } from '../../js/data/parent-publish.js';
+import { publishParents, publishIdle, PUBLISH_EVERY, refusedCount } from '../../js/data/parent-publish.js';
 import { createFakeServer } from './fake-sync.js';
 import { cardParentIds, decryptSnapshot, encryptSnapshot, buildSnapshot, snapshotHash, snapshotTag } from '../../js/core/parent.js';
 import { todayYmd, addDays, monthOf, monthRange, shiftMonth } from '../../js/core/dates.js';
@@ -162,6 +162,45 @@ test('parent publish: chunks of 100; a failed chunk is sent again next time, a r
     assertEqual(s.fake.parent(other.pid).group, 'another', 'the other group keeps its row');
     t += PUBLISH_EVERY;
     assertEqual((await publishParents(opts)).changed, 0, 'the refused pid is not retried');
+    assertEqual(await refusedCount(), 1, 'the refused pid is counted (Settings → «بوابة الأهل»)');
+    assertEqual((await repo.getParentPublish()).refused, [other.pid]);
+    // the student is renamed: a new pid, accepted; the refused one is gone with the old name
+    await repo.updateStudent(students[0].id, { name: `${students[0].name} محمد` });
+    t += PUBLISH_EVERY;
+    assertEqual((await publishParents(opts)).uploaded, 1);
+    assertEqual(await refusedCount(), 0, 'renamed: nothing refused');
+  } finally { await cleanup(); }
+});
+
+test('parent publish: a refused pid counted from the server answer; accepted later, it is taken off; another group starts at 0', async () => {
+  try {
+    const s = await setup();
+    let t = noonToday();
+    const { a } = await threeStudents(t);
+    const ids = await cardParentIds(a.id, a.name);
+    // a fake server answer refusing one pid (the row is another group's)
+    let refuse = true;
+    const fetch = async (url, init) => {
+      const res = await s.fake.fetch(url, init);
+      if (!refuse || init?.method !== 'PUT' || !String(url).includes('/v1/parent')) return res;
+      const body = await res.json();
+      return new Response(JSON.stringify({ accepted: body.accepted - 1, refused: [ids.pid] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const opts = { fetch, now: () => t };
+    assertEqual(await refusedCount(), 0, 'nothing before a run');
+    assertEqual((await publishParents(opts)).uploaded, 3);
+    assertEqual(await refusedCount(), 1);
+    // its snapshot changes and the server now accepts it
+    refuse = false;
+    await repo.markPresent(a.id, addDays(todayYmd(new Date(t)), -1), 'manual');
+    t += PUBLISH_EVERY;
+    await publishParents(opts);
+    assertEqual(await refusedCount(), 0, 'accepted: off the list');
+    // bookkeeping of another group does not count
+    await repo.setParentPublish({ ...(await repo.getParentPublish()), refused: ['x'] });
+    assertEqual(await refusedCount(), 1);
+    await repo.setSyncState({ group: 'other-group' });
+    assertEqual(await refusedCount(), 0, 'another group: 0');
   } finally { await cleanup(); }
 });
 
@@ -568,14 +607,9 @@ test('portal: an already saved card opens the child without a second entry; a re
     await p.portal.settled();
     assertEqual([p.root.dataset.screen, p.root.querySelector('.pp-name').textContent], ['child', c.name], 'opened');
     assertEqual(loadChildren(storage).map((x) => x.name), [c.name, other.name], 'no duplicate, in the order added');
-    // a reprinted card after a rename, before its data is published: the saved entry stays and opens
+    // a reprinted card after a rename, published: the entry follows the new card
     const renamed = { id: c.id, name: `${c.name} حسن` };
     const oldPid = (await cardParentIds(c.id, c.name)).pid;
-    assertEqual(await p.portal.addCard(encodeStudentQr(renamed)), 'kept');
-    await p.portal.settled();
-    assertEqual(p.root.querySelector('.pp-name').textContent, c.name, 'the saved child opened');
-    assertEqual(loadChildren(storage).map((x) => x.name), [c.name, other.name]);
-    // published: the entry follows the new card
     await srv.publish(renamed, sampleSnapshot({ name: renamed.name }), Date.now() + 60_000);
     assertEqual(await p.portal.addCard(encodeStudentQr(renamed)), 'updated');
     assertEqual(loadChildren(storage).map((x) => x.name), [renamed.name, other.name]);
@@ -589,6 +623,48 @@ test('portal: an already saved card opens the child without a second entry; a re
     await p.portal.settled();
     assertEqual([...p.root.querySelectorAll('.pp-kid-name')].map((e) => e.textContent), [renamed.name, other.name], 'two children, two mosques');
     assertEqual([...p.root.querySelectorAll('.pp-kid-mosque')].map((e) => e.textContent), ['مسجد النور', 'مسجد الهدى']);
+  } finally { p.done(); }
+});
+
+test('portal: a card with no data matches a saved child only on the same id AND name (another mosque\'s student may share the id)', async () => {
+  const srv = parentServer();
+  const storage = memoryStorage();
+  const c = card();
+  await srv.publish(c, sampleSnapshot({ name: c.name }));
+  const p = await portal({ fetch: srv.fetch, storage, startCamera: fakeCamera().start });
+  try {
+    assertEqual(await p.portal.addCard(encodeStudentQr(c)), 'added');
+    // the same 6-char id, another student (another mosque), nothing published yet: a second child, never the first one
+    const stranger = { id: c.id, name: 'سعيد الأحمد' };
+    assertEqual(await p.portal.addCard(encodeStudentQr(stranger)), 'added');
+    await p.portal.settled();
+    assertEqual(loadChildren(storage).map((x) => x.name), [c.name, stranger.name], 'both saved');
+    assertEqual(p.root.querySelector('.pp-name')?.textContent, stranger.name, 'the new child opens');
+  } finally { p.done(); }
+});
+
+test('portal: a child removed while its page loads leaves no cached copy behind', async () => {
+  const srv = parentServer();
+  const storage = memoryStorage();
+  const c = card();
+  await srv.publish(c, sampleSnapshot({ name: c.name }));
+  let release = null;
+  const slow = async (url, init) => {
+    if (String(url).includes('/v1/parent/') && release === null) await new Promise((r) => { release = r; });
+    return srv.fetch(url, init);
+  };
+  const p = await portal({ fetch: slow, storage, startCamera: fakeCamera().start });
+  try {
+    // saved without the network (as an earlier visit would have), then opened: its page waits on the slow answer
+    const ids = await cardParentIds(c.id, c.name);
+    storage.setItem('fajr-portal:children', JSON.stringify([{ id: c.id, name: c.name, server: DEFAULT_SYNC_SERVER, pid: ids.pid, pkey: ids.pkey, addedAt: 1 }]));
+    p.portal.go({ name: 'child', pid: ids.pid });
+    for (let i = 0; i < 100 && !release; i++) await new Promise((r) => setTimeout(r, 10));
+    assert(release, 'the page asked the server');
+    storage.setItem('fajr-portal:children', '[]'); // removed meanwhile (another tab)
+    release();
+    await p.portal.settled();
+    assert(![...storage.m.keys()].some((k) => k.startsWith('fajr-parent:')), `no cache: ${[...storage.m.keys()].join(', ')}`);
   } finally { p.done(); }
 });
 

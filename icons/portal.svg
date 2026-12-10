@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- بوابة الأهل (the parent portal, parent/): the app icon (icon.svg) with a parent badge, so a phone holding both
+       apps tells them apart. Full-bleed background; the artwork and the badge stay inside the central 80% circle
+       (maskable safe zone). -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0B1B33"/>
+      <stop offset=".55" stop-color="#12284A"/>
+      <stop offset=".74" stop-color="#3A3460"/>
+      <stop offset="1" stop-color="#0B1B33"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F6C35A"/>
+      <stop offset=".5" stop-color="#F2B544"/>
+      <stop offset="1" stop-color="#F08A6B"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="256" cy="372" r="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F2B544" stop-opacity=".6"/>
+      <stop offset=".5" stop-color="#F08A6B" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#F08A6B" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="above"><rect x="0" y="0" width="512" height="372"/></clipPath>
+    <mask id="moon">
+      <rect width="512" height="512" fill="#fff"/>
+      <circle cx="180" cy="128" r="36" fill="#000"/>
+    </mask>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)"/>
+  <rect width="512" height="372" fill="url(#glow)"/>
+  <!-- rising sun, cut by the horizon -->
+  <circle cx="256" cy="372" r="150" fill="url(#sun)" clip-path="url(#above)"/>
+  <!-- crescent and stars -->
+  <circle cx="160" cy="142" r="42" fill="#FFF6DE" mask="url(#moon)"/>
+  <circle cx="222" cy="112" r="5" fill="#FFF6DE"/>
+  <circle cx="122" cy="212" r="3.5" fill="#FFF6DE" opacity=".75"/>
+  <g fill="#081426">
+    <!-- minaret -->
+    <path d="M318 372V206h-6v-16h12v-22h-4v-10h4l16-36 16 36h4v10h-4v22h12v16h-6v166z" stroke="#F2B544" stroke-opacity=".35" stroke-width="2" stroke-linejoin="round"/>
+    <rect x="337" y="100" width="6" height="26" rx="3"/>
+    <circle cx="340" cy="98" r="6" fill="#F2B544"/>
+    <!-- prayer hall and dome -->
+    <path d="M138 372V306h16c0-44 34-70 74-82 40 12 74 38 74 82h16v66z"/>
+    <rect x="225" y="190" width="6" height="34" rx="3"/>
+    <!-- ground -->
+    <rect x="0" y="370" width="512" height="142"/>
+  </g>
+  <!-- small crescent on the dome -->
+  <path d="M228 168a12 12 0 1 0 12 15 10 10 0 1 1-12-15z" fill="#F2B544"/>
+  <!-- lit arched windows and door -->
+  <g fill="#F2B544">
+    <path d="M216 372v-30a12 12 0 0 1 24 0v30z"/>
+    <path d="M172 340v-14a8 8 0 0 1 16 0v14z" opacity=".85"/>
+    <path d="M268 340v-14a8 8 0 0 1 16 0v14z" opacity=".85"/>
+    <path d="M334 262v-14a6 6 0 0 1 12 0v14z" opacity=".85"/>
+  </g>
+  <!-- horizon -->
+  <rect x="72" y="370" width="368" height="6" rx="3" fill="#F6C35A"/>
+  <rect x="140" y="394" width="232" height="6" rx="3" fill="#F2B544" opacity=".4"/>
+  <rect x="196" y="414" width="120" height="5" rx="2.5" fill="#F08A6B" opacity=".28"/>
+  <!-- parent badge: a parent and a child, navy on gold -->
+  <g transform="translate(352 352)">
+    <circle r="62" fill="#0B1B33"/>
+    <circle r="54" fill="#F6C35A"/>
+    <g fill="#0B1B33">
+      <circle cx="-14" cy="-20" r="12"/>
+      <path d="M-38 30v-14c0-14 11-24 24-24s24 10 24 24v14z"/>
+      <circle cx="21" cy="-1" r="9"/>
+      <path d="M4 30v-8c0-10 8-17 17-17s17 7 17 17v8z"/>
+    </g>
+  </g>
+</svg>
