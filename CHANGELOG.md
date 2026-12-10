@@ -9,6 +9,17 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.8.1] — 2026-12-10
+
+### Fixed
+- **«بطاقات QR» on narrow phones:** the one-line «خيارات الطباعة» summary pushed the whole top of the screen 11 px past the
+  edge at 360 px wide (and more at 320 px). The line now shortens with «…» and the screen fits every width.
+
+### Tests
+- The layout check measures every element against the screen edges, not only the page width (a clipping container hid
+  this overflow), and runs every screen at 320, 360, 390 and 1280 px.
+- The update check waits for the reload itself instead of a fixed delay, so a slow CI runner does not fail it.
+
 ## [1.8.0] — 2026-12-10
 
 ### Added

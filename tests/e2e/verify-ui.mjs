@@ -266,6 +266,23 @@ const AUDIT = `(() => {
       if (!ell && (el.scrollWidth > el.clientWidth + 1 && /hidden|clip/.test(s.overflowX))) out.clipped.push(el.className + ': ' + el.textContent.trim().slice(0, 40));
     }
   }
+  // The page width alone misses overflow that a clipping ancestor hides (1.8.0: the cards screen spilled 11px at 360 while
+  // the document stayed 360 wide). So also measure every visible element against the viewport, except inside a
+  // horizontal scroller (tables, chip rows), where sliding past the edge is the design.
+  const vw = document.documentElement.clientWidth; const off = [];
+  for (const root of roots) {
+    for (const el of root.querySelectorAll('*')) {
+      // .sheet-frame: the print preview, where the A4 sheet is scaled (and zoomed to one card) inside a clipping frame.
+      if (!isVisible(el) || getComputedStyle(el).position === 'fixed' || el.closest('.sheet-frame')) continue;
+      let p = el.parentElement; let scroller = false;
+      for (; p && p !== document.body; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) { scroller = true; break; }
+      if (scroller) continue;
+      const r = el.getBoundingClientRect(); const px = Math.max(r.right - vw, -r.left);
+      if (px > 1) off.push({ px: Math.round(px), what: el.tagName + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\\s+/).join('.') : '') });
+    }
+  }
+  out.offscreen = off.slice(0, 5).map((o) => o.what + ' ' + o.px + 'px');
+  out.overflow = Math.max(out.overflow, ...off.map((o) => o.px));
   return out;
 })()`;
 
@@ -2623,11 +2640,11 @@ async function matrixLogoCards() {
   } finally { await b.close(); }
 }
 
-/** Every route at 360 / 390 / 1280: no horizontal overflow, no overlapping headers/controls. */
+/** Every route at 320 / 360 / 390 / 1280: no horizontal overflow, no overlapping headers/controls. */
 async function matrixLayout() {
   const dir = join(outDir, 'matrix', 'layout');
   mkdirSync(dir, { recursive: true });
-  for (const [w, h] of [[360, 740], [390, 844], [1280, 800]]) {
+  for (const [w, h] of [[320, 640], [360, 740], [390, 844], [1280, 800]]) {
     const b = await launch();
     try {
       await b.viewport(w, h);
@@ -2638,7 +2655,7 @@ async function matrixLayout() {
         if (hash.startsWith('#/cards')) await cardsReady(b);
         const a = await b.evaluate(AUDIT);
         const o = await b.evaluate(OVERLAP);
-        check(`matrix layout ${w} ${hash}: no horizontal overflow, no overlapping headers/buttons/labels`, a.overflow <= 1 && !o.length, `overflow ${a.overflow}; ${o.slice(0, 3).join(' | ')}`);
+        check(`matrix layout ${w} ${hash}: no horizontal overflow, no overlapping headers/buttons/labels`, a.overflow <= 1 && !o.length, `overflow ${a.overflow} ${(a.offscreen || []).join(', ')}; ${o.slice(0, 3).join(' | ')}`);
         if (o.length) await b.screenshot(join(dir, `${w}-${fileName(hash)}.png`), { full: true });
       }
       check(`matrix layout ${w}: no page JS errors`, !b.errors.length, b.errors.join(' | '));
