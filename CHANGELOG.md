@@ -9,6 +9,16 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.7] — 2026-12-10
+
+### Changed
+- **Card front:** the logo sits beside the photo at its full height; the mosque name and «رجال الفجر» share one navy
+  row under both, then the student's name. Every larger portrait size uses this standard layout scaled to the card
+  (logo, names and QR grow with it) instead of the short side panel.
+
+### Fixed
+- Names ending in «ي» («أبي») lost the dots under the last letter on cards (the line clamp clipped them).
+
 ## [1.10.6] — 2026-12-10
 
 ### Changed

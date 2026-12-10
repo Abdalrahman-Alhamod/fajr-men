@@ -1354,8 +1354,19 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 .badge-panel.is-header { flex-direction: row; gap: 2mm; padding: 1mm calc(2.4mm - 1.2mm * var(--bt)); }
 .badge-panel.is-header .badge-logo { inline-size: 7mm; block-size: 7mm; }
 .badge-panel.is-header .badge-brand { font-size: 2.9mm; -webkit-line-clamp: 2; line-clamp: 2; }
+.badge-panel.is-logo { padding: 0; gap: 0; }
+.badge-panel.is-logo.has-halaqa { justify-content: flex-start; padding-block: 1.4mm 7.4mm; }
+.badge-panel.is-logo .badge-logo { border-radius: 20%; padding: 6%; }
+.badge-panel.is-logo .badge-logo.is-mark { padding: 0; }
+/* the standard layout: the mosque name and «رجال الفجر» in one line under the logo and the photo */
+.badge-brandrow { display: flex; align-items: center; justify-content: center; padding-inline: 1.2mm; overflow: hidden; white-space: nowrap;
+  border-radius: calc(1.6mm * var(--bg)); background: linear-gradient(160deg, #0B1B33 0%, #1F3263 100%); color: #FFFFFF; line-height: 1.2; }
+.badge-brandrow .badge-brand { font-size: 1em; line-height: 1.2; -webkit-line-clamp: 1; line-clamp: 1; overflow-wrap: normal; text-overflow: ellipsis; }
+.badge-brandrow .badge-product { flex: none; font-size: .86em; font-weight: 700; }
 .badge-name { display: flex; align-items: center; justify-content: center; text-align: center; }
 .qr-badge .qr-card-name { line-height: 1.22; text-align: center; }
+/* the clamp clips at the line box: room under the last line for the dots below it («أبي», «بن»), without moving it */
+.qr-card-name, .badge-brand, .back-brand { padding-block-end: .22em; margin-block-end: -.22em; }
 .badge-halaqa { display: flex; align-items: center; justify-content: center; }
 .qr-badge .qr-card-halaqa { font-size: calc((2.8mm + .2mm * var(--bt)) * var(--bg)); padding: .2mm 2.4mm; }
 /* arr-A: the halaqa sits inside the brand panel, under a gold rule */

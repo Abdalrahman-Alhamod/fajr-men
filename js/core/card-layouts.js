@@ -308,13 +308,19 @@ function portrait(L, { photo, halaqa }, c) {
     const pbox = { x: W - p - ph, y: top, w: ph, h: ph };
     const colW = pbox.x - 2.2 - p;
     const nameY = top + ph + 0.5;
+    // 'A': the logo panel beside the photo (the same height), the mosque name and «رجال الفجر» in a row under
+    // both, the student's name under that row
+    const phA = Math.min(MAX_PHOTO_MM, W * lerp(22 / 54, 30 / 70, t));
+    const pboxA = { x: W - p - phA, y: top, w: phA, h: phA };
+    const brandRow = { x: p, y: top + phA + 0.6, w: cw, h: lerp(4.6, 5.2, t) };
+    const nameYA = brandRow.y + brandRow.h + 0.3;
     const arrA = (q) => {
       const qr = qrAt(q);
-      const name = { x: p, y: nameY, w: cw, h: qr.y - 0.2 - nameY };
+      const name = { x: p, y: nameYA, w: cw, h: qr.y - 0.2 - nameYA };
       if (name.h < nameNeed - 1e-9) return null;
-      const panel = { x: p, y: top, w: colW, h: ph };
+      const panel = { x: p, y: top, w: pboxA.x - 2.2 - p, h: phA };
       const hal = halaqa ? { x: panel.x + 1, y: panel.y + panel.h - 7.2, w: panel.w - 2, h: 6 } : null; // inside the panel, 2 lines
-      return { arr: 'A', b: { photo: pbox, panel, name, halaqa: hal, qr, id, text: full } };
+      return { arr: 'A', b: { photo: pboxA, panel, brand: brandRow, name, halaqa: hal, qr, id, text: full } };
     };
     const a = arrA(Math.min(cw, Math.max(qrMin, W * (37.5 / 54))));
     if (a) return a;
@@ -329,7 +335,7 @@ function portrait(L, { photo, halaqa }, c) {
         return { arr: 'B', b: { photo: pbox, panel, name, halaqa: hal, qr: qrAt(qB), id, text: { x: p, y: top, w: colW, h: ph } } };
       }
     }
-    const qShrunk = qrBottom - 0.2 - nameY - nameNeed;
+    const qShrunk = qrBottom - 0.2 - nameYA - nameNeed;
     return (qShrunk >= qrMin - 1e-9 && arrA(qShrunk)) || { issue: 'small' };
   }
   const panel = { x: p, y: top, w: cw, h: c.headerH };
@@ -415,7 +421,55 @@ const brandMinOf = (L) => (L.orient === 'l' || Math.min(L.cardW, L.cardH) > 70 +
  * The boxes of one option set, without degrading: {b, arr, t, issue: null|'qr'|'small'}. `small`: use the
  * standard badge's proportions (t = 0) whatever the size; the name's minimum font size still follows the size.
  */
+/**
+ * A portrait badge with a photo larger than the standard one: the standard badge's arrangement ('A': the tall
+ * brand panel with the big logo, the mosque name and «رجال الفجر», the name under the photo), every box and font
+ * scaled by the same factor `k` (the height that fits), the panel, the name and the id stretched to the width.
+ * Null when the card is not larger, or the scaled boxes break a hard rule (compose then falls back).
+ */
+function scaledStd(L, { halaqa, punch }, c) {
+  const S = rawLayout(DEFAULT_LAYOUT);
+  if (L.orient === 'l' || L.key === S.key || L.cardW <= S.cardW + 1e-9) return null;
+  const s = compose(S, { photo: true, halaqa, punch }, true);
+  if (!s.b || s.arr !== 'A') return null;
+  const W = L.cardW, H = L.cardH, sTop = punch ? BADGE_BAND_MM + 0.8 : S.safeMm, top = c.top;
+  const k = Math.min(W / S.cardW, (H - top) / (S.cardH - sTop));
+  if (k <= 1 + 1e-9) return null;
+  const sb = s.b, p = Math.max(L.safeMm, S.safeMm * k);
+  // bottom up: the id, the QR (never under the size's floor: md-p 40 mm), the name; the photo and the panel
+  // take k too, or less when a larger QR floor needs the room
+  const idH = sb.id.h * k;
+  const id = { x: p, y: H - (S.cardH - sb.id.y) * k, w: W - 2 * p, h: idH };
+  const q = Math.min(W - 2 * p, Math.max(sb.qr.w * k, qrBoxFor(Math.max(MIN_QR_MM, L.minSymbolMm))));
+  const qr = { x: (W - q) / 2, y: id.y - (sb.id.y - sb.qr.y - sb.qr.h) * k - q, w: q, h: q };
+  const nameMin = Math.max(c.nameMin, sb.nameMin * k); // (3.2 mm on a card 70 mm and wider)
+  const nameH = Math.max(sb.name.h * k, 2 * nameMin * BADGE_NAME_LH);
+  const nameY = qr.y - (sb.qr.y - sb.name.y - sb.name.h) * k - nameH;
+  const kp = Math.min(k, (nameY - top) / (sb.name.y - sTop), MAX_PHOTO_MM / sb.photo.w);
+  const Y = (y) => top + (y - sTop) * kp;
+  const ph = sb.photo.w * kp;
+  const photoB = { x: W - p - ph, y: Y(sb.photo.y), w: ph, h: ph };
+  const gap = (sb.photo.x - sb.panel.x - sb.panel.w) * k;
+  const panel = { x: p, y: Y(sb.panel.y), w: photoB.x - gap - p, h: sb.panel.h * kp };
+  const name = { x: p, y: nameY, w: W - 2 * p, h: nameH };
+  const brand = { x: p, y: Y(sb.brand.y), w: W - 2 * p, h: sb.brand.h * kp };
+  const hal = sb.halaqa ? { x: panel.x + (sb.halaqa.x - sb.panel.x) * kp, y: Y(sb.halaqa.y), w: panel.w - (sb.panel.w - sb.halaqa.w) * kp, h: sb.halaqa.h * kp } : null;
+  const band = punch ? { x: 0, y: 0, w: W, h: BADGE_BAND_MM } : null;
+  const hole = punch ? { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 } : null;
+  const b = {
+    band, hole, photo: photoB, panel, brand, name, halaqa: hal, qr, id, text: { x: p, y: top, w: W - 2 * p, h: id.y + idH - top },
+    panelMode: 'column', nameMax: sb.nameMax * k, nameMin, degraded: false, arr: 'A', t: 0, grow: k,
+  };
+  const issue = issueOf(L, b, 'A', { halaqa, punch }, { ...c, t: 0, nameNeed: 2 * b.nameMin * BADGE_NAME_LH });
+  return issue ? null : { b, arr: 'A', t: 0, issue: null };
+}
+
 function compose(L, { photo, halaqa, punch }, small = false) {
+  if (photo && !small) {
+    const top = punch ? BADGE_BAND_MM + 0.8 : L.safeMm;
+    const sc = scaledStd(L, { halaqa, punch }, { top, nameMin: lerp(2.9, 3.2, scaleOf(L)), nameNeed: 2 * lerp(2.9, 3.2, scaleOf(L)) * BADGE_NAME_LH, brandMin: brandMinOf(L) });
+    if (sc) return sc;
+  }
   const W = L.cardW, S = Math.min(L.cardW, L.cardH);
   const t = small ? 0 : scaleOf(L);
   const grow = small ? 1 : Math.max(1, Math.sqrt(S / 70)); // beyond 70 mm, fonts and the header grow gently
@@ -440,7 +494,7 @@ function compose(L, { photo, halaqa, punch }, small = false) {
 function issueOf(L, b, arr, { halaqa, punch }, c) {
   if (symbolMmInBox(b.qr.w, QR_MODULES) < Math.max(MIN_QR_MM, L.minSymbolMm) - 1e-9) return 'qr';
   const safe = { x: L.safeMm, y: punch ? BADGE_BAND_MM : EDGE_MM, w: L.cardW - 2 * L.safeMm, h: L.cardH - EDGE_MM - (punch ? BADGE_BAND_MM : EDGE_MM) };
-  const boxes = [b.photo, b.panel, b.name, b.halaqa, b.qr, b.id].filter(Boolean);
+  const boxes = [b.photo, b.panel, b.brand, b.name, b.halaqa, b.qr, b.id].filter(Boolean);
   if (boxes.some((x) => !(x.w > 0 && x.h > 0) || !boxWithin(x, safe))) return 'small';
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
     const pair = [boxes[i], boxes[j]];
@@ -557,6 +611,14 @@ function brandOf(b, arr, t, halaqa, floor = 0) {
     }
     const f = P.h / 13.2;
     return { mode: 'column', w: P.w - 2.4, h: P.h - 7.4 * f - 0.6, max: clamp(2.2 * f, 1.5, 4), min: 1.5, lines: 2, logo: 5.4 * f, gap: 0.6, lh: B_LH, product: false };
+  }
+  if (arr === 'A' && b.brand) {
+    // the panel holds the logo alone (and the halaqa line under it); the mosque name and «رجال الفجر» go in the
+    // row under the photo: one line, `max` from the row's height, `logo` the panel's square less its padding
+    const R = b.brand, f = R.h / 4.6;
+    const logo = halaqa && b.halaqa ? P.h - 1.4 - 7.4 - 0.6 : Math.min(P.h, P.w) - 2.4 * f;
+    const min = floor || 1.8;
+    return { mode: 'row', w: R.w - 2.4 * f, h: R.h, max: Math.max(min, (R.h - 0.6 * f) / 1.2), min, lines: 1, logo, gap: 1.6 * f, lh: 1.2, product: true };
   }
   // 'A' (portrait, the halaqa pill inside the panel when shown) and 'L' (landscape, the pill under the name)
   const f = clamp(P.h / 26, 0.4, 1.6);

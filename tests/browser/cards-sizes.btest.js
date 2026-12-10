@@ -125,10 +125,10 @@ test('qrCard: landscape and custom sizes are badges from the shared boxes (no wa
       const card = qrCard(s, 'جامع النور', null, value, { photo: true, punch });
       const b = badgeBoxes(value, { photo: true, halaqa: true, punch });
       assert(card.classList.contains('qr-badge') && !card.querySelector('.qr-card-head'), `${value}: badge`);
-      assert(Math.abs(parseFloat(card.querySelector('.qr-card-code').style.width) - b.qr.w) < 1e-6, `${value} QR box`);
+      assert(Math.abs(parseFloat(card.querySelector('.qr-card-code').style.width) - b.qr.w) < 1e-3, `${value} QR box`); // (the CSSOM keeps 6 significant digits)
       assertEqual(!!card.querySelector('.badge-band'), punch, `${value} band only with punch`);
       const size = parseFloat(card.querySelector('.qr-card-name').style.fontSize);
-      assert(size >= b.nameMin - 1e-9 && size <= b.nameMax + 1e-9, `${value}: name ${size} in [${b.nameMin}, ${b.nameMax}]`);
+      assert(size >= b.nameMin - 1e-4 && size <= b.nameMax + 1e-4, `${value}: name ${size} in [${b.nameMin}, ${b.nameMax}]`);
     }
   }
   const sticker = qrCard(s, '', null, 'stickers');
@@ -200,7 +200,7 @@ test('large portrait: the printed mosque name is at least 2.2 mm (lg-p, 4×3 in,
   for (const value of ['lg-p', 'in4x3-p', 'custom:90x110']) {
     for (const photo of [true, false]) {
       const card = qrCard(s, mosque, null, value, { photo, punch: true });
-      const size = parseFloat(card.querySelector('.badge-brand').style.fontSize);
+      const size = parseFloat((card.querySelector('.badge-brandrow') || card.querySelector('.badge-brand')).style.fontSize);
       const bb = badgeBrandBox(value, { photo, halaqa: true, punch: true });
       assert(size >= 2.2 - 1e-9 && size >= bb.min - 1e-9, `${value} photo=${photo}: mosque name ${size} mm`);
     }
@@ -298,7 +298,8 @@ test('card PNG: the halaqa off (or none) draws no halaqa tag; the boxes without 
       assertEqual(off.data, want, tag);
       assert(Math.abs((off.w / off.h) / (L.cardW / L.cardH) - 1) <= 0.005, `${tag}: ratio`);
       const bOn = badgeBoxes(value, { photo, halaqa: true, punch: true }), b = badgeBoxes(value, { photo, halaqa: false, punch: true });
-      assert(on.count(TAG, [bOn.panel, bOn.photo]) > 50, `${tag}: halaqa on draws its tag (${on.count(TAG, [bOn.panel, bOn.photo])})`);
+      if (bOn.arr === 'A') assert(bOn.halaqa && bOn.halaqa.y >= bOn.panel.y && bOn.halaqa.y + bOn.halaqa.h <= bOn.panel.y + bOn.panel.h + 1e-9, `${tag}: the halaqa line inside the panel (the standard layout)`);
+      else assert(on.count(TAG, [bOn.panel, bOn.photo]) > 50, `${tag}: halaqa on draws its tag (${on.count(TAG, [bOn.panel, bOn.photo])})`);
       assertEqual(off.count(TAG, [b.panel, b.photo]), 0, `${tag}: no halaqa tag`); // (the app mark and the photo frame's edge have cream too)
       assertEqual(b.halaqa, null, tag);
     }

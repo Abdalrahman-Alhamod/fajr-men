@@ -163,21 +163,33 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
   const bb = badgeBrandBox(L.key, opts);
   // Same rule as the PNG badge (ui/board-canvas drawBadge, column mode): «رجال الفجر» goes under the mosque name
   // only when the name fits whole in 2 lines at (nearly) the largest size, in the panel less the product line.
-  const productH = bb.h - 3.6;
-  // (never below the brand's floor: on a landscape badge and on a portrait one over 70 mm wide the product line
-  // goes before the name shrinks under 2.2 mm, core/card-layouts BRAND_MIN_MM)
-  const s2 = fitNameSize(brandName, { w: bb.w, h: productH, max: bb.max, min: Math.max(bb.min, bb.max - 0.4), lh: bb.lh }, 2);
-  const withProduct = !!mosqueName && bb.product && fitsLines(brandName, bb.w, s2, 2)
-    && (fitsLines(brandName, bb.w, s2, 1) ? 1 : 2) * s2 * bb.lh <= productH + 1e-9;
-  const brandLines = withProduct ? 2 : bb.lines;
-  const brandSize = withProduct ? s2 : fitNameSize(brandName, { w: bb.w, h: bb.h, max: bb.max, min: bb.min, lh: bb.lh }, bb.lines);
-  const brand = h('span', { class: 'badge-brand' }, brandName);
-  Object.assign(brand.style, { fontSize: `${brandSize}mm`, lineHeight: String(bb.lh), webkitLineClamp: String(brandLines), lineClamp: String(brandLines) });
+  let panel, brandRow = null;
   const logoEl = h('img', { class: ['badge-logo', logoSrc ? plateClass(logoSrc) : 'is-mark'], src: logoSrc || MARK_SRC, alt: '' });
   Object.assign(logoEl.style, { inlineSize: `${bb.logo}mm`, blockSize: `${bb.logo}mm` });
-  const panel = at(h('div', { class: ['badge-panel', `is-${b.panelMode}`, halaqa && b.arr === 'A' && 'has-halaqa'] },
-    logoEl, brand, withProduct ? h('span', { class: 'badge-product' }, APP_NAME) : null), b.panel);
-  panel.style.gap = `${bb.gap}mm`;
+  if (bb.mode === 'row') {
+    // the standard layout: the logo alone beside the photo; the mosque name and «رجال الفجر» in one line under both
+    const both = !!mosqueName && fitsLines(`${brandName}  ${APP_NAME}`, bb.w, Math.max(bb.min, bb.max * 0.8), 1);
+    const size = both ? fitNameSize(`${brandName}  ${APP_NAME}`, { w: bb.w, h: bb.h, max: bb.max, min: bb.max * 0.8, lh: bb.lh }, 1)
+      : fitNameSize(brandName, { w: bb.w, h: bb.h, max: bb.max, min: bb.min, lh: bb.lh }, 1);
+    const brand = h('span', { class: 'badge-brand' }, brandName);
+    brandRow = at(h('div', { class: 'badge-brandrow' }, brand, both ? h('span', { class: 'badge-product' }, APP_NAME) : null), b.brand);
+    Object.assign(brandRow.style, { fontSize: `${size}mm`, gap: `${bb.gap}mm` });
+    panel = at(h('div', { class: ['badge-panel', 'is-logo', halaqa && 'has-halaqa'] }, logoEl), b.panel);
+  } else {
+    const productH = bb.h - 3.6;
+    // (never below the brand's floor: on a landscape badge and on a portrait one over 70 mm wide the product line
+    // goes before the name shrinks under 2.2 mm, core/card-layouts BRAND_MIN_MM)
+    const s2 = fitNameSize(brandName, { w: bb.w, h: productH, max: bb.max, min: Math.max(bb.min, bb.max - 0.4), lh: bb.lh }, 2);
+    const withProduct = !!mosqueName && bb.product && fitsLines(brandName, bb.w, s2, 2)
+      && (fitsLines(brandName, bb.w, s2, 1) ? 1 : 2) * s2 * bb.lh <= productH + 1e-9;
+    const brandLines = withProduct ? 2 : bb.lines;
+    const brandSize = withProduct ? s2 : fitNameSize(brandName, { w: bb.w, h: bb.h, max: bb.max, min: bb.min, lh: bb.lh }, bb.lines);
+    const brand = h('span', { class: 'badge-brand' }, brandName);
+    Object.assign(brand.style, { fontSize: `${brandSize}mm`, lineHeight: String(bb.lh), webkitLineClamp: String(brandLines), lineClamp: String(brandLines) });
+    panel = at(h('div', { class: ['badge-panel', `is-${b.panelMode}`, halaqa && b.arr === 'A' && 'has-halaqa'] },
+      logoEl, brand, withProduct ? h('span', { class: 'badge-product' }, APP_NAME) : null), b.panel);
+    panel.style.gap = `${bb.gap}mm`;
+  }
   let photoEl = null;
   if (b.photo) {
     photoEl = at(h('div', { class: 'badge-photo' }, avatar(student, 96)), b.photo);
@@ -188,6 +200,7 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
     b.band ? at(h('div', { class: 'badge-band' }, at(h('span', { class: 'badge-hole', 'aria-hidden': 'true' }), b.hole)), b.band) : null,
     photoEl,
     panel,
+    brandRow,
     at(h('div', { class: 'badge-name' }, name), b.name),
     halaqa ? at(h('div', { class: 'badge-halaqa' }, h('span', { class: 'qr-card-halaqa' }, halaqa)), b.halaqa) : null,
     code,

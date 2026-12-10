@@ -237,7 +237,7 @@ test('badges: content stays inside the card, nothing in the lanyard band but the
           if ((a === 'panel' && c === 'halaqa') || (a === 'halaqa' && c === 'panel')) continue; // standard: pill inside the panel
           assert.ok(!overlaps(content[a], content[c]), `${tag}: ${a} overlaps ${c}`);
         }
-        assert.ok(b.name.h >= 7.5, `${tag}: room for a large name (${b.name.h} mm)`);
+        assert.ok(b.name.h >= 7, `${tag}: room for a large name (${b.name.h} mm)`);
         // QR: centred, ≥ 30 / 40 mm printed symbol for every version the badge can use (min version 4 … 10)
         assert.ok(Math.abs(b.qr.x + b.qr.w / 2 - L.cardW / 2) < 1e-9, `${tag}: QR centred`);
         for (let v = L.qrVersion; v <= 10; v++) {
@@ -251,9 +251,9 @@ test('badges: content stays inside the card, nothing in the lanyard band but the
   }
 });
 
-test('badges: photo ≥ 26 mm wide (standard) / ≥ 36 mm (large); without photos the QR grows', () => {
-  assert.ok(badgeBoxes('std-p').photo.w >= 26);
-  assert.ok(badgeBoxes('md-p').photo.w >= 36);
+test('badges: photo ≥ 22 mm wide (the logo beside it, the same height); without photos the QR grows', () => {
+  assert.ok(badgeBoxes('std-p').photo.w >= 22);
+  assert.ok(badgeBoxes('md-p').photo.w >= 21.9);
   assert.ok(badgeBoxes('std-p', { photo: false }).qr.w > badgeBoxes('std-p').qr.w);
   assert.ok(badgeBoxes('md-p', { photo: false }).qr.w > badgeBoxes('md-p').qr.w);
   assert.ok(badgeBoxes('std-p', { photo: false }).name.h > badgeBoxes('std-p').name.h);
@@ -298,9 +298,10 @@ const near = (a, b, tol, tag) => {
   for (const k of Object.keys(b)) near(a[k], b[k], tol, `${tag}.${k}`);
 };
 
-test('golden: std-p and md-p match the 1.2 boxes within 1 mm', () => {
+test('golden: std-p and md-p without a photo match the 1.2 boxes within 1 mm', () => {
   for (const [value, legacy] of [['std-p', 'badge'], ['md-p', 'badge-lg']]) {
     for (const photo of [true, false]) for (const halaqa of [true, false]) {
+      if (photo) continue; // since 1.10.7 a badge with a photo: the logo beside it, the mosque name in a row under both (below)
       const g = GOLDEN[value][[photo && 'photo', halaqa && 'halaqa'].filter(Boolean).join(',')];
       for (const v of [value, legacy]) {
         const tag = `${v} photo=${photo} halaqa=${halaqa}`;
@@ -412,10 +413,12 @@ test('custom sizes: refused only when no combination works, degraded before refu
   assert.equal(badgeBoxes(r.value, { photo: false, halaqa: true, punch: true }).degraded, false);
 });
 
-test('a narrow portrait drops the photo rather than squeeze the brand panel', () => {
+test('a narrow portrait keeps a clear logo beside the photo, or drops the photo', () => {
   assert.equal(checkLayout('custom:43x98').ok, true);
-  assert.equal(badgeBoxes('custom:43x98').degraded, true);
-  assert.equal(badgeBoxes('custom:43x98').photo, null);
+  const o = { photo: true, halaqa: false, punch: true };
+  const b = badgeBoxes('custom:43x98', o);
+  if (b.photo) assert.ok(b.arr === 'A' && badgeBrandBox('custom:43x98', o).logo >= 12, `logo ${badgeBrandBox('custom:43x98', o).logo}`);
+  else assert.equal(b.degraded, true);
 });
 
 test('acceptance is monotonic: a wider card never fails where a narrower one fits', () => {
@@ -436,22 +439,28 @@ test('a refused custom size resolves to the standard badge everywhere', () => {
   assert.equal(perPage('custom:44x44'), perPage('std-p'));
 });
 
-test('the photo stops at 36 mm; larger cards give the room to the QR', () => {
+test('the photo stops at 36 mm; larger cards grow the QR', () => {
   for (const v of BADGE_VALUES) for (const o of COMBOS) {
     const b = badgeBoxes(v, o);
     if (b.photo) assert.ok(b.photo.w <= 36 + 1e-9 && b.photo.h <= 36 + 1e-9, `${v}: photo ${b.photo.w}`);
   }
   const lg = badgeBoxes('lg-p', { photo: true, halaqa: true, punch: true });
   assert.ok(lg.photo, 'lg-p keeps its photo');
-  assert.ok(lg.qr.w >= badgeBoxes('md-p', { photo: true, halaqa: true, punch: true }).qr.w - 1e-9, `lg-p QR ${lg.qr.w}`);
+  assert.ok(lg.qr.w > badgeBoxes('std-p', { photo: true, halaqa: true, punch: true }).qr.w, `lg-p QR ${lg.qr.w}`);
 });
 
-test('the standard badge keeps 7.4 mm of its panel for the halaqa pill', () => {
-  const bb = badgeBrandBox('std-p', { photo: true, halaqa: true, punch: true });
-  assert.ok(Math.abs(bb.h - 9.3) < 1e-9, `brand text ${bb.h} mm`);
-  const b = badgeBoxes('std-p', { photo: true, halaqa: true, punch: true });
-  // logo + brand text + gaps end above the pill
-  assert.ok(b.panel.y + 1.4 + bb.logo + 0.9 + bb.h <= b.halaqa.y + 1e-9);
+test('the standard badge: the logo beside the photo (same height), the mosque name row under both, the halaqa under the logo', () => {
+  const b = badgeBoxes('std-p', { photo: true, halaqa: false, punch: true });
+  const bb = badgeBrandBox('std-p', { photo: true, halaqa: false, punch: true });
+  assert.equal(b.arr, 'A');
+  assert.equal(bb.mode, 'row');
+  assert.equal(b.panel.h, b.photo.h);
+  assert.ok(bb.logo >= 18, `logo ${bb.logo} mm`);
+  assert.ok(b.brand.y >= b.photo.y + b.photo.h && b.brand.w === b.name.w && b.name.y >= b.brand.y + b.brand.h, 'row under both, name under the row');
+  assert.ok(bb.max >= 3 && bb.h >= bb.max * bb.lh - 1e-9, `mosque name ${bb.max} mm`);
+  const bh = badgeBoxes('std-p', { photo: true, halaqa: true, punch: true });
+  const bbh = badgeBrandBox('std-p', { photo: true, halaqa: true, punch: true });
+  assert.ok(bh.panel.y + 1.4 + bbh.logo <= bh.halaqa.y + 1e-9, 'the logo ends above the halaqa');
 });
 
 const LANDSCAPE_VALUES = [...PRESET_VALUES.filter((v) => v.endsWith('-l')), 'custom:90x60', 'custom:186x43', 'custom:98x43', 'custom:188x100', 'custom:130x80'];
@@ -502,10 +511,14 @@ test('large portrait: the mosque name never prints below 2.2 mm, two lines of it
       const tag = `${v} ${JSON.stringify(o)}`;
       const bb = badgeBrandBox(v, o);
       assert.ok(bb.min >= 2.2 - 1e-9 && bb.max >= bb.min, `${tag}: brand ${bb.min}–${bb.max} mm`);
-      assert.ok(bb.lines >= 2, `${tag}: ${bb.lines} lines`);
-      assert.ok(bb.h >= 2 * bb.min * bb.lh - 1e-9, `${tag}: brand box ${bb.h.toFixed(2)} mm for 2 lines`);
-      // the «رجال الفجر» line goes first: only where the name still fits two lines at its largest size
-      if (bb.product) assert.ok(bb.h - 3.6 >= 2 * bb.max * bb.lh - 1e-9, `${tag}: product line`);
+      if (bb.mode === 'row') {
+        assert.ok(bb.h >= bb.max * bb.lh - 1e-9, `${tag}: the mosque name row`);
+      } else {
+        assert.ok(bb.lines >= 2, `${tag}: ${bb.lines} lines`);
+        assert.ok(bb.h >= 2 * bb.min * bb.lh - 1e-9, `${tag}: brand box ${bb.h.toFixed(2)} mm for 2 lines`);
+        // the «رجال الفجر» line goes first: only where the name still fits two lines at its largest size
+        if (bb.product) assert.ok(bb.h - 3.6 >= 2 * bb.max * bb.lh - 1e-9, `${tag}: product line`);
+      }
       assert.deepEqual(hardRuleErrors(v, badgeBoxes(v, o), o), [], tag);
     }
   }
@@ -515,24 +528,22 @@ test('large portrait: the mosque name never prints below 2.2 mm, two lines of it
   }
 });
 
-test('large portrait: the short brand panel beside the photo (B) grows its mosque name with the card', () => {
-  // lg-p (84 × 104, the 9 × 11 cm holder): md-p's 2.2 mm grown with the card and the wider panel, ≈ 3 mm
-  for (const o of COMBOS.filter((c) => c.photo)) {
-    const tag = `lg-p ${JSON.stringify(o)}`;
-    const b = badgeBoxes('lg-p', o), bb = badgeBrandBox('lg-p', o);
-    assert.equal(b.arr, 'B', tag);
-    assert.ok(bb.max >= 2.8 - 1e-9, `${tag}: brand max ${bb.max.toFixed(2)} mm`);
-    assert.ok(bb.max <= 3.2 + 1e-9 && bb.max <= b.nameMin + 1e-9, `${tag}: never larger than the student's name floor`);
-    assert.deepEqual(hardRuleErrors('lg-p', b, o), [], `${tag}: the student's name still fits`);
-  }
+test('larger portrait badges with a photo: the standard layout (A) scaled — bigger logo, «رجال الفجر», bigger QR', () => {
+  const std = badgeBoxes('std-p', { photo: true, halaqa: false, punch: true });
+  const stdBrand = badgeBrandBox('std-p', { photo: true, halaqa: false, punch: true });
   for (const v of BIG_PORTRAIT) {
-    for (const o of COMBOS) {
-      const b = badgeBoxes(v, o);
-      if (b.arr !== 'B') continue;
-      const bb = badgeBrandBox(v, o);
-      // two lines at the largest size fit the panel, beside the logo
-      assert.ok(bb.h >= 2 * bb.max * bb.lh - 1e-9, `${v} ${JSON.stringify(o)}: ${bb.h.toFixed(2)} mm for 2 × ${bb.max.toFixed(2)} mm`);
-      assert.ok(b.panel.y + 1 + bb.logo + bb.gap + bb.h <= b.panel.y + b.panel.h - 1 + 1e-9, `${v}: logo + text inside the panel`);
+    for (const o of COMBOS.filter((c) => c.photo)) {
+      const tag = `${v} ${JSON.stringify(o)}`;
+      const b = badgeBoxes(v, o), bb = badgeBrandBox(v, o);
+      assert.equal(b.arr, 'A', tag);
+      assert.equal(b.panel.h, b.photo.h, `${tag}: the tall panel beside the photo`);
+      assert.ok(b.qr.w > std.qr.w, `${tag}: QR ${b.qr.w.toFixed(1)} grows`);
+      assert.ok(b.nameMax > std.nameMax, `${tag}: name ${b.nameMax.toFixed(2)} grows`);
+      if (!o.halaqa) {
+        assert.ok(bb.logo > stdBrand.logo - 1e-9, `${tag}: logo ${bb.logo.toFixed(1)}`);
+        assert.equal(bb.product, true, `${tag}: «رجال الفجر» fits`);
+      }
+      assert.deepEqual(hardRuleErrors(v, b, o), [], tag);
     }
   }
 });

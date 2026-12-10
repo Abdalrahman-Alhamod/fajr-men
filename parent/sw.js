@@ -4,7 +4,7 @@
 // data of its own to migrate and no update prompt.
 // Paths are relative to this file, so the portal also works under a GitHub Pages subpath (/<repo>/parent/).
 
-const VERSION = 'v1.10.6';
+const VERSION = 'v1.10.7';
 // The cache name includes the scope path: the app (scope ./) and other copies on one origin keep their own caches.
 const SCOPE_PATH = new URL(self.registration.scope).pathname;
 const PREFIX = `fajr-portal-${SCOPE_PATH}-`;

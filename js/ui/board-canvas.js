@@ -1040,7 +1040,33 @@ async function drawBadge({ student, mosqueName, qr, mark, logoBmp, key, showHala
       }
     };
     const halaqaInPanel = b.arr === 'A' && !!hal && !!b.halaqa; // the standard badge: the pill inside the panel
-    if (b.panelMode === 'header') {
+    if (bb.mode === 'row' && b.brand) {
+      // the standard layout (views/cards.js): the logo alone in the panel; the mosque name and «رجال الفجر» in
+      // one line in the navy row under the logo and the photo
+      const lg = m(bb.logo);
+      drawLogo(m(P.x + P.w / 2) - lg / 2, halaqaInPanel ? m(P.y + 1.4) : m(P.y + P.h / 2) - lg / 2, lg);
+      const R = b.brand;
+      const rg = ctx.createLinearGradient(0, m(R.y), 0, m(R.y + R.h));
+      rg.addColorStop(0, C.night); rg.addColorStop(1, '#1F3263');
+      rrect(ctx, m(R.x), m(R.y), m(R.w), m(R.h), m(1.6 * g));
+      ctx.fillStyle = rg; ctx.fill();
+      const gapPx = m(bb.gap), cy = m(R.y + R.h / 2);
+      const widthAt = (px, withP) => { ctx.font = font(700, px); let w = ctx.measureText(brand).width; if (withP) w += gapPx + ctx.measureText('رجال الفجر').width * 0.86; return w; };
+      let px = m(bb.max), withP = !!mosqueName;
+      while (withP && px > m(bb.max * 0.8) && widthAt(px, true) > m(bb.w)) px -= m(0.05);
+      if (withP && widthAt(px, true) > m(bb.w)) { withP = false; px = m(bb.max); }
+      while (px > m(bb.min) && widthAt(px, withP) > m(bb.w)) px -= m(0.05);
+      ctx.font = font(700, px);
+      const label = withP ? brand : ellipsize(ctx, brand, m(bb.w));
+      const total = withP ? widthAt(px, true) : ctx.measureText(label).width;
+      const x0 = m(R.x + R.w / 2) + total / 2; // RTL: the mosque name first (right)
+      ctx.font = font(700, px);
+      text(ctx, label, x0, cy, { color: '#FFFFFF', align: 'right' });
+      if (withP) {
+        const nw = ctx.measureText(brand).width;
+        text(ctx, 'رجال الفجر', x0 - nw - gapPx, cy, { f: font(700, px * 0.86), color: C.gold, align: 'right' });
+      }
+    } else if (b.panelMode === 'header') {
       const lg = m(bb.logo);
       const { lines, px } = fitBox(ctx, brand, m(bb.w), m(bb.h), 700, m(bb.max), m(bb.min), bb.lines, bb.lh, m(0.1));
       ctx.font = font(700, px);
