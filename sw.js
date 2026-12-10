@@ -15,6 +15,9 @@ const ASSETS = [
   './',
   './index.html',
   './parent.html',
+  './parent/',
+  './parent/index.html',
+  './parent/manifest.webmanifest',
   './manifest.webmanifest',
   './css/app.css',
   './css/parent.css',
@@ -61,7 +64,9 @@ const ASSETS = [
   './js/data/repo-sync.js',
   './js/data/sync-api.js',
   './js/data/sync.js',
+  './js/parent/camera.js',
   './js/parent/main.js',
+  './js/parent/view.js',
   './js/router.js',
   './js/routes.js',
   './js/ui/avatar.js',
@@ -149,7 +154,8 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.includes('/tests/')) return; // test pages and fixtures always go to the network
 
   // The app is a single page with hash routes: any navigation to the app root serves the cached shell. Other pages
-  // (parent.html, the parent page) are served as themselves, from the cache below.
+  // (parent.html, the parent portal parent/ before its own worker takes over) are served as themselves, from the cache
+  // below.
   if (req.mode === 'navigate') {
     const root = new URL(self.registration.scope).pathname;
     if (url.pathname === root || url.pathname === root + 'index.html') {

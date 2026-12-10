@@ -1,337 +1,516 @@
-// parent.html: the read-only page a parent opens from the QR on the back of the child's card
-// (docs/specs/2026-12-09-parent-page-design.md). The link is `parent.html#<pid>.<pkey>[&s=<server>]`; the fragment
-// never reaches a server. The page fetches the child's encrypted snapshot (GET /v1/parent/<pid>, no account),
-// decrypts it with the key from the link and shows the attendance (current and previous month) and the honor board.
+// «بوابة الأهل» (parent/): the parents' portal (docs/specs/2026-12-10-parent-portal-design.md). A parent scans the
+// child's card (the same QR the door scanner reads, `FAJR1|<id>|<name>`) once; the child is saved on the phone and the
+// portal shows the attendance from then on. Several children, from one mosque or several.
 //
-// States: loading; the snapshot; no data yet (404 and nothing cached); an invalid link (bad link, wrong key, or a
-// 404 for a snapshot this phone had seen: the group was deleted); offline with nothing cached. The last answer is
-// kept in localStorage (still encrypted, keyed by pid) and shown at once on the next visit, and whenever the server
-// cannot be reached, with «آخر تحديث» giving its age. Never a blank page, never a raw error.
+// Screens (hash routes, so the phone's back button works): home `#` (the saved children), add `#add` (live camera
+// with jsQR, torch, «اختيار صورة للبطاقة»), child `#c=<pid>` (the 1.6 child view, «رجوع», «إزالة»).
+// A portal link may carry `#s=<server>` (a self-hosted mosque): it is remembered, and the children added after it keep
+// that server. The ids and key of a child come from the card text alone (core/parent cardParentIds).
 //
-// Light on purpose: only pure modules (no app shell, no IndexedDB, no router).
+// Storage (localStorage): `fajr-portal:children` [{id, name, server, pid, pkey, addedAt}], `fajr-portal:server`, and
+// the last snapshot of each child, still encrypted, under `fajr-parent:<pid>` (view.js). Offline, the last snapshot is
+// shown with «آخر تحديث». Never a blank page, never a raw error.
+//
+// Light on purpose: only pure modules (no app shell, no IndexedDB, no router, no SheetJS).
 
-import { parseParentUrl, decryptSnapshot } from '../core/parent.js';
+import { cardParentIds, parseCardQr } from '../core/parent.js';
 import { DEFAULT_SYNC_SERVER, isSyncServer } from '../core/sync-code.js';
-import { toArabicDigits, timeAgo, formatPercent, countLabel } from '../core/format.js';
-import { hijriOf, weekday, todayYmd, formatHijri, formatGreg } from '../core/dates.js';
+import { initials, avatarHue, avatarColor } from '../core/format.js';
+import {
+  h, ar, TEXT as VIEW_TEXT, CACHE_PREFIX, safeStorage, drop, readCached, refreshSnapshot, brand, stateCard, childView,
+  updatedText, outOfDays,
+} from './view.js';
+import { startCamera as realCamera, decodePhoto as realDecodePhoto } from './camera.js';
 
 export const TEXT = Object.freeze({
-  noData: 'لم تُنشر بيانات بعد — يظهر الحضور بعد أول مزامنة للمشرفين',
-  invalid: 'الرابط غير صالح أو انتهت صلاحيته',
-  offline: 'تعذّر الاتصال — تحقّق من الإنترنت ثم أعد المحاولة',
-  loading: 'جارٍ التحميل…',
-  retry: 'إعادة المحاولة',
-  updated: 'آخر تحديث: ',
-  app: 'رجال الفجر',
-  attendance: 'الحضور',
-  noBoard: 'لا يوجد حضور في هذه الفترة',
-  rank: 'ترتيب ابنك: ',
-  yourChild: 'ابنك',
+  ...VIEW_TEXT,
+  portal: 'بوابة الأهل',
+  add: 'إضافة ابن',
+  emptyText: 'امسح بطاقة ابنك لتتابع حضوره في صلاة الفجر',
+  photo: 'اختيار صورة للبطاقة',
+  notCard: 'هذا ليس رمز بطاقة طالب',
+  noQr: 'لم يُعثر على رمز في الصورة — صوّر وجه البطاقة عن قرب وبإضاءة جيدة',
+  aim: 'وجّه الكاميرا إلى الرمز على وجه بطاقة ابنك',
+  starting: 'جارٍ تشغيل الكاميرا…',
+  cameraDenied: 'لم يُسمح باستخدام الكاميرا — اختر صورة للبطاقة، أو اسمح بالكاميرا من إعدادات المتصفح',
+  cameraOff: 'تعذّر تشغيل الكاميرا — اختر صورة للبطاقة',
+  torch: 'الكشاف',
+  back: 'رجوع',
+  remove: 'إزالة',
+  cancel: 'إلغاء',
+  removeTitle: (name) => `إزالة ${name} من هذا الجوال؟`,
+  removeText: 'تختفي متابعته من هذا الجوال فقط، ويمكنك إضافته مرة أخرى بمسح بطاقته.',
+  local: 'يُحفظ أبناؤك على هذا الجوال فقط.',
+  reading: 'جارٍ قراءة الصورة…',
+  unknownMosque: 'لم تُنشر بيانات بعد',
 });
 
-const CACHE_PREFIX = 'fajr-parent:';
-const TIMEOUT = 15_000;
-const DAYS = { one: 'يوم واحد', two: 'يومان', few: 'أيام', many: 'يوماً' };
-const WEEK_HEAD = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
-const WEEK_SHORT = ['سبت', 'أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة'];
-const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت']; // by getUTCDay
-// ✓ present · ✗ absent · — no session, drawn (a font's ✓ may look like a «v» on a small phone).
-const STATUS = {
-  p: { cls: 'is-present', mark: '✓', path: 'M3.5 8.5l3 3L12.5 5', text: 'حاضر' },
-  a: { cls: 'is-absent', mark: '✗', path: 'M4.5 4.5l7 7M11.5 4.5l-7 7', text: 'غائب' },
-  n: { cls: 'is-off', mark: '—', path: 'M4.5 8h7', text: 'لا تحضير' },
+const CHILDREN_KEY = 'fajr-portal:children';
+const SERVER_KEY = 'fajr-portal:server';
+const PB64 = /^[A-Za-z0-9_-]{22}$/;
+const ICON = new URL('../../icons/icon.svg', import.meta.url).href;
+
+// 24×24 stroke icons (the app's own set, js/ui/dom.js; copied: the portal does not load the app's UI modules).
+const ICONS = {
+  back: 'M9 6l6 6-6 6', // RTL: «back» points right
+  plus: 'M12 5v14M5 12h14',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3',
+  image: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
+  flash: 'M13 3 5 13.5h6L10 21l9-11.5h-6L13 3',
+  forward: 'M15 6l-6 6 6 6',
+  camera: 'M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8M12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7',
 };
-
-/** Tiny element builder: h('p', {class: 'x'}, 'text', child…). */
-function h(tag, attrs, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') el.className = Array.isArray(v) ? v.filter(Boolean).join(' ') : v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
-    else el.setAttribute(k, v === true ? '' : String(v));
-  }
-  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c);
-  return el;
-}
-
-const ar = (x) => toArabicDigits(x);
-
-/** The drawn mark of a day status (decorative: the cell's label says it). */
-function mark(st) {
+function icon(name, size = 22) {
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
-  svg.setAttribute('data-mark', st.mark);
-  const path = document.createElementNS(NS, 'path');
-  path.setAttribute('d', st.path);
-  svg.append(path);
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor',
+    'stroke-width': '1.9', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(k, String(v));
+  svg.classList.add('icon');
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', ICONS[name]);
+  svg.append(p);
   return svg;
 }
 
+// ---------- storage ----------
+
+/** A saved child, as stored. */
+function isChild(c) {
+  return !!c && typeof c === 'object' && typeof c.id === 'string' && typeof c.name === 'string' && isSyncServer(c.server)
+    && PB64.test(c.pid || '') && PB64.test(c.pkey || '');
+}
+
 /**
- * @typedef {object} BootOpts
- * @property {HTMLElement} [root]   where to render (default #app)
- * @property {string} [href]        the page URL (default location.href)
+ * The saved children, oldest first.
+ * @param {Storage|null} storage
+ * @returns {{id: string, name: string, server: string, pid: string, pkey: string, addedAt: number}[]}
+ */
+export function loadChildren(storage) {
+  let list;
+  try { list = JSON.parse(storage?.getItem(CHILDREN_KEY) || '[]'); } catch (_) { list = []; }
+  return Array.isArray(list) ? list.filter(isChild) : [];
+}
+
+function saveChildren(storage, list) {
+  if (!storage) return false;
+  try { storage.setItem(CHILDREN_KEY, JSON.stringify(list)); return true; } catch (_) { return false; }
+}
+
+/** The server a new child is added with: the last portal link's `#s=`, else the default. */
+function portalServer(storage) {
+  let s = null;
+  try { s = storage?.getItem(SERVER_KEY) ?? null; } catch (_) { s = null; }
+  return isSyncServer(s) ? s : DEFAULT_SYNC_SERVER;
+}
+
+function rememberServer(storage, server) {
+  try { storage?.setItem(SERVER_KEY, server); } catch (_) { /* private mode */ }
+}
+
+// ---------- routes ----------
+
+/**
+ * The route and the link's server in a portal hash: '' home, 'add', 'c=<pid>' a child; `s=<server>` may come along.
+ * @param {string} hash
+ * @returns {{route: {name: 'home'}|{name: 'add'}|{name: 'child', pid: string}, server: string|null}}
+ */
+export function parseHash(hash) {
+  const parts = String(hash || '').replace(/^#/, '').split('&').filter(Boolean);
+  /** @type {{name: 'home'}|{name: 'add'}|{name: 'child', pid: string}} */
+  let route = { name: 'home' };
+  let server = null;
+  for (const part of parts) {
+    if (part === 'add') route = { name: 'add' };
+    else if (part.startsWith('c=') && PB64.test(part.slice(2))) route = { name: 'child', pid: part.slice(2) };
+    else if (part.startsWith('s=')) {
+      try { server = decodeURIComponent(part.slice(2)); } catch (_) { server = null; }
+      if (!isSyncServer(server)) server = null;
+    }
+  }
+  return { route, server };
+}
+
+const routeHash = (r) => (r.name === 'add' ? '#add' : r.name === 'child' ? `#c=${r.pid}` : '');
+
+// ---------- the portal ----------
+
+/**
+ * @typedef {object} PortalOpts
+ * @property {HTMLElement} root
+ * @property {string} [href]          the page URL at start (its hash: the first screen and `#s=`)
+ * @property {boolean} [history]      follow and drive location.hash (the real page); else routes live in memory
  * @property {typeof fetch} [fetch]
- * @property {Storage|null} [storage] (default localStorage when available)
+ * @property {Storage|null} [storage]
  * @property {() => number} [now]
- * @property {number} [timeout]     ms before a request counts as failed
+ * @property {number} [timeout]       ms before a request counts as failed
+ * @property {typeof realCamera} [startCamera]
+ * @property {typeof realDecodePhoto} [decodePhoto]
  */
-
-/** The latest boot per root: a load overtaken by a newer one (a hashchange to another child) never renders. */
-const generations = new WeakMap();
 
 /**
- * Show the page for a link. Resolves with the state shown last: 'snapshot', 'cached' (the server was not reachable
- * or busy), 'no-data', 'invalid' or 'offline'; 'stale' when a newer boot on the same root took over meanwhile (this
- * one then shows and stores nothing more).
- * @param {BootOpts} [opts]
- * @returns {Promise<'snapshot'|'cached'|'no-data'|'invalid'|'offline'|'stale'>}
+ * Start the portal in `root`.
+ * @param {PortalOpts} opts
  */
-export async function boot(opts = {}) {
-  const root = opts.root || /** @type {HTMLElement} */ (document.getElementById('app'));
-  const gen = (generations.get(root) || 0) + 1;
-  generations.set(root, gen);
-  const stale = () => generations.get(root) !== gen;
-  const href = opts.href ?? location.href;
-  const now = opts.now || (() => Date.now());
+export function createPortal(opts) {
+  const root = opts.root;
   const storage = opts.storage !== undefined ? opts.storage : safeStorage();
+  const now = opts.now || (() => Date.now());
   const f = opts.fetch || globalThis.fetch.bind(globalThis);
+  const timeout = opts.timeout;
+  const startCam = opts.startCamera || realCamera;
+  const decode = opts.decodePhoto || realDecodePhoto;
+  const useHistory = !!opts.history;
+  // Without storage (some private modes) the children live for this visit only.
+  let memoryChildren = null;
+  const children = () => memoryChildren ?? loadChildren(storage);
+  const setChildren = (list) => { memoryChildren = saveChildren(storage, list) ? null : list; };
 
-  const link = parseParentUrl(href);
-  const server = link ? (link.server ?? DEFAULT_SYNC_SERVER) : '';
-  if (!link || !isSyncServer(server)) return showState(root, 'invalid', TEXT.invalid);
+  const start = parseHash(new URL(opts.href ?? location.href).hash);
+  if (start.server) rememberServer(storage, start.server);
+  let current = start.route;
+  let gen = 0;
+  let pending = Promise.resolve();
+  let cleanup = null; // the add screen's camera
+  let firstRender = true;
+  let pushed = 0; // in-portal entries pushed on the history (so «رجوع» can go back)
+  const plain = () => location.pathname + location.search;
 
-  const key = CACHE_PREFIX + link.pid;
-  const cached = await readCache(storage, key, link.pkey);
-  if (stale()) return 'stale';
-  if (cached) showSnapshot(root, cached.snap, now());
-  else showState(root, 'loading', TEXT.loading);
-
-  let res;
-  try {
-    res = await getWithTimeout(f, `${server.replace(/\/+$/, '')}/v1/parent/${link.pid}`, opts.timeout ?? TIMEOUT);
-  } catch (_) {
-    res = null;
+  if (useHistory) {
+    // Drop `s=` from the address once remembered: an installed portal starts at `./` anyway.
+    if (start.server) history.replaceState(history.state, '', routeHash(current) || plain());
+    addEventListener('hashchange', () => {
+      const r = parseHash(location.hash);
+      if (r.server) rememberServer(storage, r.server);
+      show(r.route);
+    });
   }
-  if (stale()) return 'stale';
-  if (res && res.status === 404) {
-    // Nothing stored: not published yet, or (when this phone had seen it) the group is gone.
-    if (cached) { drop(storage, key); return showState(root, 'invalid', TEXT.invalid); }
-    return showState(root, 'no-data', TEXT.noData);
+
+  function go(route, { replace = false } = {}) {
+    if (!useHistory) { show(route); return; }
+    const hash = routeHash(route);
+    if (replace) { history.replaceState(history.state, '', hash || plain()); show(route); }
+    else if ((location.hash || '') === hash || (!hash && location.hash === '#')) show(route);
+    else { pushed++; location.hash = hash || '#'; } // hashchange shows it
   }
-  let body = null;
-  if (res && res.ok) { try { body = await res.json(); } catch (_) { body = null; } }
-  if (stale()) return 'stale';
-  if (!body || typeof body.data !== 'string') {
-    // Offline, timed out, rate limited, a server error: the cached snapshot stays, else offer a retry.
-    if (cached) return 'cached';
-    showState(root, 'offline', TEXT.offline, () => boot(opts));
-    return 'offline';
+
+  /** «رجوع»: back in the history when the previous entry is the portal's own, else home. */
+  function back() {
+    if (useHistory && pushed > 0) { pushed--; history.back(); } else go({ name: 'home' }, { replace: true });
   }
-  let snap;
-  try {
-    snap = await decryptSnapshot(link.pkey, body.data);
-    if (!isSnapshot(snap)) throw new Error('shape');
-  } catch (_) {
-    if (stale()) return 'stale';
-    drop(storage, key);
-    return showState(root, 'invalid', TEXT.invalid);
+
+  function show(route) {
+    current = route;
+    cleanup?.();
+    cleanup = null;
+    const my = ++gen;
+    const stale = () => my !== gen;
+    const focusFirst = !firstRender;
+    firstRender = false;
+    delete root.dataset.state;
+    let p;
+    if (route.name === 'add') { root.dataset.screen = 'add'; p = renderAdd(stale); }
+    else {
+      const child = route.name === 'child' ? children().find((c) => c.pid === route.pid) : null;
+      root.dataset.screen = child ? 'child' : 'home';
+      p = child ? renderChild(child, stale) : renderHome(stale);
+    }
+    pending = Promise.resolve(p).catch(() => {
+      if (!stale()) frame(topBar(), stateCard('offline', VIEW_TEXT.offline, () => show(current), 'h1'));
+    }).then(() => {
+      if (focusFirst && !stale()) root.querySelector('h1')?.focus({ preventScroll: true });
+    });
+    if (useHistory) scrollTo(0, 0);
+    return pending;
   }
-  if (stale()) return 'stale';
-  const updatedAt = Number(body.updatedAt) || 0;
-  if (cached && cached.updatedAt > updatedAt) return 'snapshot'; // an older copy (another server replica): keep ours
-  try { storage?.setItem(key, JSON.stringify({ data: body.data, updatedAt })); } catch (_) { /* full or private mode */ }
-  showSnapshot(root, snap, now());
-  return 'snapshot';
-}
 
-function safeStorage() {
-  try { return globalThis.localStorage ?? null; } catch (_) { return null; }
-}
-
-function drop(storage, key) {
-  try { storage?.removeItem(key); } catch (_) { /* unavailable */ }
-}
-
-async function readCache(storage, key, pkey) {
-  let row;
-  try { row = JSON.parse(storage?.getItem(key) || 'null'); } catch (_) { return null; }
-  if (!row || typeof row.data !== 'string') return null;
-  try {
-    const snap = await decryptSnapshot(pkey, row.data);
-    return isSnapshot(snap) ? { snap, updatedAt: Number(row.updatedAt) || 0 } : null;
-  } catch (_) {
-    return null;
+  /** The page frame: an optional top bar, then the content. */
+  function frame(bar, ...content) {
+    root.replaceChildren(...(bar ? [bar] : []), h('main', { id: 'main', class: 'pp-main' }, ...content));
+    root.querySelector('h1')?.setAttribute('tabindex', '-1');
   }
-}
 
-async function getWithTimeout(f, url, ms) {
-  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => { try { ctl?.abort(); } catch (_) { /* done */ } reject(new Error('timeout')); }, ms);
-  });
-  try {
-    return await Promise.race([f(url, { method: 'GET', cache: 'no-store', signal: ctl?.signal }), timeout]);
-  } finally {
-    clearTimeout(timer);
+  function topBar(...end) {
+    return h('div', { class: 'pp-bar' },
+      h('button', { type: 'button', class: 'btn btn-ghost pp-back', 'data-act': 'back', onClick: back }, icon('back'), TEXT.back),
+      ...end);
   }
-}
 
-/** The fields the page reads, with the right types (a snapshot from a newer app may add more). */
-function isSnapshot(s) {
-  return !!s && typeof s === 'object' && s.v === 1 && typeof s.name === 'string' && Array.isArray(s.months)
-    && s.months.length > 0 && s.months.every((m) => m && typeof m.title === 'string' && Array.isArray(m.days))
-    && !!s.honor && typeof s.honor === 'object' && Array.isArray(s.honor.rows);
-}
+  // ---------- home ----------
 
-// ---------- rendering ----------
-
-function brand(snap) {
-  const logo = snap && typeof snap.logo === 'string' && snap.logo.startsWith('data:image/') ? snap.logo : '';
-  const mosque = snap && typeof snap.mosque === 'string' ? snap.mosque.trim() : '';
-  return h('header', { class: 'pp-brand' },
-    logo
-      ? h('span', { class: 'pp-logo-plate' }, h('img', { class: 'pp-logo', src: logo, alt: mosque ? `شعار ${mosque}` : 'شعار المسجد' }))
-      : h('img', { class: 'brand-mark', src: 'icons/icon.svg', alt: '' }),
-    h('p', { class: 'pp-mosque' }, mosque ? `${mosque} — ` : '', h('span', { class: 'brand-name' }, TEXT.app)));
-}
-
-/**
- * @param {HTMLElement} root
- * @param {'loading'|'no-data'|'invalid'|'offline'} state
- * @param {string} text
- * @param {() => void} [retry]
- */
-function showState(root, state, text, retry) {
-  const icons = { loading: '…', 'no-data': '☾', invalid: '!', offline: '⟳' };
-  root.replaceChildren(
-    brand(null),
-    h('main', { id: 'main', class: 'pp-main' },
-      h('section', { class: ['card', 'pp-state'], 'data-state': state, role: state === 'loading' ? 'status' : 'alert', 'aria-busy': state === 'loading' ? 'true' : null },
-        h('span', { class: 'pp-state-icon', 'aria-hidden': 'true' }, icons[state]),
-        h('h1', { class: 'pp-state-text' }, text),
-        retry ? h('button', { type: 'button', class: 'btn btn-primary', onClick: retry }, TEXT.retry) : null)));
-  document.title = `${TEXT.app}`;
-  return state;
-}
-
-/** @param {HTMLElement} root @param {any} snap @param {number} now */
-function showSnapshot(root, snap, now) {
-  const tabs = snap.months.slice(0, 2);
-  const panel = h('div', { class: 'pp-panel', role: 'tabpanel', id: 'pp-panel', tabindex: '0' });
-  const buttons = tabs.map((m, i) => h('button', {
-    type: 'button', role: 'tab', id: `pp-tab-${i}`, 'aria-controls': 'pp-panel',
-    'aria-selected': i === 0 ? 'true' : 'false', tabindex: i === 0 ? '0' : '-1',
-    onClick: () => select(i, false),
-    onKeydown: (e) => {
-      // RTL: ArrowLeft moves to the next tab, ArrowRight to the previous one.
-      const step = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0;
-      const to = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + step + tabs.length) % tabs.length;
-      if (step || e.key === 'Home' || e.key === 'End') { e.preventDefault(); select(to, true); }
-    },
-  }, ar(m.title)));
-  function select(i, focus) {
-    buttons.forEach((b, j) => { b.setAttribute('aria-selected', String(j === i)); b.tabIndex = j === i ? 0 : -1; });
-    panel.setAttribute('aria-labelledby', buttons[i].id);
-    panel.replaceChildren(...monthView(tabs[i], snap));
-    if (focus) buttons[i].focus();
+  async function renderHome(stale) {
+    const list = children();
+    document.title = `${TEXT.portal} — ${VIEW_TEXT.app}`;
+    const header = h('header', { class: 'pp-home-head' },
+      h('img', { class: 'pp-home-icon', src: ICON, alt: '' }),
+      h('div', { class: 'pp-home-titles' },
+        h('h1', { class: 'pp-home-title' }, TEXT.portal),
+        h('p', { class: 'pp-home-sub' }, VIEW_TEXT.app)));
+    const addBtn = () => h('button', { type: 'button', class: 'btn btn-primary btn-block btn-lg pp-add-btn', 'data-act': 'add', onClick: () => go({ name: 'add' }) },
+      icon('plus'), TEXT.add);
+    if (!list.length) {
+      root.dataset.state = 'empty';
+      frame(null, header,
+        h('section', { class: ['card', 'card-hero', 'pp-empty-state'] },
+          h('span', { class: 'pp-empty-art', 'aria-hidden': 'true' }, cardArt()),
+          h('p', { class: 'pp-empty-text' }, TEXT.emptyText),
+          addBtn()),
+        h('p', { class: 'pp-foot' }, TEXT.local));
+      return;
+    }
+    root.dataset.state = 'list';
+    const cached = await Promise.all(list.map((c) => readCached(storage, c.pid, c.pkey)));
+    if (stale()) return;
+    const items = list.map((c, i) => h('li', null, kidCard(c, cached[i]?.snap ?? null)));
+    frame(null, header, h('ul', { class: 'pp-kids', 'aria-label': 'الأبناء' }, items), addBtn(), h('p', { class: 'pp-foot' }, TEXT.local));
+    // Refresh every child in the background; each card follows its answer.
+    await Promise.all(list.map(async (c, i) => {
+      const r = await refreshSnapshot({ server: c.server, pid: c.pid, pkey: c.pkey, storage, fetch: f, timeout, cached: cached[i] });
+      if (stale()) return;
+      const snap = r.kind === 'snapshot' || r.kind === 'kept' ? r.snap : r.kind === 'offline' ? cached[i]?.snap ?? null : null;
+      const had = items[i].contains(document.activeElement);
+      items[i].replaceChildren(kidCard(c, snap));
+      if (had) items[i].querySelector('button')?.focus({ preventScroll: true });
+    }));
   }
-  root.replaceChildren(
-    brand(snap),
-    h('main', { id: 'main', class: 'pp-main' },
-      h('section', { class: ['card', 'card-hero', 'pp-child'] },
-        h('h1', { class: 'pp-name' }, snap.name),
-        snap.halaqa ? h('p', { class: 'pp-halaqa' }, snap.halaqa) : null),
-      h('section', { class: ['card', 'pp-attendance'], 'aria-labelledby': 'pp-att-h' },
-        h('h2', { id: 'pp-att-h', class: 'card-title' }, TEXT.attendance),
-        tabs.length > 1 ? h('div', { class: ['segmented', 'is-block', 'pp-tabs'], role: 'tablist', 'aria-label': 'الشهر' }, buttons) : null,
-        panel),
-      honorView(snap),
-      h('p', { class: 'pp-updated' }, TEXT.updated + (timeAgo(Number(snap.at), now) || '—'))));
-  if (tabs.length > 1) select(0, false);
-  else { panel.removeAttribute('role'); panel.removeAttribute('tabindex'); panel.replaceChildren(...monthView(tabs[0], snap)); }
-  document.title = `${snap.name} — ${TEXT.app}`;
-}
 
-/** «١٨ من ٢٢ يوماً», «٣ من ٥ أيام», «١ من ١ يوم». @param {number} n */
-function outOfDays(n) {
-  const r = n % 100;
-  return n === 1 || n === 2 ? 'يوم' : r >= 3 && r <= 10 ? 'أيام' : 'يوماً';
-}
-
-/** The summary, the calendar and its legend for one month block. */
-function monthView(m, snap) {
-  const rate = m.sessions > 0 && Number.isFinite(m.rate) ? ` (${formatPercent(m.rate)})` : '';
-  const summary = h('p', { class: 'pp-summary' },
-    `حضور ${ar(m.title)}: `, h('strong', null, `${ar(m.present)} من ${ar(m.sessions)} ${outOfDays(m.sessions)}`), rate);
-  const streak = h('p', { class: 'pp-streak' }, 'أطول سلسلة: ', h('strong', null, m.streak ? countLabel(m.streak, DAYS) : ar(0)));
-  return [summary, streak, calendar(m, snap), legend()];
-}
-
-function calendar(m, snap) {
-  const days = m.days.filter((x) => x && typeof x.d === 'string');
-  // Days after the snapshot was made are unknown: left blank.
-  const last = Number.isFinite(snap.at) ? todayYmd(new Date(snap.at)) : '9999-12-31';
-  const hijri = snap.cal !== 'greg';
-  const offset = Number(snap.offset) || 0;
-  const cells = [];
-  const lead = days.length ? (weekday(days[0].d) + 1) % 7 : 0; // Saturday-first columns
-  for (let i = 0; i < lead; i++) cells.push(h('span', { class: 'cal-blank', 'aria-hidden': 'true' }));
-  for (const { d, s } of days) {
-    const num = hijri ? hijriOf(d, offset).d : Number(d.slice(8));
-    const date = ar(hijri ? formatHijri(d, offset) : formatGreg(d));
-    const st = d > last ? null : STATUS[s] || STATUS.n;
-    const label = `${DAY_NAMES[weekday(d)]} ${date}${st ? `، ${st.text}` : ''}`;
-    cells.push(h('span', { class: ['cal-day', st ? st.cls : 'is-future'], role: 'img', 'aria-label': label, title: label },
-      h('span', { class: 'cal-num', 'aria-hidden': 'true' }, ar(num)),
-      h('span', { class: 'cal-sub pp-mark', 'aria-hidden': 'true' }, st ? mark(st) : '')));
+  function kidCard(c, snap) {
+    const m = snap?.months?.[0];
+    const mosque = snap && typeof snap.mosque === 'string' ? snap.mosque.trim() : '';
+    const name = snap?.name || c.name;
+    const pct = m && m.sessions > 0 ? Math.round((m.present / m.sessions) * 100) : 0;
+    return h('button', { type: 'button', class: 'pp-kid', 'data-pid': c.pid, onClick: () => go({ name: 'child', pid: c.pid }) },
+      h('span', { class: 'pp-kid-avatar', style: `background:${avatarColor(avatarHue(c.id)).css}`, 'aria-hidden': 'true' }, initials(name)),
+      h('span', { class: 'pp-kid-main' },
+        h('span', { class: 'pp-kid-name' }, name),
+        h('span', { class: 'pp-kid-mosque' }, snap ? (mosque || VIEW_TEXT.app) : TEXT.unknownMosque),
+        m ? h('span', { class: 'pp-kid-month' },
+          `حضور ${ar(m.title)}: `, h('strong', null, `${ar(m.present)} من ${ar(m.sessions)} ${outOfDays(m.sessions)}`)) : null,
+        m ? h('span', { class: 'meter pp-kid-meter', 'aria-hidden': 'true' }, h('span', { style: `inline-size:${pct}%` })) : null,
+        snap ? h('span', { class: 'pp-kid-updated' }, VIEW_TEXT.updated + updatedText(snap, now())) : null),
+      h('span', { class: 'pp-kid-go', 'aria-hidden': 'true' }, icon('forward', 20)));
   }
-  while (cells.length % 7) cells.push(h('span', { class: 'cal-blank', 'aria-hidden': 'true' }));
-  const rows = [h('div', { class: 'cal-row cal-head', 'aria-hidden': 'true' },
-    WEEK_SHORT.map((d, i) => h('span', { class: 'cal-wd', title: WEEK_HEAD[i] }, d)))];
-  for (let i = 0; i < cells.length; i += 7) rows.push(h('div', { class: 'cal-row' }, cells.slice(i, i + 7)));
-  return h('div', { class: ['cal', 'pp-cal'], role: 'group', 'aria-label': `روزنامة ${ar(m.title)}` }, rows);
+
+  // ---------- child ----------
+
+  async function renderChild(child, stale) {
+    const bar = () => topBar(h('button', { type: 'button', class: 'btn btn-ghost pp-remove', 'data-act': 'remove', onClick: () => confirmRemove(child) },
+      icon('trash', 20), TEXT.remove));
+    document.title = `${child.name} — ${TEXT.portal}`;
+    const cached = await readCached(storage, child.pid, child.pkey);
+    if (stale()) return;
+    const showSnap = (snap, state) => {
+      frame(bar(), brand(snap, ICON), ...childView(snap, now()));
+      root.dataset.state = state;
+      document.title = `${snap.name} — ${TEXT.portal}`;
+    };
+    const showState = (state, text, retry) => {
+      frame(bar(), brand(null, ICON),
+        h('section', { class: ['card', 'card-hero', 'pp-child'] }, h('h1', { class: 'pp-name' }, child.name)),
+        stateCard(state, text, retry));
+      root.dataset.state = state;
+    };
+    if (cached) showSnap(cached.snap, 'cached'); else showState('loading', VIEW_TEXT.loading);
+    const r = await refreshSnapshot({ server: child.server, pid: child.pid, pkey: child.pkey, storage, fetch: f, timeout, cached });
+    if (stale()) return;
+    if (r.kind === 'snapshot') showSnap(r.snap, 'snapshot');
+    else if (r.kind === 'kept') root.dataset.state = 'snapshot';
+    else if (r.kind === 'offline') {
+      if (!cached) showState('offline', VIEW_TEXT.offline, () => show(current));
+    } else showState('no-data', VIEW_TEXT.noData);
+  }
+
+  function confirmRemove(child) {
+    const opener = /** @type {HTMLElement|null} */ (document.activeElement);
+    const close = () => { overlay.remove(); removeEventListener('keydown', onKey, true); opener?.focus?.(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'Tab') { // keep the focus in the dialog
+        const items = [cancel, ok];
+        const i = items.indexOf(/** @type {any} */ (document.activeElement));
+        e.preventDefault();
+        items[(i + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus();
+      }
+    };
+    const cancel = h('button', { type: 'button', class: 'btn', 'data-act': 'cancel', onClick: close }, TEXT.cancel);
+    const ok = h('button', { type: 'button', class: 'btn btn-danger', 'data-act': 'confirm-remove', onClick: () => {
+      close();
+      setChildren(children().filter((c) => c.pid !== child.pid));
+      drop(storage, CACHE_PREFIX + child.pid);
+      go({ name: 'home' }, { replace: true });
+    } }, TEXT.remove);
+    const overlay = h('div', { class: 'modal-overlay pp-modal', onClick: (e) => { if (e.target === overlay) close(); } },
+      h('div', { class: 'modal', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'pp-rm-t', 'aria-describedby': 'pp-rm-d' },
+        h('h2', { class: 'modal-title', id: 'pp-rm-t' }, TEXT.removeTitle(child.name)),
+        h('div', { class: 'modal-body' }, h('p', { id: 'pp-rm-d' }, TEXT.removeText)),
+        h('div', { class: 'modal-actions' }, cancel, ok)));
+    root.append(overlay);
+    addEventListener('keydown', onKey, true);
+    cancel.focus();
+  }
+
+  // ---------- add ----------
+
+  async function renderAdd(stale) {
+    document.title = `${TEXT.add} — ${TEXT.portal}`;
+    const video = h('video', { class: 'scan-video', muted: true, playsinline: true, autoplay: true, 'aria-hidden': 'true' });
+    const starting = () => h('div', { class: 'scan-starting', role: 'status' }, h('span', { class: 'scan-spinner', 'aria-hidden': 'true' }), TEXT.starting);
+    const status = h('div', { class: 'scan-status' }, starting());
+    const stage = h('div', { class: 'scan-stage pp-stage' },
+      video,
+      h('div', { class: 'scan-frame', 'aria-hidden': 'true' },
+        h('span', { class: 'scan-corner c1' }), h('span', { class: 'scan-corner c2' }),
+        h('span', { class: 'scan-corner c3' }), h('span', { class: 'scan-corner c4' }), h('span', { class: 'scan-line' })),
+      status);
+    const feedback = h('p', { class: 'pp-feedback', role: 'status', 'aria-live': 'polite', 'data-feedback': '' });
+    const file = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', 'data-photo-input': '' });
+    const photoBtn = h('button', { type: 'button', class: 'btn btn-block pp-photo', 'data-act': 'photo', onClick: () => file.click() },
+      icon('image'), TEXT.photo);
+    const torch = h('button', { type: 'button', class: 'btn pp-torch', 'data-act': 'torch', 'aria-pressed': 'false', hidden: true },
+      icon('flash', 20), TEXT.torch);
+    frame(topBar(),
+      h('section', { class: 'pp-add' },
+        h('h1', { class: 'pp-add-title' }, TEXT.add),
+        h('p', { class: 'pp-add-hint' }, TEXT.aim),
+        stage,
+        feedback,
+        h('div', { class: 'pp-add-actions' }, torch, photoBtn, file)));
+
+    const say = (text, kind = 'error') => {
+      feedback.textContent = text;
+      feedback.dataset.kind = kind;
+    };
+    let cam = null;
+    let done = false;
+    let lastBad = { text: '', at: 0 };
+    const stopCam = () => { try { cam?.stop(); } catch (_) { /* stopped */ } cam = null; stage.classList.remove('is-live'); torch.hidden = true; };
+    const onVisible = () => { if (document.visibilityState === 'hidden') stopCam(); else if (!cam && !done && !stale()) startLive(); };
+    document.addEventListener('visibilitychange', onVisible);
+    cleanup = () => { done = true; stopCam(); document.removeEventListener('visibilitychange', onVisible); };
+
+    async function accept(text, source) {
+      if (done || stale()) return 'stale';
+      const res = await addCard(text);
+      if (res === 'not-card') {
+        const t = now();
+        if (source === 'photo' || text !== lastBad.text || t - lastBad.at > 3000) say(TEXT.notCard);
+        lastBad = { text, at: t };
+        stage.dataset.flash = 'error';
+        setTimeout(() => { if (stage.dataset.flash === 'error') delete stage.dataset.flash; }, 900);
+      }
+      return res;
+    }
+
+    file.addEventListener('change', async () => {
+      const picked = file.files?.[0];
+      file.value = '';
+      if (!picked || done) return;
+      say(TEXT.reading, 'info');
+      let text = null;
+      try { text = await decode(picked); } catch (_) { text = null; }
+      if (done || stale()) return;
+      if (!text) { say(TEXT.noQr); return; }
+      await accept(text, 'photo');
+    });
+    torch.addEventListener('click', async () => {
+      const on = torch.getAttribute('aria-pressed') !== 'true';
+      try { await cam?.setTorch(on); torch.setAttribute('aria-pressed', String(on)); } catch (_) { /* no torch after all */ }
+    });
+
+    async function startLive() {
+      status.replaceChildren(starting());
+      stage.classList.remove('is-error');
+      let c;
+      try {
+        c = await startCam(video, (text) => { accept(text, 'camera'); });
+      } catch (err) {
+        if (done || stale()) return;
+        const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+        stage.classList.add('is-error');
+        status.replaceChildren(h('div', { class: 'scan-error', role: 'alert', 'data-camera-error': '' },
+          h('span', { class: 'scan-error-icon', 'aria-hidden': 'true' }, icon('camera', 26)),
+          h('p', { class: 'scan-error-text' }, denied ? TEXT.cameraDenied : TEXT.cameraOff)));
+        return;
+      }
+      if (done || stale()) { try { c.stop(); } catch (_) { /* stopped */ } return; }
+      cam = c;
+      status.replaceChildren();
+      stage.classList.add('is-live');
+      torch.hidden = !c.hasTorch;
+      torch.setAttribute('aria-pressed', 'false');
+    }
+    if (document.visibilityState !== 'hidden') await startLive();
+  }
+
+  /**
+   * Add the child of a scanned card text and open them. 'added', 'already' (opened), 'updated' (the same student under a
+   * new name: the saved entry follows the new card) or 'not-card' (nothing happens).
+   * @param {string} text
+   * @returns {Promise<'added'|'already'|'updated'|'not-card'>}
+   */
+  async function addCard(text) {
+    const card = parseCardQr(text);
+    if (!card) return 'not-card';
+    const server = portalServer(storage);
+    const ids = await cardParentIds(card.id, card.name);
+    const list = children();
+    let res = /** @type {'added'|'already'|'updated'} */ ('added');
+    if (list.some((c) => c.pid === ids.pid)) res = 'already';
+    else {
+      const entry = { id: card.id, name: card.name, server, pid: ids.pid, pkey: ids.pkey, addedAt: now() };
+      const same = list.findIndex((c) => c.id === card.id && c.server === server);
+      if (same >= 0) { drop(storage, CACHE_PREFIX + list[same].pid); list[same] = { ...entry, addedAt: list[same].addedAt }; res = 'updated'; }
+      else list.push(entry);
+      setChildren(list);
+    }
+    go({ name: 'child', pid: ids.pid }, { replace: true });
+    return res;
+  }
+
+  show(current);
+  return {
+    /** Resolves when the current screen has finished loading (tests). */
+    settled: async () => { let p; do { p = pending; await p; } while (p !== pending); },
+    go: (route) => go(route),
+    route: () => current,
+    addCard,
+    children,
+    destroy: () => { gen++; cleanup?.(); cleanup = null; },
+  };
 }
 
-function legend() {
-  return h('p', { class: 'cal-legend pp-legend' },
-    ...['p', 'a', 'n'].map((k) => h('span', { class: 'legend-item' },
-      h('span', { class: ['pp-legend-mark', STATUS[k].cls], 'aria-hidden': 'true' }, mark(STATUS[k])), STATUS[k].text)));
-}
-
-function honorView(snap) {
-  const rows = snap.honor.rows.filter((r) => r && typeof r.name === 'string');
-  // Competition ranking (1, 1, 3), as topAttendees: rows come sorted by days.
-  const ranks = [];
-  rows.forEach((r, i) => { ranks.push(i > 0 && rows[i - 1].n === r.n ? ranks[i - 1] : i + 1); });
-  const rank = Number(snap.honor.rank);
-  const mine = rows.findIndex((r, i) => r.name === snap.name && ranks[i] === rank);
-  const list = rows.length
-    ? h('ol', { class: 'pp-honor' }, rows.map((r, i) => h('li', { class: ['pp-honor-row', i === mine && 'is-child'], 'aria-current': i === mine ? 'true' : null },
-      h('span', { class: ['pp-honor-rank', ranks[i] <= 3 && `is-top-${ranks[i]}`], 'aria-label': `المركز ${ar(ranks[i])}` }, ar(ranks[i])),
-      h('span', { class: 'pp-honor-name' }, r.name, i === mine ? h('span', { class: 'badge badge-gold pp-you' }, TEXT.yourChild) : null),
-      h('span', { class: 'pp-honor-n' }, countLabel(Number(r.n) || 0, DAYS)))))
-    : h('p', { class: 'pp-empty' }, TEXT.noBoard);
-  return h('section', { class: ['card', 'pp-honor-card'], 'aria-labelledby': 'pp-honor-h' },
-    h('h2', { id: 'pp-honor-h', class: 'card-title' }, ar(String(snap.honor.title || 'لوحة الشرف'))),
-    list,
-    mine < 0 && Number.isFinite(rank) && rank > 0 ? h('p', { class: 'pp-rank' }, TEXT.rank, h('strong', null, ar(rank))) : null);
+/** A card with its QR, for the empty home (decorative). */
+function cardArt() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 120 84');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  svg.innerHTML = '<rect x="4" y="6" width="112" height="72" rx="10" class="pp-art-card"/>'
+    + '<rect x="14" y="18" width="40" height="40" rx="4" class="pp-art-qr-bg"/>'
+    + '<path class="pp-art-qr" d="M18 22h12v12H18zM38 22h12v12H38zM18 42h12v12H18zM38 42h4v4h-4zM46 42h4v4h-4zM38 50h4v4h-4zM46 50h4v4h-4zM42 46h4v4h-4z"/>'
+    + '<rect x="64" y="24" width="40" height="7" rx="3.5" class="pp-art-line"/>'
+    + '<rect x="64" y="38" width="28" height="6" rx="3" class="pp-art-line2"/>'
+    + '<rect x="64" y="50" width="34" height="6" rx="3" class="pp-art-line2"/>';
+  return svg;
 }
 
 // ---------- page ----------
 
-if (typeof document !== 'undefined' && document.documentElement.dataset.page === 'parent') {
+if (typeof document !== 'undefined' && document.documentElement.dataset.page === 'portal') {
   // Theme from the system, live.
   const mq = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
   const theme = () => document.documentElement.setAttribute('data-theme', mq?.matches ? 'dark' : 'light');
   theme();
   mq?.addEventListener?.('change', theme);
-  const start = () => boot().catch(() => showState(/** @type {HTMLElement} */ (document.getElementById('app')), 'invalid', TEXT.invalid));
-  addEventListener('hashchange', start);
-  start();
+  const root = /** @type {HTMLElement} */ (document.getElementById('app'));
+  try {
+    createPortal({ root, history: true });
+  } catch (_) {
+    root.replaceChildren(h('main', { id: 'main', class: 'pp-main' }, stateCard('offline', VIEW_TEXT.offline, () => location.reload(), 'h1')));
+  }
+  // The portal's own service worker (scope parent/): offline after the first visit. Not inside a frame (tests, a
+  // preview): an embedded copy does not install itself.
+  if ('serviceWorker' in navigator && globalThis.top === globalThis.self && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { /* offline-first is a bonus */ });
+  }
 }

@@ -123,3 +123,82 @@ test('SW self-heals: a cache miss for one of the ASSETS is fetched and put back'
   assert.match(sw, /cache\.put\(key, res\.clone\(\)\)/);
   assert.match(sw, /hit \|\| fetchAndHeal\(event, cache, req, url\.href\)/);
 });
+
+// ---------- the parent portal (parent/sw.js, scope parent/) ----------
+
+const portalSw = readFileSync(join(ROOT, 'parent/sw.js'), 'utf8');
+function portalAssets() {
+  const m = portalSw.match(/const ASSETS\s*=\s*\[([\s\S]*?)\];/);
+  assert.ok(m, 'ASSETS array not found in parent/sw.js');
+  return [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]);
+}
+/** Repo-relative paths of the static imports of a module, recursively (the portal's whole module graph). */
+function importClosure(entry) {
+  const seen = new Set();
+  const visit = (rel) => {
+    if (seen.has(rel)) return;
+    seen.add(rel);
+    const src = readFileSync(join(ROOT, rel), 'utf8');
+    for (const m of src.matchAll(/^\s*(?:import|export)\s[^;]*?from\s+'([^']+)'/gm)) {
+      visit(relative(ROOT, join(ROOT, dirname(rel), m[1])).split('\\').join('/'));
+    }
+  };
+  visit(entry);
+  return seen;
+}
+
+test('portal SW: every entry exists, VERSION equals APP_VERSION, cache scoped to the portal', () => {
+  const list = portalAssets();
+  assert.equal(new Set(list).size, list.length, 'duplicate entries');
+  for (const a of list) {
+    assert.ok(a.startsWith('./') || a.startsWith('../'), `not relative: ${a}`);
+    if (a === './') continue;
+    assert.ok(existsSync(join(ROOT, 'parent', a)), `listed but missing: ${a}`);
+  }
+  for (const a of ['./', './index.html', './manifest.webmanifest', '../css/app.css', '../css/parent.css', '../vendor/jsQR.js']) {
+    assert.ok(list.includes(a), `missing ${a}`);
+  }
+  const ver = portalSw.match(/const VERSION\s*=\s*'([^']+)'/)?.[1];
+  const appVer = readFileSync(join(ROOT, 'js/version.js'), 'utf8').match(/APP_VERSION\s*=\s*'([^']+)'/)?.[1];
+  assert.equal(ver, appVer);
+  assert.match(portalSw, /const PREFIX = `fajr-portal-\$\{SCOPE_PATH\}-`/);
+  assert.ok(!/key\.startsWith\('fajr-'\)/.test(portalSw), "activate must not delete the app's caches");
+});
+
+test('portal SW: precaches the whole module graph of the portal and nothing of the app', () => {
+  const list = new Set(portalAssets().filter((a) => a.startsWith('../')).map((a) => a.slice(3)));
+  const graph = importClosure('js/parent/main.js');
+  for (const f of graph) assert.ok(list.has(f), `portal module not precached: ${f}`);
+  for (const f of graph) assert.ok(!/^js\/(data|ui|views)\/|^js\/(app|router|routes)\.js$/.test(f), `the portal imports an app module: ${f}`);
+  for (const f of list) {
+    assert.ok(!/^js\/(data|ui|views)\/|^js\/(app|router|routes)\.js$|xlsx|qrcode/.test(f), `app-only file in the portal cache: ${f}`);
+    if (f.startsWith('js/')) assert.ok(graph.has(f), `precached but never imported: ${f}`);
+  }
+  // the fonts app.css declares and the icons the portal page and manifest use
+  for (const m of readFileSync(join(ROOT, 'css/app.css'), 'utf8').matchAll(/url\('\.\.\/(fonts\/[^']+)'\)/g)) assert.ok(list.has(m[1]), `font ${m[1]}`);
+  const page = readFileSync(join(ROOT, 'parent/index.html'), 'utf8');
+  for (const m of page.matchAll(/(?:href|src)="\.\.\/([^"]+)"/g)) assert.ok(list.has(m[1]), `page asset ${m[1]}`);
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'parent/manifest.webmanifest'), 'utf8'));
+  for (const ic of manifest.icons) assert.ok(list.has(ic.src.replace(/^\.\.\//, '')), `manifest icon ${ic.src}`);
+});
+
+test('portal manifest: its own name, start_url and scope ./, id, icons; the app SW caches the portal page too', () => {
+  const m = JSON.parse(readFileSync(join(ROOT, 'parent/manifest.webmanifest'), 'utf8'));
+  assert.equal(m.name, 'بوابة الأهل — رجال الفجر');
+  assert.equal(m.short_name, 'بوابة الأهل');
+  assert.deepEqual([m.start_url, m.scope, m.id, m.lang, m.dir, m.display], ['./', './', './', 'ar', 'rtl', 'standalone']);
+  for (const size of ['192x192', '512x512']) {
+    for (const purpose of ['any', 'maskable']) {
+      const ic = m.icons.find((i) => i.sizes === size && i.purpose === purpose);
+      assert.ok(ic && existsSync(join(ROOT, 'parent', ic.src)), `icon ${size} ${purpose}`);
+    }
+  }
+  const page = readFileSync(join(ROOT, 'parent/index.html'), 'utf8');
+  assert.match(page, /<link rel="manifest" href="manifest\.webmanifest">/);
+  assert.ok(!/js\/app\.js|xlsx|qrcode\.js/.test(page), 'the portal page loads nothing of the app');
+  const app = assets();
+  for (const a of ['./parent.html', './parent/', './parent/index.html', './parent/manifest.webmanifest']) assert.ok(app.includes(a), `app SW: ${a}`);
+  assert.ok(!app.includes('./parent/sw.js'), 'a worker script is never precached');
+  // parent.html is a redirect to the portal that keeps the query and the hash
+  assert.match(readFileSync(join(ROOT, 'parent.html'), 'utf8'), /location\.replace\('parent\/' \+ location\.search \+ location\.hash\)/);
+});

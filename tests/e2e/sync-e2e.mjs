@@ -21,8 +21,9 @@
 //     للمسح فقط — اطلب من المشرف إجراء التعديل»; A presses «جعله مشرفاً» in the device list, and after a sync C
 //     opens the edit form and its rename reaches A.
 //  7. A's runs published the parent snapshots (every supervisor's device publishes, «رئيسي» and «مشرف»; a «ماسح» does
-//     not): phone B opens one child's parent.html link (computed on A, as on the card back) and sees the name and the
-//     month's attendance.
+//     not): phone B opens the parent portal (parent/#s=<server>), taps «إضافة ابن», picks a photo of one child's card
+//     QR (the card text `FAJR1|<id>|<name>`, rendered on A as printed; headless has no real camera) and sees the name
+//     and the month's attendance.
 // Prints PASS/FAIL per check and SYNC-E2E:PASS / SYNC-E2E:FAIL at the end.
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs';
@@ -488,21 +489,38 @@ async function main() {
     await A.key('Escape');
     await A.offline(false);
 
-    // ---- 7. the parent page: A's sync published the snapshots; B (a plain browser tab now) opens one child's link ----
+    // ---- 7. the parent portal: A's sync published the snapshots; B (a plain browser tab now) adds one child by its card ----
     await A.evaluate(`import('/js/data/parent-publish.js').then((m) => m.publishIdle())`);
-    const link = await A.evaluate(`Promise.all([${REPO}, import('/js/core/parent.js')]).then(async ([r, p]) => {
+    const kid = await A.evaluate(`Promise.all([${REPO}, import('/js/core/qr-payload.js'), import('/js/ui/qr.js')]).then(async ([r, q, ui]) => {
       const st = await r.getSyncState();
       const recs = await r.listAttendance();
-      const kid = (await r.listStudents()).find((s) => recs.some((x) => x.studentId === s.id));
-      const ids = await p.parentIds(st.dataKey, kid.id);
-      return { name: kid.name, url: p.parentUrl(location.origin, ids.pid, ids.pkey, st.server) };
+      const s = (await r.listStudents()).find((x) => recs.some((y) => y.studentId === x.id));
+      // the card QR as printed, photographed: a PNG of the code on a white card
+      const img = new Image();
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ui.qrSvg(q.encodeStudentQr(s), 6));
+      await img.decode();
+      const c = document.createElement('canvas'); c.width = 900; c.height = 700;
+      const x = c.getContext('2d'); x.fillStyle = '#9aa0a6'; x.fillRect(0, 0, 900, 700);
+      x.fillStyle = '#fff'; x.fillRect(120, 140, 640, 420); x.drawImage(img, 160, 180, 340, 340);
+      return { name: s.name, server: st.server, png: c.toDataURL('image/png').split(',')[1] };
     })`);
-    await B.goto(link.url);
-    const shown = await B.waitFor(`document.querySelector('.pp-name')?.textContent === ${JSON.stringify(link.name)}`, 20000);
+    const photo = join(outDir, '10-card-photo.png');
+    writeFileSync(photo, Buffer.from(kid.png, 'base64'));
+    await B.send('Page.navigate', { url: `${base}parent/#s=${encodeURIComponent(kid.server)}` });
+    const home = await B.waitFor(`document.getElementById('app')?.dataset.state === 'empty'`, 15000);
+    await B.click('[data-act="add"]');
+    const addScreen = await B.waitFor(`!!document.querySelector('[data-photo-input]') && !!document.querySelector('.scan-stage.is-live, [data-camera-error]')`, 10000);
+    await B.screenshot('10-b-portal-add.png');
+    const { root } = await B.send('DOM.getDocument', { depth: 0 });
+    const { nodeId } = await B.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-photo-input]' });
+    await B.send('DOM.setFileInputFiles', { nodeId, files: [photo] });
+    const shown = await B.waitFor(`document.getElementById('app').dataset.state === 'snapshot' && document.querySelector('.pp-name')?.textContent === ${JSON.stringify(kid.name)}`, 20000);
     const cells = await B.evaluate(`document.querySelectorAll('.pp-cal .cal-day.is-present, .pp-cal .cal-day.is-absent').length`);
-    await B.screenshot('10-b-parent-page.png');
-    check('7. A publishes after its sync; parent.html opens one child\'s link and shows the attendance', shown && cells > 0,
-      `${link.name}: ${cells} days with a session`);
+    await B.screenshot('11-b-portal-child.png');
+    const saved = await B.evaluate(`JSON.parse(localStorage.getItem('fajr-portal:children') || '[]').map((c) => [c.name, c.server])`);
+    check('7. A publishes after its sync; the portal adds the child from a photo of the card and shows the attendance',
+      home && addScreen && shown && cells > 0 && saved.length === 1 && saved[0][1] === kid.server,
+      `${kid.name}: ${cells} days with a session; saved ${JSON.stringify(saved)}`);
 
     for (const b of [A, B, C]) {
       const errs = b.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError/.test(e || ''));

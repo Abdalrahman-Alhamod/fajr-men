@@ -1,5 +1,6 @@
-/* parent.html (js/parent/main.js): the read-only page of one child. Builds on css/app.css tokens and components
-   (.card, .segmented, .cal, .badge); only the page layout and the read-only calendar are here. */
+/* «بوابة الأهل» (parent/, js/parent/): the parents' portal: home (the saved children), add (camera and photo) and the
+   read-only page of one child. Builds on css/app.css tokens and components (.card, .btn, .segmented, .cal, .badge,
+   .meter, .modal, .scan-stage); only the portal's layout and the read-only calendar are here. */
 
 .pp-page {
   max-inline-size: 560px; margin-inline: auto;
@@ -85,3 +86,81 @@
 }
 .pp-state-text { font-size: 1.0625rem; font-weight: 600; line-height: 1.6; max-inline-size: 32ch; }
 .pp-noscript { text-align: center; padding: 16px; }
+
+/* ---------- portal: top bar ---------- */
+.pp-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-block-size: var(--tap); margin-block-end: -4px; }
+.pp-bar .btn { padding-inline: 10px; }
+.pp-back { margin-inline-start: -10px; }
+.pp-remove { margin-inline-end: -10px; color: var(--c-absent-text); }
+.pp-remove:hover { color: var(--c-absent-text); }
+
+/* ---------- portal: home ---------- */
+.pp-home-head { display: flex; align-items: center; gap: 12px; padding-block: 6px 2px; }
+.pp-home-icon {
+  flex: none; inline-size: 52px; block-size: 52px; border-radius: 14px; background: var(--c-night);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), 0 6px 18px -6px rgba(240, 138, 107, .5);
+}
+.pp-home-titles { min-inline-size: 0; }
+.pp-home-title { font-size: 1.5rem; line-height: 1.25; }
+.pp-home-sub { margin: 0; color: var(--c-muted); font-weight: 600; }
+
+.pp-kids { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pp-kid {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  inline-size: 100%; min-block-size: var(--tap); padding: 14px; text-align: start; font: inherit; color: var(--c-text);
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-card); box-shadow: var(--shadow-1);
+  cursor: pointer; transition: background-color var(--dur) var(--ease), transform .12s var(--ease), border-color var(--dur) var(--ease);
+}
+.pp-kid:hover { border-color: var(--c-border-strong); }
+.pp-kid:active { transform: scale(.985); }
+.pp-kid:focus-visible { outline-offset: 2px; border-radius: var(--r-card); }
+.pp-kid-avatar {
+  display: grid; place-items: center; inline-size: 48px; block-size: 48px; border-radius: 50%;
+  color: #FFFFFF; font-weight: 700; font-size: 1.25rem; line-height: 1;
+}
+.pp-kid-main { display: grid; gap: 2px; min-inline-size: 0; }
+.pp-kid-name { font-weight: 700; font-size: 1.0625rem; line-height: 1.35; overflow-wrap: anywhere; }
+.pp-kid-mosque { color: var(--c-muted); font-size: .875rem; overflow-wrap: anywhere; }
+.pp-kid-month { color: var(--c-muted); font-size: .875rem; margin-block-start: 4px; }
+.pp-kid-month strong { color: var(--c-text); font-weight: 700; }
+.pp-kid-meter { margin-block: 4px 2px; block-size: 6px; border-radius: 6px; }
+.pp-kid-meter > span { background: var(--c-present-strong); }
+.pp-kid-updated { color: var(--c-faint); font-size: .8125rem; }
+.pp-kid-go { display: grid; color: var(--c-faint); }
+
+.pp-add-btn .icon { inline-size: 22px; block-size: 22px; }
+.pp-foot { text-align: center; color: var(--c-faint); font-size: .875rem; }
+
+.pp-empty-state { display: grid; justify-items: center; text-align: center; gap: 14px; padding: 28px 20px 22px; }
+.pp-empty-art { display: block; inline-size: 150px; filter: drop-shadow(0 12px 24px rgba(240, 138, 107, .25)); }
+.pp-empty-art svg { display: block; inline-size: 100%; block-size: auto; }
+.pp-art-card { fill: var(--c-surface-2); stroke: var(--c-border-strong); stroke-width: 1.5; }
+.pp-art-qr-bg { fill: #FFFFFF; stroke: var(--c-border); }
+.pp-art-qr { fill: var(--c-night); }
+.pp-art-line { fill: var(--c-gold); }
+.pp-art-line2 { fill: var(--c-border-strong); }
+.pp-empty-text { font-size: 1.125rem; font-weight: 600; line-height: 1.6; max-inline-size: 28ch; }
+
+/* ---------- portal: add ---------- */
+.pp-add { display: grid; gap: 12px; }
+.pp-add-title { font-size: 1.375rem; }
+.pp-add-hint { color: var(--c-muted); margin-block-start: -6px; }
+.pp-stage { margin-inline: 0; border-radius: 20px; block-size: clamp(260px, 52dvh, 420px); }
+.pp-feedback { min-block-size: 0; font-weight: 600; line-height: 1.5; }
+.pp-feedback:empty { display: none; }
+.pp-feedback[data-kind="error"] {
+  padding: 10px 14px; border-radius: var(--r-control); color: var(--c-absent-text);
+  background: var(--c-absent-soft); border: 1px solid color-mix(in srgb, var(--c-absent) 35%, transparent);
+}
+.pp-feedback[data-kind="info"] { color: var(--c-muted); }
+.pp-add-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.pp-add-actions .pp-photo { flex: 1 1 200px; inline-size: auto; }
+.pp-torch[aria-pressed="true"] { background: var(--c-gold-soft); border-color: var(--c-gold); }
+.pp-add-actions .icon { inline-size: 20px; block-size: 20px; }
+
+/* the remove confirmation: a centred dialog on wide screens, a bottom sheet on phones (app .modal) */
+@media (min-width: 600px) {
+  .pp-modal { align-items: center; }
+  .pp-modal .modal { max-inline-size: 440px; border-radius: 22px; border-block-end: 1px solid var(--c-border); }
+  .pp-modal .modal::before { content: none; }
+}

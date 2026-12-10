@@ -1,36 +1,19 @@
 <!doctype html>
-<html lang="ar" dir="rtl" data-page="parent">
+<html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#F7F4EF" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0B1B33" media="(prefers-color-scheme: dark)">
   <meta name="referrer" content="no-referrer">
-  <meta name="robots" content="noindex, nofollow">
-  <meta name="description" content="متابعة حضور الطالب لصلاة الفجر">
-  <title>رجال الفجر</title>
+  <meta name="robots" content="noindex">
+  <title>بوابة الأهل — رجال الفجر</title>
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <script>
-    // The theme before first paint (no flash); js/parent/main.js follows later changes.
-    (function () {
-      var dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches;
-      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-    })();
-  </script>
-  <link rel="stylesheet" href="css/app.css">
-  <link rel="stylesheet" href="css/parent.css">
-  <script type="module" src="js/parent/main.js"></script>
+  <!-- The parent page moved to the portal (parent/): keep any query and hash (e.g. #s=<server>). -->
+  <script>location.replace('parent/' + location.search + location.hash);</script>
+  <noscript><meta http-equiv="refresh" content="0; url=parent/"></noscript>
+  <style>body { font-family: system-ui, sans-serif; text-align: center; padding: 32px 16px; } a { font-size: 1.125rem; }</style>
 </head>
-<body class="pp">
-  <div id="app" class="pp-page">
-    <main id="main" class="pp-main">
-      <section class="card pp-state" role="status" aria-busy="true">
-        <h1 class="pp-state-text">جارٍ التحميل…</h1>
-      </section>
-    </main>
-  </div>
-  <noscript><p class="pp-noscript">فعّل JavaScript لعرض الصفحة.</p></noscript>
+<body>
+  <p><a href="parent/">بوابة الأهل — رجال الفجر</a></p>
 </body>
 </html>
