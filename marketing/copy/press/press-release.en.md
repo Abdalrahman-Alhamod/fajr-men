@@ -13,8 +13,8 @@ WhatsApp group without naming absent students. It produces weekly and monthly ho
 Excel reports, and a calendar per student in the Hijri or Gregorian calendar. Absences are counted fairly: days
 with no session never count, nor days before a student joined.
 
-Parents can follow their own child's attendance by scanning a QR on the back of the card with their phone camera,
-with no app or account, at mosques that use sync between their supervisors' phones.
+Parents can follow their own child's attendance in the parent portal («بوابة الأهل»): one link, where they scan the
+child's card once, with no account, at mosques that use sync between their supervisors' phones.
 
 The app is built for privacy. Data stays on the supervisor's phone; there are no accounts, ads or trackers.
 Optional sync between the mosque's phones is end-to-end encrypted on the device before upload, so the server

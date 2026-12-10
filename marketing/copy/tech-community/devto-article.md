@@ -166,14 +166,16 @@ timestamps of records, device names as typed (not encrypted), roles, and IP addr
 photos or attendance. Accepted limitations are written down too: removing a device does not rotate the key (the
 removed phone keeps what it had but gets nothing new), and whoever holds the recovery code controls the group.
 
-## A parent page with the key in the URL fragment
+## A parent portal keyed by the card itself
 
-Version 1.6 added a read-only page for parents. The back of each printed card carries a QR with a link to
-`parent.html`. The record id and a **per-student key**, both derived from the group key, sit in the URL
-**fragment**, which browsers never send to a server. The supervisors' phones upload a small encrypted snapshot per
-student; the parent's phone fetches it and decrypts it locally.
+Version 1.6 added a read-only page for parents; version 1.9 turned it into a small portal, «بوابة الأهل», at one link
+for every parent (`parent/`, its own manifest and service worker, so it installs and works offline). A parent taps
+«إضافة ابن» and scans the child's **own card**, the same QR the door scanner reads. The record id and a
+**per-student key** are derived on the phone from the card's text (HKDF over the student's id and name), so nothing
+new is printed and the key never travels. The supervisors' phones upload a small encrypted snapshot per student; the
+parent's phone fetches it by id and decrypts it locally, and keeps the last copy for offline.
 
-The trade-off is stated plainly in the app and the guide: whoever holds the card can see that student's attendance.
+The trade-off is stated plainly in the app and the guide: whoever scans the card can see that student's attendance.
 
 ## Testing without a test framework
 

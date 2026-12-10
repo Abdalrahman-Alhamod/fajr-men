@@ -53,7 +53,7 @@
 • «مشرف» يعمل كل شيء، و«ماسح» يسجّل الحضور فقط، للمتطوّع عند الباب.
 
 ■ لأولياء الأمور
-• مع المزامنة، يحمل ظهر كل بطاقة رمزاً خاصاً بالطالب: يمسحه ولي الأمر بكاميرا جواله فيرى حضور ابنه هذا الشهر والشهر الماضي ولوحة الشرف، دون تطبيق ولا حساب.
+• مع المزامنة، «بوابة الأهل»: رابط واحد لكل الأهل، يمسح فيه ولي الأمر بطاقة ابنه مرة واحدة، فيرى حضوره هذا الشهر والشهر الماضي ولوحة الشرف، دون حساب.
 • من يحمل البطاقة يرى حضور الطالب، فحافظوا عليها.
 
 ■ الخصوصية
@@ -116,7 +116,7 @@ Fajr Men (رجال الفجر) is a free, open-source app that helps mosque supe
 • "Supervisor" phones do everything; a "scanner" phone records attendance only, for the volunteer at the door.
 
 ■ For parents
-• With sync on, the back of each card carries a QR for that student. A parent scans it with the phone camera and sees this month's and last month's attendance and the honor board, with no app and no account.
+• With sync on, the parent portal («بوابة الأهل»): one link for every parent. A parent taps «إضافة ابن», scans the child's own card once, and sees this month's and last month's attendance and the honor board, with no account.
 • Whoever holds the card can see that student's attendance, so keep it safe.
 
 ■ Privacy
@@ -177,6 +177,6 @@ Source code (MIT): github.com/Abdalrahman-Alhamod/fajr-men
 
 - **الأيقونة:** 512×512، من `icons/icon.svg`.
 - **الصورة المميّزة:** 1024×500: الشعار والجملة الواحدة وجوال بشاشة المسح. بلا أشخاص.
-- **لقطات الجوال (٨):** من قائمة اللقطات في الدليل (§٢.١)، بالترتيب: ١ (المسح)، ٢ (تقرير اليوم)، ٣ (الأكثر حضوراً)، ٥ (الروزنامة)، ٦ (البطاقات)، ١١ (تجهيز البرنامج)، ٩ (إضافة ماسح، الرمز مموّه)، ١٠ (صفحة ولي الأمر). عنوان عربي قصير فوق كل لقطة.
+- **لقطات الجوال (٨):** من قائمة اللقطات في الدليل (§٢.١)، بالترتيب: ١ (المسح)، ٢ (تقرير اليوم)، ٣ (الأكثر حضوراً)، ٥ (الروزنامة)، ٦ (البطاقات)، ١١ (تجهيز البرنامج)، ٩ (إضافة ماسح، الرمز مموّه)، ١٠ (بوابة الأهل). عنوان عربي قصير فوق كل لقطة.
 
 </div>

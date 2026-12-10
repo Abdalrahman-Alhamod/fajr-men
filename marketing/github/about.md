@@ -2,10 +2,10 @@
 
 يُطبَّق أغلبها آلياً بالسكربت `apply.sh` (الوصف، الموقع، المواضيع، تفعيل النقاشات، التسميات)، والباقي من واجهة الويب (آخر القسم).
 
-## Description (أقل من ٣٥٠ حرفاً)
+## Description (أقل من ٣٥٠ حرفاً؛ الإنجليزية أولاً كما في README)
 
 ```
-رجال الفجر — تطبيق مجاني لتسجيل حضور الشباب لصلاة الفجر بمسح بطاقات QR، مع لوحات شرف وتقارير واتساب، يعمل دون إنترنت. Free offline PWA for Fajr prayer attendance with QR cards, honor boards and encrypted sync.
+Rijal al-Fajr: a free offline PWA for Fajr prayer attendance with QR cards, honor boards, WhatsApp reports, encrypted sync and a parent portal. رجال الفجر — تطبيق مجاني لتسجيل حضور الشباب لصلاة الفجر بمسح بطاقات QR، مع لوحات شرف وتقارير واتساب وبوابة للأهل، يعمل دون إنترنت.
 ```
 
 ## Website
@@ -70,7 +70,7 @@ Welcome! Rijal al-Fajr is a free, open-source, offline-first app for recording F
 | documentation | 0075ca | الأدلة والتوثيق / Guides and docs |
 | mosque-feedback | 1f6f5c | ملاحظة من مسجد يستخدم التطبيق / Feedback from a mosque |
 | sync | 1d76db | المزامنة والخادم / Sync and server |
-| parent-page | 6a4c93 | صفحة ولي الأمر / Parent page |
+| parent-portal | 6a4c93 | بوابة الأهل / Parent portal |
 | accessibility | fbca04 | إتاحة الوصول / Accessibility |
 | print-cards | c5def5 | طباعة البطاقات / Card printing |
 | arabic-copy | f9d0c4 | صياغة النصوص العربية / Arabic wording |

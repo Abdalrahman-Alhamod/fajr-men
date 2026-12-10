@@ -61,9 +61,9 @@ The "scanner" role is enforced by the server: it may push attendance rows only. 
 
 **8/**
 ```
-Parents get a read-only page by scanning the back of the card. The per-student key lives in the URL fragment, which browsers never send to a server.
+Parents open one portal link and scan their child's own card once. The page's id and key are derived from the card's text on the phone; the key never leaves it.
 
-Trade-off stated plainly: whoever holds the card can see that student's attendance.
+Trade-off stated plainly: whoever scans the card can see that student's attendance.
 ```
 
 **9/**

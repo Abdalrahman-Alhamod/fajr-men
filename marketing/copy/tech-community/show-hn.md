@@ -43,8 +43,8 @@ Some choices that may interest HN:
   the earliest arrival time). Phones join in person by scanning a single-use, 10-minute invite QR.
 - Device roles are enforced by the server: a "scanner" phone (the volunteer at the door) can push attendance
   only, whatever its app does.
-- A parent page: the back of each card carries a per-student QR; the key lives in the URL fragment, which never
-  reaches a server.
+- A parent portal: parents open one link and scan their child's own card once; the page's id and key are derived
+  from the card's text on the phone, and the key never reaches a server.
 - Fair absence counting: only days when a session was actually opened count, and only after the student's
   registration date. Hijri (Umm al-Qura, ±1 day) and Gregorian calendars.
 - Real RTL Excel exports, printable A4 card sheets (10 standard badges per page, duplex backs that line up),
@@ -93,6 +93,6 @@ another server (or self-host the same Worker) without losing data. Over the free
 **"Kids' data?"**
 ```
 That is the main reason for the design: no accounts, data on the supervisor's phone, absent students are never
-named in group messages, and the parent page shows only that child plus the public honor board. The README and
-user guide say plainly that whoever holds a card can see that student's attendance.
+named in group messages, and the parent portal shows only that child plus the public honor board. The README and
+user guide say plainly that whoever scans a card can see that student's attendance.
 ```

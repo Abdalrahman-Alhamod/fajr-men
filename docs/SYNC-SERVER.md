@@ -61,7 +61,7 @@ scanner can be made until the Worker is updated: the app refuses a scanner invit
 المزامنة أولاً». Older apps keep working with the new Worker. A self-hosted server follows the same three steps
 before its mosque uses the scanner role.
 
-**The parent page (app 1.6.0).** Same order, same reminder: your real `database_id` in your **local**
+**The parent page (app 1.6.0; the portal of 1.9.0 uses the same routes).** Same order, same reminder: your real `database_id` in your **local**
 `wrangler.toml` first. Then, from `server/`:
 
 1. `npx wrangler d1 execute fajr-sync --remote --file=migrations/0003_parent.sql` (creates the `parent` table and its
@@ -103,14 +103,17 @@ API changes in 1.5.0 (the full table is in [`server/README.md` → API](../serve
   invite is not used up). The main shows «حدّث التطبيق على ذلك الجهاز ثم افتحه مرة، وبعدها اجعله ماسحاً». An older
   app made a scanner would keep pushing edits the server refuses, and would stop syncing.
 
-## 1.2 The parent page: routes
+## 1.2 The parent portal: routes
 
-Each card back can carry a QR that opens `parent.html#<pid>.<pkey>` (plus `&s=<server>` when the group is not on the
-default server): a read-only page with one child's attendance and the honor board. The design is
-[`docs/specs/2026-12-09-parent-page-design.md`](specs/2026-12-09-parent-page-design.md).
+Parents open the portal «بوابة الأهل» (`parent/`, plus `#s=<server>` when the group is not on the default server)
+and scan their child's own card in it: a read-only page with one child's attendance and the honor board. The design
+is [`docs/specs/2026-12-10-parent-portal-design.md`](specs/2026-12-10-parent-portal-design.md) (1.9.0; before it,
+[`docs/specs/2026-12-09-parent-page-design.md`](specs/2026-12-09-parent-page-design.md): a per-student QR on the
+card back).
 
-- `pid` is derived from the student id and the group key (an HMAC), so the server cannot link it to a student;
-  `pkey` is that student's own AES key (HKDF of the group key). The fragment never reaches any server.
+- `pid` and `pkey` (the snapshot's AES key) are derived on the phone from the card's text alone (HKDF over the
+  student's id and name), by the publishing app and by the portal alike; the key never reaches any server. The
+  server cannot link a `pid` to a student, but anyone who scans the card can derive both.
 - `PUT /v1/parent` (a device token; any role may call it; the app publishes from every supervisor's device, «رئيسي»
   and «مشرف», never from a «ماسح»): `{items: [{pid, data, tag}]}`, at most 100 items, `data` ≤ 20,000 base64url
   characters, `tag` 22 base64url characters (the first 16 bytes of `HMAC-SHA256(pkey, snapshotHash)`: equal content
