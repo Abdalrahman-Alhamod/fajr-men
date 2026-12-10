@@ -11,8 +11,7 @@ import { render as renderImport } from '../../js/views/student-import.js';
 import { render as renderQuickPhotos } from '../../js/views/quick-photos.js';
 import { render as renderSetup } from '../../js/views/setup.js';
 import { syncPanel, _setSyncApi, TEXT } from '../../js/views/settings-sync.js';
-import { handleScanText, _resetScanGate, describeScan, UNKNOWN_CARD_TEXT, PARENT_CODE_TEXT, render as renderScan } from '../../js/views/scan.js';
-import { cardParentIds, parentUrl } from '../../js/core/parent.js';
+import { handleScanText, _resetScanGate, describeScan, UNKNOWN_CARD_TEXT, PORTAL_LINK_TEXT, render as renderScan } from '../../js/views/scan.js';
 import { setSyncRole, isScanner, setResolveGate, SCANNER_ONLY_TEXT } from '../../js/ui/sync-gate.js';
 import { resolveDuplicates } from '../../js/ui/duplicates.js';
 import { takeCleanups } from '../../js/ui/shell.js';
@@ -130,37 +129,37 @@ test('roles (scan): a scanner scanning an unknown card records nothing, creates 
   });
 });
 
-test('roles (scan): a parent QR (card back) records nothing and creates no stub on every role, and says to scan the front', async () => {
+test('roles (scan): a parent portal link records nothing and creates no stub on every role, and says what it is', async () => {
   for (const role of [null, 'main', 'member', 'scanner']) {
     await withDb(async (root) => {
       const known = await repo.createStudent({ name: 'يوسف', registeredOn: addDays(todayYmd(), -3) });
       if (role) { await repo.setSyncState(stored({ ...MAIN, role })); setSyncRole(role); }
       await renderScan(root, {});
       const before = await repo.listOutbox();
-      const { pid, pkey } = await cardParentIds(known.id, known.name);
       const t0 = Date.now();
       const urls = [
-        parentUrl('https://abdalrahman-alhamod.github.io/fajr-men/', pid, pkey),
-        parentUrl('https://abdalrahman-alhamod.github.io/fajr-men', pid, pkey, 'https://sync.example/'),
-        // a stranger's id in the link: still a parent QR, never a student stub
-        parentUrl('http://127.0.0.1:8765/', 'A'.repeat(22), 'B'.repeat(22)),
+        'https://abdalrahman-alhamod.github.io/fajr-men/parent/',
+        `https://abdalrahman-alhamod.github.io/fajr-men/parent/#s=${encodeURIComponent('https://sync.example/')}`,
+        'http://127.0.0.1:8765/parent.html',
+        // a 1.6 parent link (an old link): also the portal's
+        `http://127.0.0.1:8765/parent.html#${'A'.repeat(22)}.${'B'.repeat(22)}`,
       ];
       for (const [i, url] of urls.entries()) {
-        assertEqual(await handleScanText(url, t0 + i), 'parent-code', `role ${role}: ${url}`);
+        assertEqual(await handleScanText(url, t0 + i), 'portal-link', `role ${role}: ${url}`);
         const banner = root.querySelector('.scan-banner');
-        assertEqual(banner.querySelector('.scan-banner-text').textContent, PARENT_CODE_TEXT, `role ${role}: banner`);
+        assertEqual(banner.querySelector('.scan-banner-text').textContent, PORTAL_LINK_TEXT, `role ${role}: banner`);
         assert(banner.classList.contains('is-info'), `role ${role}: an info banner, not an error`);
       }
       assertEqual((await repo.listStudents()).map((s) => s.id), [known.id], `role ${role}: no stub`);
       assertEqual((await repo.listAttendance()).length, 0, `role ${role}: no attendance`);
       assertEqual((await repo.listOutbox()).length, before.length, `role ${role}: nothing queued`);
       assertEqual(root.querySelector('[data-scan-count]').textContent, '٠', `role ${role}: the counter stays`);
-      // the front of the same card still records
-      assertEqual(await handleScanText(encodeStudentQr(known), t0 + 10), 'added', `role ${role}: the front records`);
+      // the student's card still records
+      assertEqual(await handleScanText(encodeStudentQr(known), t0 + 10), 'added', `role ${role}: the card records`);
     });
   }
-  assertEqual(PARENT_CODE_TEXT, 'هذا رمز ولي الأمر (ظهر البطاقة) — امسح الوجه الأمامي');
-  assertEqual(describeScan('parent-code').sound, null, 'no error sound');
+  assertEqual(PORTAL_LINK_TEXT, 'هذا رابط بوابة الأهل، وليس بطاقة طالب');
+  assertEqual(describeScan('portal-link').sound, null, 'no error sound');
 });
 
 async function refused(p, what) {

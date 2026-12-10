@@ -12,7 +12,6 @@ const dec = new TextDecoder();
 /** Plaintext cap of a snapshot (bytes of its JSON). */
 export const SNAPSHOT_MAX_BYTES = 12 * 1024;
 
-const ID_RE = /^[A-Za-z0-9_-]{22}$/; // 16 bytes, base64url without padding
 
 /**
  * One month of the snapshot, computed exactly as the student page does.
@@ -139,40 +138,27 @@ export async function cardParentIds(id, name) {
 export const parseCardQr = parseStudentQr;
 
 /**
- * QR text of a parent page. Pass `serverUrl` only when the group's server is not the default one.
- * @param {string} site app base URL (origin + path base, no trailing slash needed)
- * @param {string} pid @param {string} pkeyB64 @param {string} [serverUrl]
+ * The portal's link (the one link a supervisor shares): the app's base URL + `parent/`, with `#s=<server>` only when
+ * the group's server is not the default one (a self-hosted mosque).
+ * @param {string} site the app's base URL (the folder of index.html)
+ * @param {string} [server] the group's sync server
+ * @param {string} [defaultServer] the default server
+ * @returns {string}
  */
-export function parentUrl(site, pid, pkeyB64, serverUrl) {
-  let u = `${String(site).replace(/\/+$/, '')}/parent.html#${pid}.${pkeyB64}`;
-  if (serverUrl) u += `&s=${encodeURIComponent(serverUrl)}`;
-  return u;
+export function portalUrl(site, server, defaultServer) {
+  const norm = (u) => String(u || '').replace(/\/+$/, '');
+  const url = new URL('parent/', String(site).replace(/\/*$/, '/')).href;
+  return server && norm(server) !== norm(defaultServer) ? `${url}#s=${encodeURIComponent(server)}` : url;
 }
 
 /**
- * @param {string} text
- * @returns {{pid: string, pkey: string, server?: string}|null}
+ * The portal link as short text for print: no scheme, no `www.`, no hash and no trailing slash.
+ * @param {string} url
+ * @returns {string}
  */
-export function parseParentUrl(text) {
-  if (typeof text !== 'string') return null;
-  const hash = text.indexOf('#');
-  if (hash < 0) return null;
-  const path = text.slice(0, hash).split('?')[0];
-  if (!/(^|\/)parent\.html$/.test(path)) return null;
-  const [ids, ...rest] = text.slice(hash + 1).split('&');
-  const [pid, pkey, extra] = ids.split('.');
-  if (extra !== undefined || !ID_RE.test(pid || '') || !ID_RE.test(pkey || '')) return null;
-  const out = { pid, pkey };
-  for (const part of rest) {
-    if (part.startsWith('s=')) {
-      try { out.server = decodeURIComponent(part.slice(2)); } catch { return null; }
-    }
-  }
-  return out;
+export function portalShortText(url) {
+  return String(url).split('#')[0].replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '');
 }
-
-/** @param {string} text @returns {boolean} */
-export const isParentUrl = (text) => parseParentUrl(text) !== null;
 
 const aesKey = (pkey) => globalThis.crypto.subtle.importKey(
   'raw', typeof pkey === 'string' ? b64urlDecode(pkey) : pkey, 'AES-GCM', false, ['encrypt', 'decrypt']);

@@ -15,13 +15,13 @@ import { createScanGate } from '../core/scan-gate.js';
 import { filterStudents } from '../core/search.js';
 import { todayYmd, addDays, formatHijri, formatGreg } from '../core/dates.js';
 import { toArabicDigits } from '../core/format.js';
-import { isSyncCodeText, isParentQrText } from '../core/qr-payload.js';
+import { isSyncCodeText, isPortalLinkText } from '../core/qr-payload.js';
 import { isScanner, onScannerChange } from '../ui/sync-gate.js';
 
 /** Banner for a sync join/recovery code shown to the attendance camera (it is not a student card). */
 export const SYNC_CODE_TEXT = 'هذا رمز انضمام للمزامنة — افتحه من الإعدادات ← المزامنة';
-/** Banner for the parent-page QR on the back of a card: the front's code records attendance. */
-export const PARENT_CODE_TEXT = 'هذا رمز ولي الأمر (ظهر البطاقة) — امسح الوجه الأمامي';
+/** Banner for a link to the parent portal (a poster, a shared link): it is not a student card. */
+export const PORTAL_LINK_TEXT = 'هذا رابط بوابة الأهل، وليس بطاقة طالب';
 /** Banner for a card a scanner device does not know: it cannot add students, so nothing is recorded. */
 export const UNKNOWN_CARD_TEXT = 'بطاقة غير معروفة على هذا الجهاز — زامن أو اطلب من المشرف إضافته';
 
@@ -42,9 +42,8 @@ let ui = null;
  * Resolves to the repo status ('added'|'already'|'created'|'invalid'|'before-registration'|'unknown': a card a
  * scanner device does not know, nothing recorded),
  * 'ignored' when the same code was seen within the cooldown, 'failed' if saving threw, 'sync-code' for a sync
- * join/recovery code (nothing recorded, no error sound: the banner says where to use it), or 'parent-code' for the
- * parent-page QR on a card's back (nothing recorded and no student created, on every role: the banner asks for the
- * front).
+ * join/recovery code (nothing recorded, no error sound: the banner says where to use it), or 'portal-link' for a
+ * link to the parent portal (nothing recorded and no student created, on every role: the banner names it).
  */
 export async function handleScanText(text, nowMs = Date.now()) {
   if (!gate(text, nowMs)) return 'ignored';
@@ -52,9 +51,9 @@ export async function handleScanText(text, nowMs = Date.now()) {
     ui?.result({ status: 'sync-code' }, nowMs);
     return 'sync-code';
   }
-  if (isParentQrText(text)) {
-    ui?.result({ status: 'parent-code' }, nowMs);
-    return 'parent-code';
+  if (isPortalLinkText(text)) {
+    ui?.result({ status: 'portal-link' }, nowMs);
+    return 'portal-link';
   }
   let res;
   try {
@@ -104,7 +103,7 @@ export function describeScan(status, name = '') {
     case 'before-registration': return { cls: 'is-already', text: `${name}: تاريخ تسجيله لاحق لليوم`, sound: 'already' };
     case 'failed': return { cls: 'is-error', text: 'تعذّر حفظ الحضور، حاول مرة أخرى', sound: 'error' };
     case 'sync-code': return { cls: 'is-info', text: SYNC_CODE_TEXT, sound: null };
-    case 'parent-code': return { cls: 'is-info', text: PARENT_CODE_TEXT, sound: null };
+    case 'portal-link': return { cls: 'is-info', text: PORTAL_LINK_TEXT, sound: null };
     case 'unknown': return { cls: 'is-error', text: UNKNOWN_CARD_TEXT, sound: 'error' };
     default: return { cls: 'is-error', text: 'رمز غير معروف', sound: 'error' };
   }
@@ -302,7 +301,7 @@ export async function render(root) {
   function showBanner(status, student) {
     const d = describeScan(status, student?.name || '');
     banner.className = `scan-banner ${d.cls}`;
-    const av = student ? avatar(student, 52, 'scan') : h('span', { class: 'scan-banner-icon' }, icon(status === 'sync-code' ? 'sync' : status === 'parent-code' ? 'qr' : 'alert', 28));
+    const av = student ? avatar(student, 52, 'scan') : h('span', { class: 'scan-banner-icon' }, icon(status === 'sync-code' ? 'sync' : status === 'portal-link' ? 'qr' : 'alert', 28));
     if (av) mount(bannerAvatar, av); else bannerAvatar.replaceChildren();
     bannerAvatar.hidden = !av;
     bannerText.textContent = d.text;
@@ -326,7 +325,7 @@ export async function render(root) {
       paintRecent();
       paintEmpty();
     }
-    showBanner(status, status === 'invalid' || status === 'failed' || status === 'sync-code' || status === 'parent-code' ? null : student);
+    showBanner(status, status === 'invalid' || status === 'failed' || status === 'sync-code' || status === 'portal-link' ? null : student);
   }
 
   const view = {

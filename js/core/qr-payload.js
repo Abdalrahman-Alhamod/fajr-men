@@ -58,14 +58,16 @@ export function isSyncCodeText(text) {
 }
 
 /**
- * True when a scanned text is a parent-page link (the QR on the back of a card: `…/parent.html#<pid>.<pkey>`, see
- * core/parent.js). It is not a student card: the attendance camera records nothing for it.
+ * True when a scanned text is a link to the parent portal (`…/parent/` (or `…/parent`), `…/parent/index.html` or the old
+ * `…/parent.html`, on any site, with or without a query or hash such as `#s=<server>`): the portal's poster or a
+ * shared link, not a student card. The attendance camera records nothing for it.
  * @param {unknown} text
  * @returns {boolean}
  */
-export function isParentQrText(text) {
+export function isPortalLinkText(text) {
   if (typeof text !== 'string') return false;
   const t = text.trim();
-  const hash = t.indexOf('#');
-  return hash > 0 && /(^|\/)parent\.html$/i.test(t.slice(0, hash).split('?')[0]);
+  if (!/^https?:\/\//i.test(t)) return false;
+  const path = t.split(/[?#]/)[0];
+  return /\/parent(\/|\/index\.html|\.html)?$/i.test(path);
 }

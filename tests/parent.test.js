@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { hkdfSync } from 'node:crypto';
-import { encodeStudentQr, parseStudentQr, cleanQrName } from '../js/core/qr-payload.js';
+import { encodeStudentQr, parseStudentQr, cleanQrName, isPortalLinkText } from '../js/core/qr-payload.js';
 import {
-  buildSnapshot, makeSnapshotContext, cardParentIds, parseCardQr, parentUrl, parseParentUrl, isParentUrl, encryptSnapshot, decryptSnapshot, snapshotHash, snapshotTag,
+  buildSnapshot, makeSnapshotContext, cardParentIds, parseCardQr, portalUrl, portalShortText, encryptSnapshot, decryptSnapshot, snapshotHash, snapshotTag,
 } from '../js/core/parent.js';
 
 const mk = (id, name, registeredOn = '2026-11-01') => ({ id, name, halaqa: 'النور', registeredOn, deleted: false });
@@ -126,21 +126,37 @@ test('cardParentIds: the raw student name and the name the door scanner reads fr
   assert.equal(parseCardQr('FAJR1|bad|أحمد'), null);
 });
 
-test('URL round trip with and without the server', () => {
-  const pid = 'A'.repeat(22), pkey = 'B_-'.repeat(7) + 'B';
-  const plain = parentUrl('https://x.github.io/fajr/', pid, pkey);
-  assert.equal(plain, `https://x.github.io/fajr/parent.html#${pid}.${pkey}`);
-  assert.deepEqual(parseParentUrl(plain), { pid, pkey });
-  const withS = parentUrl('https://x.io', pid, pkey, 'https://my.server/a?b=1');
-  assert.deepEqual(parseParentUrl(withS), { pid, pkey, server: 'https://my.server/a?b=1' });
-  assert.ok(isParentUrl(withS));
+test('portalUrl: the base URL + parent/, with #s= only for a server that is not the default one', () => {
+  const D = 'https://fajr-sync.fajr-men.workers.dev';
+  assert.equal(portalUrl('https://x.github.io/fajr-men/', D, D), 'https://x.github.io/fajr-men/parent/');
+  assert.equal(portalUrl('https://x.github.io/fajr-men', `${D}/`, D), 'https://x.github.io/fajr-men/parent/', 'a trailing slash is the same server');
+  assert.equal(portalUrl('https://x.github.io/fajr-men/', undefined, D), 'https://x.github.io/fajr-men/parent/');
+  assert.equal(portalUrl('http://127.0.0.1:8765/', 'https://my.server/a?b=1', D),
+    `http://127.0.0.1:8765/parent/#s=${encodeURIComponent('https://my.server/a?b=1')}`);
 });
 
-test('isParentUrl refuses everything else', () => {
+test('portalShortText: no scheme, www, hash or trailing slash', () => {
+  assert.equal(portalShortText('https://abdalrahman-alhamod.github.io/fajr-men/parent/'), 'abdalrahman-alhamod.github.io/fajr-men/parent');
+  assert.equal(portalShortText('http://www.mosque.org/parent/#s=https%3A%2F%2Fs.example'), 'mosque.org/parent');
+});
+
+test('isPortalLinkText: portal links (any site, parent/ or parent.html, with or without a hash) are not student cards', () => {
   const pid = 'A'.repeat(22);
-  for (const t of ['', 'hello', `https://x.io/index.html#${pid}.${pid}`, 'https://x.io/parent.html', 'https://x.io/parent.html#abc.def',
-    `https://x.io/parent.html#${pid}`, `https://x.io/parent.html#${pid}.${pid}.${pid}`, 'fajr:123', null]) {
-    assert.equal(isParentUrl(t), false, String(t));
+  for (const t of [
+    'https://abdalrahman-alhamod.github.io/fajr-men/parent/',
+    'https://abdalrahman-alhamod.github.io/fajr-men/parent',
+    ` https://x.example/parent/#s=${encodeURIComponent('https://sync.example')} `,
+    'https://x.example/parent/index.html',
+    'http://127.0.0.1:8765/parent/#add',
+    `https://x.example/parent.html#${pid}.${pid}`,
+    'HTTPS://X.EXAMPLE/PARENT.HTML?a=1',
+  ]) {
+    assert.equal(isPortalLinkText(t), true, t);
+    assert.equal(parseStudentQr(t), null, t);
+  }
+  for (const t of ['FAJR1|AB23CD|يوسف', 'https://x.example/index.html#/cards', 'parent.html', 'parent/', null, 'https://x.example/notparent.html#a',
+    'https://x.example/parents/', 'https://x.example/parent/other.html', 'https://x.example/#/parent/']) {
+    assert.equal(isPortalLinkText(t), false, String(t));
   }
 });
 
@@ -212,22 +228,6 @@ test('snapshot: a shared context (makeSnapshotContext) gives deep-equal snapshot
       assert.deepEqual(buildSnapshot({ student, students, records, settings: st, today: '2026-12-09', now: 7 }, ctx), plain, student.id);
       assert.deepEqual(buildSnapshot({ student, now: 7 }, ctx), plain, `${student.id} from the context alone`);
     }
-  }
-});
-
-test('isParentQrText: parent links (any site, with or without a server) are not student cards', async () => {
-  const { isParentQrText, parseStudentQr } = await import('../js/core/qr-payload.js');
-  const id = 'A'.repeat(22);
-  for (const t of [
-    `https://abdalrahman-alhamod.github.io/fajr-men/parent.html#${id}.${id}`,
-    ` https://x.example/parent.html#${id}.${id}&s=${encodeURIComponent('https://sync.example')} `,
-    `http://127.0.0.1:8765/parent.html#bad`,
-  ]) {
-    assert.equal(isParentQrText(t), true, t);
-    assert.equal(parseStudentQr(t), null, t);
-  }
-  for (const t of ['FAJR1|AB23CD|يوسف', 'https://x.example/index.html#/cards', 'parent.html', null, 'https://x.example/notparent.html#a']) {
-    assert.equal(isParentQrText(t), false, String(t));
   }
 });
 
