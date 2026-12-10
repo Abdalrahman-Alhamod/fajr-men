@@ -9,6 +9,12 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.2] — 2026-12-10
+
+### Changed
+- **A fuller card back:** the mosque page QR is larger (up to 38 mm) in a gold frame with «صفحة المسجد» on a navy tab
+  under it, and the portal line sits in a soft gold box instead of under a thin rule.
+
 ## [1.10.1] — 2026-12-10
 
 ### Changed

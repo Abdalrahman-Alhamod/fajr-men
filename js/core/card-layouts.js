@@ -591,7 +591,7 @@ export function badgeBrandBox(value, opts = {}) {
 
 /** Smallest mosque QR on a back (mm, quiet zone included), as the contact codes had before 1.9. */
 export const BACK_MIN_QR_MM = 15;
-const BACK_MAX_QR_MM = 32;
+const BACK_MAX_QR_MM = 38;
 const BACK_LABEL_MM = 4; // the link's name under its QR
 const BACK_HEADS = [9, 7, 0]; // the brand header, roomiest first; it goes only when nothing else fits (smallest sizes)
 /** Height of the portal block under the QR: «تابع حضور ابنك: بوابة الأهل» and the portal's short link (≤ 2 lines). */

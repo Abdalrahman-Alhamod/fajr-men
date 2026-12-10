@@ -559,7 +559,7 @@ test('backLayout: the QR ≥ 15 mm and square, the parts inside the bleed-safe a
       assert.equal(!!r.band, punch, `${tag}: band`);
       if (qr) {
         assert.ok(r.code && r.code.w >= BACK_MIN_QR_MM - 1e-9 && Math.abs(r.code.w - r.code.h) < 1e-9, `${tag}: QR ${r.code?.w}`);
-        assert.ok(r.code.w <= 32 + 1e-9, `${tag}: QR at most 32 mm`);
+        assert.ok(r.code.w <= 38 + 1e-9, `${tag}: QR at most 38 mm`);
         assert.ok(r.label && r.label.h >= 4 - 1e-9 && r.label.w >= r.code.w - 1e-9, `${tag}: label`);
       } else assert.equal(r.code, null, `${tag}: no QR`);
       if (portal) {
@@ -586,8 +586,8 @@ test('backLayout: the header stays on every preset; portrait stacks, landscape s
     assert.equal(r.arr, v.endsWith('-l') ? 'side' : 'stack', v);
     if (r.arr === 'side') assert.ok(r.code.x + r.code.w <= r.portal.x - 1, `${v}: the QR on the left of the line`);
   }
-  // the standard card keeps a large QR (32 mm) with the portal line under it
-  assert.equal(backLayout('std-p', { qr: true, portal: true }).code.w, 32);
+  // the standard card keeps a large QR (38 mm) with the portal line under it
+  assert.equal(backLayout('std-p', { qr: true, portal: true }).code.w, 38);
   // the portal block alone is centred under the header
   for (const v of ['std-p', 'std-l', 'lg-p', 'custom:43x43']) {
     const r = backLayout(v, { qr: false, portal: true, punch: true });
