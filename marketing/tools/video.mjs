@@ -453,6 +453,166 @@ VIDEOS['04'] = {
     7: { outro: true },
   },
 };
+
+// ---- 03: from zero to the first Fajr: an EMPTY app (no ?seed) on «تجهيز البرنامج», the file imported like 04.
+const modalGone = (b) => b.evaluate(`(() => { for (const e of document.querySelectorAll('.modal-overlay')) e.remove(); return true; })()`);
+const MARK_PRESENT_JS = (n) => `(async () => {
+  const [repo, { todayYmd }] = await Promise.all([import('/js/data/repo.js'), import('/js/core/dates.js')]);
+  const t = todayYmd(); const all = await repo.listStudents();
+  for (const s of all.slice(0, ${n})) await repo.markPresent(s.id, t, 'scan').catch(() => {});
+  return all.length;
+})()`;
+VIDEOS['03'] = {
+  title: 'من الصفر إلى أول فجر',
+  thumb: { title: 'من الصفر إلى أول فجر', at: 30 },
+  seed: false,
+  hash: '#/setup',
+  shots: {
+    0: { card: true }, // the result: a scan and the report in WhatsApp (real footage)
+    1: { app: async (c) => { await c.at(3); await c.glide(240, 2600); await c.at(10); await c.glide(-240, 2200); } },
+    2: { app: async (c) => {
+      await c.at(1.5); await c.tap('#setup-name');
+      await c.at(2.6); await c.type('مسجد التجربة');
+      await c.at(8); await c.tap({ sel: '#view a', text: 'تغيير الشعار' });
+      await c.at(14); await c.b.evaluate('history.back(), true');
+      await c.waitFor(`!!document.querySelector('[data-setup-item="name"][data-done="true"]')`, 5000);
+      await c.at(18); await c.scroll(0, { wait: 300 });
+    } },
+    3: { app: async (c) => {
+      await c.at(1.0); await c.tap({ sel: '#view a', text: 'استيراد من Excel' });
+      await c.waitFor(`!!document.querySelector('#view [data-import-choose]')`, 5000);
+      await c.at(3.5); await c.tap('#view [data-import-choose]');
+      const file = join(TMP, 'طلاب-تجربة.xlsx');
+      writeB64(file, await c.b.evaluate(IMPORT_SHEET_JS));
+      await c.at(5.5); await c.b.setFile('#view input[data-import-file]', file);
+      await c.waitFor(`!!document.querySelector('#view [data-import-summary]')`, 8000);
+      await c.at(10); await c.scroll('#view [data-import-confirm]', { offset: 420, wait: 700 });
+      await c.at(14); await c.tap('#view [data-import-confirm]');
+    } },
+    4: { prep: async (b) => goRoute(b, '#/setup'),
+      app: async (c) => {
+        await c.at(0.8); await c.scroll('[data-setup-item="photos"]', { offset: 120, wait: 900 });
+        await c.at(5); await c.tap({ sel: '#view button', text: 'لن نستخدم الصور' });
+      } },
+    5: { prep: async (b) => goRoute(b, '#/students'),
+      app: async (c) => {
+        await c.at(0.8); await c.tap({ sel: '#view summary', text: 'أدوات' });
+        await c.at(3); await c.tap((await c.has('#view [data-action="print-new"]')) ? '#view [data-action="print-new"]' : '#view [data-action="print-cards"]');
+        await c.waitFor(`!!document.querySelector('#view .sheet-frame')`, 6000);
+        await c.at(8); if (await c.has('details.cards-options-box:not([open]) summary')) await c.tap('details.cards-options-box summary');
+        await c.at(13); await c.scroll('#view .sheet-frame', { offset: 76, wait: 900 });
+      } },
+    6: { card: true }, // the browser's print dialog and the cutting: real footage
+    7: { prep: async (b) => goRoute(b, '#/setup'),
+      app: async (c) => {
+        await c.at(1.5); await c.tap('[data-act="setup-cards-done"]').catch(() => {});
+        await c.at(5); await c.scroll('[data-act="setup-start"]', { offset: 380, wait: 900 });
+      } },
+    8: { card: true }, // yellow on the same card again: real footage
+    9: { prep: async (b) => { await b.evaluate(MARK_PRESENT_JS(16)); await b.evaluate(saveSettings({ lastBackupAt: Date.now() })); await goRoute(b, '#/today'); },
+      app: async (c) => {
+        await c.at(1.0); await c.tap(nav('today'));
+        await c.waitFor(`!!document.querySelector('#view [data-action="wa-share"]')`, 5000);
+        await c.at(4); await c.tap('#view [data-action="wa-share"]');
+        await c.waitFor(`!!document.querySelector('.modal [data-share-pages] [data-action="send-images"]:not([disabled])')`, 8000);
+        await c.at(10); await c.scroll('.modal [data-action="send-images"]', { within: '.modal-overlay .modal', offset: 260, wait: 700 }).catch(() => {});
+      } },
+    10: { prep: async (b) => { await modalGone(b); await goRoute(b, '#/settings?tab=data'); },
+      app: async (c) => {
+        await c.at(1.0); await c.scroll('[data-act="backup"]', { offset: 260, wait: 800 });
+        await c.at(5); await c.tap('[data-act="backup"]');
+      } },
+  },
+};
+
+// ---- 05: printing the cards (the browser's print dialog and the paper are text cards / real footage).
+VIDEOS['05'] = {
+  title: 'طباعة البطاقات',
+  thumb: { title: 'طباعة بطاقات الطلاب', at: 14 },
+  shots: {
+    0: { card: true },
+    1: { prep: async (b) => goRoute(b, '#/students'),
+      app: async (c) => {
+        await c.at(1.0); await c.tap({ sel: '#view summary', text: 'أدوات' });
+        await c.at(3.5); await c.tap('#view [data-action="print-cards"]');
+        await c.waitFor(`!!document.querySelector('#view .sheet-frame')`, 6000);
+        await c.at(7); await c.scroll('#view .sheet-frame', { offset: 76, wait: 800 });
+      } },
+    2: { prep: async (b) => goRoute(b, '#/cards'),
+      app: async (c) => {
+        await c.at(0.8); if (await c.has('details.cards-options-box:not([open]) summary')) await c.tap('details.cards-options-box summary');
+        await c.at(3); await c.scroll('.cards-sizes', { offset: 110, wait: 900 });
+        await c.at(8); await c.tap({ sel: '#view button', text: 'مقاسات أخرى' });
+        await c.at(13); await c.glide(260, 2600);
+      } },
+    3: { app: async (c) => {
+      await c.at(0.8); await c.tap('[data-orient="l"]');
+      await c.at(3.5); await c.tap('[data-orient="p"]');
+      await c.at(7); await c.tap({ sel: 'label', text: 'علامات القص' });
+      await c.at(10); await c.tap({ sel: 'label', text: 'علامات القص' });
+    } },
+    4: { prep: async (b) => goRoute(b, '#/settings?tab=cards&focus=social'),
+      app: async (c) => {
+        await c.at(1.5); await c.glide(260, 2400);
+        await c.at(8); await c.b.evaluate(`location.hash = '#/cards'; true`);
+        await c.waitFor(`!!document.querySelector('#view .sheet-frame')`, 6000);
+        await c.at(11); if (await c.has('details.cards-options-box:not([open]) summary')) await c.tap('details.cards-options-box summary');
+        await c.at(13.5); await c.tap({ sel: 'label', text: 'طباعة الوجه الخلفي' });
+        await c.at(16.5); await c.scroll('#view .sheet-frame', { offset: 76, wait: 900 });
+      } },
+    5: { card: true }, // the browser's print dialog: A4, 100%, no headers, both sides
+    6: { card: true }, // real footage: scanning a printed card, cutting, the holder
+    7: { prep: async (b) => {
+        await b.evaluate(saveSettings({ cardsPrintedAt: Date.now() - 60000 }));
+        await b.evaluate(`import('/js/data/repo.js').then(async (m) => { for (const name of ['عبدالإله سامي النفيعي', 'ماجد فواز الحربي', 'طلال نايف الشهراني'])
+          await m.createStudent({ name, halaqa: 'حلقة أبي بكر الصديق' }); return true; })`);
+        await goRoute(b, '#/students');
+      },
+      app: async (c) => {
+        await c.at(0.6); await c.tap({ sel: '#view summary', text: 'أدوات' });
+        await c.at(2.6); await c.tap('#view [data-action="print-new"]');
+        await c.waitFor(`!!document.querySelector('#view .sheet-frame')`, 6000);
+        await c.at(5.5); await c.scroll(0, { wait: 300 });
+      } },
+  },
+};
+
+// ---- 10: backup and restore. The «second phone» is the same app restoring the file it just made.
+const BACKUP_FILE_JS = `import('/js/data/repo.js').then(async (m) => JSON.stringify(await m.exportBackup()))`;
+const restoreShot = (pickAction) => async (c) => {
+  const file = join(TMP, 'backup-demo.json');
+  writeFileSync(file, await c.b.evaluate(BACKUP_FILE_JS));
+  await c.at(0.8); await c.scroll('[data-act="restore"]', { offset: 260, wait: 800 });
+  await c.at(2.6); await c.tap('[data-act="restore"]');
+  await c.at(3.6); await c.b.setFile('input[data-file="restore"]', file);
+  await c.waitFor(`!!document.querySelector('.restore-option')`, 6000);
+  await c.at(5.6); await c.tap(`.restore-option[data-action="${pickAction}"]`);
+  if (pickAction === 'replace') {
+    await c.waitFor(`!!document.querySelector('[data-action="confirm"]')`, 6000);
+    await c.at(9); await c.tap('[data-action="confirm"]');
+    await c.waitFor(`!!document.querySelector('[data-action="yes"]')`, 8000);
+    await c.at(12); await c.tap('[data-action="yes"]');
+  }
+};
+VIDEOS['10'] = {
+  title: 'النسخ الاحتياطي والاستعادة',
+  thumb: { title: 'النسخ الاحتياطي والاستعادة', at: 8 },
+  shots: {
+    0: { card: true },
+    1: { prep: async (b) => goRoute(b, '#/settings?tab=data'),
+      app: async (c) => { await c.at(1.5); await c.scroll('[data-act="backup"]', { offset: 260, wait: 800 }); await c.at(5); await c.tap('[data-act="backup"]'); } },
+    2: { prep: async (b) => {
+        await b.evaluate(saveSettings({ lastBackupAt: Date.now() - 10 * 86400000 }));
+        await b.send('Page.reload', {}); await b.waitFor(`document.readyState === 'complete'`, 30000); await b.settled(); await clean(b);
+        await goRoute(b, '#/today');
+      },
+      app: async (c) => { await c.at(5); } },
+    3: { prep: async (b) => { await modalGone(b); await goRoute(b, '#/settings?tab=data'); }, app: restoreShot('replace') },
+    4: { prep: async (b) => { await modalGone(b); await goRoute(b, '#/settings?tab=data'); }, app: restoreShot('merge') },
+    5: { card: true },
+    6: { outro: true },
+  },
+};
 const PHONE_ONLY = {
   '02': 'installing is the phone browser\'s own UI (Chrome ⋮ / Safari share sheet): film it on a phone',
   '08': 'two phones joining a sync group (and scanning each other\'s QR): film it on phones; `shots.mjs --sync` covers the «إضافة جهاز» still',
@@ -482,7 +642,7 @@ async function record(script, spec, tl, dir) {
     const gs = scanFirst.start - INTRO; const ge = scanLast.start - INTRO + scanLast.dur;
     ({ flags } = await scanFeed(spec.plan, gs, ge, spec.absent));
   }
-  const b = await session({ flags, prep: (b) => b.evaluate(ABSENT_JS(spec.absent || [])) });
+  const b = await session({ flags, seed: spec.seed !== false, hash: spec.hash || '#/today', prep: (b) => b.evaluate(ABSENT_JS(spec.absent || [])) });
   const frames = join(dir, 'frames');
   mkdirSync(frames, { recursive: true });
   const rec = recorder(b, frames);
