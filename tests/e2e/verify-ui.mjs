@@ -1,6 +1,6 @@
 // Dev tool: end-to-end UI verification of the running app in headless Chromium via CDP (no deps).
 // Usage: node tests/e2e/verify-ui.mjs [baseUrl=http://127.0.0.1:8765/] [outDir]
-//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles,parent (subset
+//   env OUT_DIR (screenshots/PDFs; default: a new temp dir), ONLY=sweep,flows,qr,logo,wa,a11y,setup,matrix,backdate,pages,import,roles,parent (subset
 //   of phases), MATRIX=calendars,boundaries,shapes,cards,layout (subset of the matrix phase),
 //   CHROME_BIN (browser binary; default chromium).
 // Needs a static server for the repo (e.g. python3 tests/serve.py 8765), `chromium` and `pdftoppm` (poppler) to
@@ -39,6 +39,11 @@
 //          every <img> has alt and every role="img" a label, touch targets ≥ 44×44 px (the ::after hit area
 //          counts; inline text links are exempt), html lang/dir; then keyboard: focus lands on the view after
 //          navigation, the skip link shows when focused, and up to 20 Tab stops are each visible with a focus ring.
+//  setup — «تجهيز البرنامج» (1.7.0) at 390/1280 × light/dark: a fresh install opened on its start address lands on
+//          #/setup with the nav in its order; the checklist empty («٠ من ٤», the join offer), half done (name + 3
+//          students, «٢ من ٤») and done («لن نستخدم الصور» + «تم», «البرنامج جاهز» «٤ من ٤»); the join offer opens the
+//          camera on the sync tab and drops the flag; the settings row «تجهيز البرنامج» «N من ٤»; «إخفاء قائمة التجهيز».
+//          The a11y audit, overflow and Latin digits on each. Screenshots in setup/.
 //  matrix — option combinations, expectations computed in node independently of the app (Intl Umm al-Qura dates,
 //          counts from the raw IndexedDB rows): theme light/dark/auto × calendar hijri/greg × offset −1/0/+1 (today,
 //          honor month/week/previous, reports, student calendar = month range); the same on month/year boundaries
@@ -91,7 +96,7 @@ import { devtoolsPage, DEVTOOLS_PORT_FLAG } from '../devtools.mjs';
 const base = (process.argv[2] || process.env.BASE || 'http://127.0.0.1:8765/').replace(/\/?$/, '/');
 const outDir = process.argv[3] || process.env.OUT_DIR || mkdtempSync(join(tmpdir(), 'verify-ui-'));
 mkdirSync(outDir, { recursive: true });
-const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles,parent').split(',').map((s) => s.trim()));
+const only = new Set((process.env.ONLY || 'sweep,flows,qr,logo,wa,a11y,setup,matrix,backdate,pages,import,roles,parent').split(',').map((s) => s.trim()));
 const CHROME = process.env.CHROME_BIN || 'chromium';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -313,6 +318,9 @@ async function phaseSweep() {
       await b.hash('#/students'); // (the scan view is always dark)
       const theme = await b.evaluate(`document.documentElement.dataset.theme`);
       check(`sweep ${conf.name}: theme follows the system`, theme === (conf.dark ? 'dark' : 'light'), theme);
+      const nav = await b.evaluate(NAV_SHOWN);
+      check(`sweep ${conf.name}: nav order ${conf.w < 700 ? 'المسح · اليوم · الطلاب · الشرف · التقارير' : '+ بطاقات QR · الإعدادات'}`,
+        JSON.stringify(nav) === JSON.stringify(conf.w < 700 ? NAV_PHONE : NAV_DESKTOP), JSON.stringify(nav));
       total += await sweepOne(b, conf.name, conf, ROUTES);
     } finally { await b.close(); }
   }
@@ -1674,6 +1682,114 @@ async function phaseA11y() {
       check(`a11y ${conf.name}: no page JS errors`, !b.errors.length, b.errors.join(' | '));
     } finally { await b.close(); }
   }
+}
+
+// ---------------------------------------------------------------- phase: setup -----------------------------
+// The nav items a user can see right now (data-nav ids, in order).
+const NAV_SHOWN = `[...document.querySelectorAll('#nav-items .nav-item')].filter((a) => a.getBoundingClientRect().width > 0).map((a) => a.dataset.nav)`;
+const NAV_PHONE = ['scan', 'today', 'students', 'honor', 'reports'];
+const NAV_DESKTOP = [...NAV_PHONE, 'cards', 'settings'];
+
+// «تجهيز البرنامج» (1.7.0): a fresh install opened on its start address lands on #/setup; the checklist in its
+// empty (with the join offer), half-done and done states; the join offer opening the camera on the sync tab; the
+// settings row. At 390/1280 × light/dark: screenshots, the a11y audit, overflow and Latin digits. Screenshots in setup/.
+async function phaseSetup() {
+  const dir = join(outDir, 'setup');
+  mkdirSync(dir, { recursive: true });
+  const confs = [
+    { name: '390-light', w: 390, h: 844, dark: false },
+    { name: '390-dark', w: 390, h: 844, dark: true },
+    { name: '1280-light', w: 1280, h: 800, dark: false },
+    { name: '1280-dark', w: 1280, h: 800, dark: true },
+  ];
+  const REPO = `import('/js/data/repo.js')`;
+  for (const conf of confs) {
+    const tag = conf.name;
+    const b = await launch();
+    const audit = async (what) => {
+      const p = a11yProblems(await b.evaluate(A11Y_AUDIT));
+      check(`a11y setup ${tag} ${what}`, !p.length, p.join('; '));
+      const a = await b.evaluate(AUDIT);
+      check(`setup ${tag} ${what}: no overflow and no Latin digits`, a.overflow <= 1 && !a.latin.length && !!a.title, `overflow ${a.overflow}; title «${a.title}»; ${JSON.stringify(a.latin.slice(0, 5))}`);
+    };
+    const state = () => b.evaluate(`(() => ({ progress: document.querySelector('#view [data-setup-progress]')?.textContent.trim(),
+      title: document.querySelector('#view .setup-hero-title')?.textContent.trim(),
+      done: [...document.querySelectorAll('#view [data-setup-item]')].filter((li) => li.dataset.done === 'true').map((li) => li.dataset.setupItem),
+      join: !!document.querySelector('#view [data-setup-join]') }))()`);
+    try {
+      await b.viewport(conf.w, conf.h, { dark: conf.dark });
+      await b.goto(base);
+      await b.settled();
+      check(`setup ${tag}: a fresh install opened on its start address lands on «تجهيز البرنامج»`, await b.evaluate(`location.hash === '#/setup' && !!document.querySelector('#view [data-setup]')`), await b.evaluate('location.hash'));
+      const nav = await b.evaluate(NAV_SHOWN);
+      check(`setup ${tag}: nav order`, JSON.stringify(nav) === JSON.stringify(conf.w < 700 ? NAV_PHONE : NAV_DESKTOP), JSON.stringify(nav));
+
+      // ---- empty: «٠ من ٤», the join offer ----
+      let s = await state();
+      check(`setup ${tag} empty: «الخطوات الأساسية» «٠ من ٤», nothing done, the join offer shown`, s.progress === '٠ من ٤' && s.title === 'الخطوات الأساسية' && !s.done.length && s.join, JSON.stringify(s));
+      await b.screenshot(join(dir, `${tag}-empty.png`), { full: true });
+      await audit('empty');
+
+      // ---- the join offer: one tap to the camera on the sync tab ----
+      await b.click('#view [data-setup-join] a');
+      const dlg = await b.waitFor(`location.hash === '#/settings?tab=sync' && !!document.querySelector('.modal-overlay:not(.is-leaving) .modal video')
+        && !!document.querySelector('[data-settings-tab="sync"][aria-selected="true"]')`, 10000);
+      check(`setup ${tag}: «انضم بمسح رمز الجوال الرئيسي» opens the join camera on the sync tab and drops the flag`, dlg, await b.evaluate('location.hash'));
+      await sleep(600);
+      await b.screenshot(join(dir, `${tag}-join-camera.png`));
+      const p = a11yProblems(await b.evaluate(A11Y_AUDIT));
+      check(`a11y setup ${tag} join camera dialog`, !p.length, p.join('; '));
+      await b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`);
+      check(`setup ${tag}: the join camera closes`, await b.waitFor(`!document.querySelector('.modal-overlay')`, 5000));
+
+      // ---- half: a name and three students without photos ----
+      await b.hash('#/setup');
+      await b.type('#view [data-setup-name]', 'جامع النور');
+      await b.waitFor(`${REPO}.then((m) => m.getSettings()).then((x) => x.mosqueName === 'جامع النور')`, 5000);
+      await b.evaluate(`${REPO}.then(async (m) => { for (const name of ['أحمد علي', 'خالد سعيد', 'يوسف عمر']) await m.createStudent({ name }); return true; })`);
+      await b.hash('#/today');
+      await b.hash('#/setup');
+      s = await state();
+      check(`setup ${tag} half: «٢ من ٤» (name, students), no join offer`, s.progress === '٢ من ٤' && s.title === 'الخطوات الأساسية'
+        && JSON.stringify(s.done) === '["name","students"]' && !s.join, JSON.stringify(s));
+      check(`setup ${tag} half: «إضافة الصور بسرعة (٣)» and «لن نستخدم الصور»`, await b.evaluate(`(() => { const li = document.querySelector('#view [data-setup-item="photos"]');
+        return li.textContent.includes('إضافة الصور بسرعة (٣)') && !!li.querySelector('[data-act="setup-no-photos"]'); })()`));
+      await b.screenshot(join(dir, `${tag}-half.png`), { full: true });
+      await audit('half');
+
+      await b.hash('#/settings');
+      const row = await b.evaluate(`(() => { const a = document.querySelector('#view a[data-setup-row]');
+        return a ? { first: a === document.querySelector('#view .settings-page').firstElementChild, text: a.textContent.trim(), href: a.getAttribute('href') } : null; })()`);
+      check(`setup ${tag}: settings opens with the «تجهيز البرنامج» row, «٢ من ٤»`, row?.first && row.text.includes('تجهيز البرنامج') && row.text.includes('٢ من ٤') && row.href === '#/setup', JSON.stringify(row));
+      await b.screenshot(join(dir, `${tag}-settings-row.png`));
+      await audit('settings row');
+
+      // ---- done: «لن نستخدم الصور» and «تم» on the cards, by real taps ----
+      await b.hash('#/setup');
+      await b.click('#view [data-act="setup-no-photos"]');
+      await b.waitFor(`!!document.querySelector('#view [data-setup-item="photos"][data-done="true"]')`, 5000);
+      await b.click('#view [data-act="setup-cards-done"]');
+      await b.waitFor(`!!document.querySelector('#view [data-setup-item="cards"][data-done="true"]')`, 5000);
+      s = await state();
+      check(`setup ${tag} done: «البرنامج جاهز» «٤ من ٤»`, s.progress === '٤ من ٤' && s.title === 'البرنامج جاهز'
+        && ['name', 'students', 'photos', 'cards'].every((id) => s.done.includes(id)), JSON.stringify(s));
+      check(`setup ${tag} done: photos hidden, none deleted`, await b.evaluate(`document.querySelector('#view [data-setup-item="photos"]').textContent.includes('ولم تُحذف أي صورة')`));
+      await b.screenshot(join(dir, `${tag}-done.png`), { full: true });
+      await audit('done');
+
+      // ---- «إخفاء قائمة التجهيز» → the scan screen; the next launch does not land on setup ----
+      await b.click('#view [data-act="setup-dismiss"]');
+      check(`setup ${tag}: «إخفاء قائمة التجهيز» goes to the scan screen`, await b.waitFor(`location.hash === '#/scan'`, 5000));
+      await b.goto(base + '#/scan');
+      await b.settled();
+      check(`setup ${tag}: a returning user is not sent to setup`, await b.evaluate(`location.hash === '#/scan'`));
+      check(`setup ${tag}: no page JS errors`, !b.errors.length, b.errors.slice(0, 3).join(' | '));
+    } catch (err) {
+      check(`setup ${tag}: completed without exception`, false, String(err?.stack || err));
+      await b.screenshot(join(dir, `zz-failure-${tag}.png`)).catch(() => {});
+    } finally { await b.close(); }
+  }
+  console.log(`setup: screenshots in ${dir}`);
 }
 
 // ---------------------------------------------------------------- phase: matrix ----------------------------
@@ -3154,6 +3270,14 @@ async function phaseRoles() {
       for (const b of [A, S]) await b.viewport(conf.w, conf.h, { dark: conf.dark });
       // ---- the scanner phone ----
       await S.hash('#/today');
+      const sNav = await S.evaluate(NAV_SHOWN);
+      check(`roles ${tag}: the scanner's nav is المسح · اليوم · الطلاب${conf.w < 700 ? '' : ' (+ بطاقات QR · الإعدادات)'}`,
+        JSON.stringify(sNav) === JSON.stringify(conf.w < 700 ? ['scan', 'today', 'students'] : ['scan', 'today', 'students', 'cards', 'settings']), JSON.stringify(sNav));
+      const more = await S.evaluate(`[...document.querySelectorAll('#view [data-more] a')].map((a) => a.getAttribute('href'))`);
+      check(`roles ${tag}: the scanner reaches honor and reports from «المزيد» on today`, more.includes('#/honor') && more.includes('#/reports'), JSON.stringify(more));
+      check(`roles ${tag}: no backup banner on the scanner`, await S.evaluate(`!document.querySelector('.backup-banner:not([hidden])')`));
+      await S.screenshot(join(dir, `${tag}-scanner-today-nav.png`), { full: true });
+      await audit(S, `${tag} scanner today`);
       await S.hash('#/students');
       const list = await S.evaluate(`(() => ({ rows: document.querySelectorAll('#view .student-row').length,
         edits: document.querySelectorAll('#view a[href="#/students/new"], #view a[href="#/students/import"], #view a[href="#/students/photos"]').length }))()`);
@@ -3216,6 +3340,15 @@ async function phaseRoles() {
       await audit(A, `${tag} main invite dialog`);
       await A.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`);
       await A.waitFor(`!document.querySelector('.modal')`, 3000);
+    }
+    // `join=scan` (the #/setup join offer's address) does nothing on a «ماسح» or on a phone already in the group.
+    for (const [b, who] of [[S, 'scanner'], [A, 'main']]) {
+      await b.hash('#/today');
+      await b.evaluate(`location.hash = '#/settings?tab=sync&join=scan'; true`);
+      await b.waitFor(`location.hash === '#/settings?tab=sync'`, 5000);
+      await b.settled(800);
+      check(`roles: the join flag opens no camera on the ${who} and is dropped`, await b.evaluate(`location.hash === '#/settings?tab=sync' && !document.querySelector('.modal-overlay')
+        && document.querySelector('[data-sync-panel]')?.dataset.state === ${JSON.stringify(who)}`), await b.evaluate('location.hash'));
     }
     for (const [b, who] of [[A, 'main'], [S, 'scanner']]) {
       const errs = b.errors.filter((e) => !/net::ERR_|Failed to fetch|NetworkError/.test(e || ''));
@@ -3391,6 +3524,7 @@ try {
   if (only.has('logo')) await phaseLogo();
   if (only.has('wa')) await phaseWa();
   if (only.has('a11y')) await phaseA11y();
+  if (only.has('setup')) await phaseSetup();
   if (only.has('matrix')) await phaseMatrix();
   if (only.has('backdate')) await phaseBackdate();
   if (only.has('pages')) await phasePages();

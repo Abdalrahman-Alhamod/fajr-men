@@ -227,6 +227,33 @@ test('setup (join): not offered once students exist, with sync on, or without th
   });
 });
 
+// A `join=scan` address reached on a device that must not join (a «ماسح», or a phone already in a group): no camera
+// dialog, and the flag is still dropped from the address.
+async function joinFlagIgnored(root, state, role) {
+  await repo.setSyncState(state);
+  setSyncRole(role);
+  let started = 0;
+  _setSyncApi({ startScanner: async () => { started++; return { stop() {} }; } });
+  const before = location.hash;
+  history.replaceState(null, '', location.pathname + location.search + '#/settings?tab=sync&join=scan');
+  try {
+    await redraw(root, renderSettings, { tab: 'sync', join: 'scan' });
+    await until(() => root.querySelector('[data-sync-panel]')?.dataset.state === role, `the ${role} sync panel`);
+    await sleep(400);
+    assert(!document.querySelector('.modal-overlay .modal'), `no join dialog on a ${role}`);
+    assertEqual(started, 0, 'the camera is not started');
+    assertEqual(location.hash, '#/settings?tab=sync', 'the join flag is dropped');
+  } finally { history.replaceState(null, '', location.pathname + location.search + before); }
+}
+
+test('setup (join): the join flag does nothing on a «ماسح» device', async () => {
+  await withDb((root) => joinFlagIgnored(root, { ...SYNC_ON, role: 'scanner' }, 'scanner'));
+});
+
+test('setup (join): the join flag does nothing on a phone already in a group', async () => {
+  await withDb((root) => joinFlagIgnored(root, SYNC_ON, 'main'));
+});
+
 test('setup: the declined line says every device of the mosque only when sync is on', async () => {
   await withDb(async (root) => {
     await repo.saveSettings({ photoDisplay: { scan: false, cards: false, boards: false, lists: false } });
