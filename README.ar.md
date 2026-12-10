@@ -50,10 +50,10 @@
 - **استيراد الطلاب من Excel** (xlsx أو CSV) مع نموذج جاهز ومعاينة لما سيُضاف وما يُتخطّى قبل الحفظ.
 - **ترتيب قائمة الطلاب**: بالاسم، أو الأحدث إضافة، أو آخر تعديل، أو الأكثر والأقل حضوراً.
 - **واتساب**: إرسال الصور والتقارير إلى أي مجموعة أو محادثة، ورسائل لأولياء الأمور بقوالب قابلة للتعديل.
-- **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك (القياسية المُوصى بها ١٠ في الورقة، ومقاسات أخرى، ومقاس مخصص)، عمودية أو أفقية، مع علامات القص والوجه الخلفي بروابط التواصل، أو صور عالية الدقة (ZIP). وطباعة «الجديدة» فقط (من أُضيف أو تغيّرت صورته منذ آخر طباعة) من قائمة «أدوات» في الطلاب.
+- **بطاقات QR للطباعة** على A4 بمقاس يناسب غلافك (القياسية المُوصى بها ١٠ في الورقة، ومقاسات أخرى، ومقاس مخصص)، عمودية أو أفقية، مع علامات القص والوجه الخلفي (شعار المسجد واسمه، ورمز لرابط واحد من روابط المسجد، وعنوان بوابة الأهل)، أو صور عالية الدقة (ZIP). وطباعة «الجديدة» فقط (من أُضيف أو تغيّرت صورته منذ آخر طباعة) من قائمة «أدوات» في الطلاب.
 - **«تجهيز البرنامج»**: عند أول فتح قائمة خطوات تُعلَّم وحدها (اسم المسجد وشعاره، الطلاب، الصور، طباعة البطاقات).
 - **هوية المسجد**: الاسم والشعار على اللوحات والبطاقات والتقارير.
-- **صفحة ولي الأمر**: يتابع أولياء الأمور حضور أبنائهم (تتطلب المزامنة).
+- **بوابة الأهل**: يمسح وليّ الأمر بطاقة ابنه في [البوابة](https://abdalrahman-alhamod.github.io/fajr-men/parent/) فيتابع حضوره (تتطلب المزامنة).
 - **مزامنة بين جوالات المشرفين** (اختيارية): مشفّرة من طرف إلى طرف ودون حسابات، لكل جوال دور: **مشرف** (كل شيء) أو **ماسح** (تسجيل الحضور فقط).
 - **لا تضيع البيانات**: حفظ فوري، ونسخ احتياطي واستعادة (استبدال أو دمج بين أجهزة)، ونسخة تلقائية قبل التصفير، وتذكير أسبوعي.
 - مظهر فاتح وداكن، عربي بالكامل، يمكن الوصول إليه (تباين AA، أهداف لمس ٤٤ بكسل، لوحة مفاتيح وقارئ شاشة).
@@ -87,9 +87,9 @@ Internet. على متصفح أقدم تظهر صفحة «حدّث نظام ال�
 المزامنة تحتاج خادماً صغيراً مجانياً (Cloudflare) يحفظ البيانات المشفّرة فقط. نشره، أو تشغيل خادم خاص بمسجدك:
 [docs/SYNC-SERVER.md](docs/SYNC-SERVER.md).
 
-## صفحة ولي الأمر
+## بوابة الأهل
 
-يتابع أولياء الأمور حضور أبنائهم من جوالاتهم، دون تطبيق ودون حساب. التفاصيل: [دليل ولي الأمر](https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html).
+يتابع أولياء الأمور حضور أبنائهم من جوالاتهم، دون تطبيق ودون حساب: يفتحون **[بوابة الأهل](https://abdalrahman-alhamod.github.io/fajr-men/parent/)**، ويضغطون «إضافة ابن» ويمسحون بطاقة الابن (البطاقة نفسها التي تُمسح عند الباب)، ويتابع الجوال الواحد أكثر من ابن. يشارك المشرف الرابط من الإعدادات ← المزامنة ← «بوابة الأهل». التفاصيل: [دليل ولي الأمر](https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html).
 
 ## الخصوصية
 
@@ -140,7 +140,7 @@ js/core/    pure logic (dates, attendance rules, honor boards, merge, backup for
 js/data/    IndexedDB access (db.js) and the repository (repo.js), the only data reader/writer
 js/ui/      DOM helpers, canvas/PNG rendering, camera, sharing, PWA glue
 js/views/   one module per screen
-parent.html, js/parent/, css/parent.css    the read-only parent page
+parent/, js/parent/, css/parent.css       the parent portal (its own manifest and service worker)
 css/        app.css (design tokens, light/dark themes, RTL via logical properties)
 vendor/     jsQR, qrcode-generator, SheetJS (with licences)   fonts/  IBM Plex Sans Arabic   icons/  app icons
 server/     the optional sync server (Cloudflare Worker + D1): handler, schema, wrangler.toml, deploy steps
@@ -166,7 +166,7 @@ npm run test:offline -- <url>              # every route offline -> OFFLINE:PASS
 npm run test:update -- <url>               # update toast, one reload, data kept -> UPDATE:PASS
 npm run test:e2e -- <url>                  # screens, flows, print, WhatsApp, a11y -> VERIFY:PASS
 npm run test:perf -- <url>                 # 1000 students x 365 days -> PERF:PASS
-npm run test:sync -- <url>                 # three phones (one scanner), the parent page + a local sync server -> SYNC-E2E:PASS
+npm run test:sync -- <url>                 # three phones (one scanner), the parent portal + a local sync server -> SYNC-E2E:PASS
 ```
 
 `<url>` خادم ثابت يعمل (الافتراضي `http://127.0.0.1:8765/`)، و`CHROME_BIN` يحدّد المتصفح. قائمة الفحص اليدوي على الأجهزة: [docs/TESTING.md](docs/TESTING.md).

@@ -51,10 +51,10 @@ More: [Landing page](https://abdalrahman-alhamod.github.io/fajr-men/about/) · [
 - **Import students from Excel** (xlsx or CSV) with a ready template and a preview of what will be added or skipped.
 - **Sorting** the student list by name, newest, last edited, or most/least present.
 - **WhatsApp:** send images and reports to any group or chat, and messages to parents from editable templates.
-- **Printable QR cards** on A4 (recommended standard size: 10 per sheet, other sizes, or a custom size), portrait or landscape, with crop marks and a back side with contact links, or high-resolution images (ZIP). Print only the **new** cards (added or photo changed since the last print) from «أدوات» on the students screen.
+- **Printable QR cards** on A4 (recommended standard size: 10 per sheet, other sizes, or a custom size), portrait or landscape, with crop marks and a back side (the mosque's logo and name, one QR for a mosque link, and the parent portal's address), or high-resolution images (ZIP). Print only the **new** cards (added or photo changed since the last print) from «أدوات» on the students screen.
 - **First-run setup checklist** («تجهيز البرنامج»): mosque name and logo, students, photos, card printing; checks itself off as you go.
 - **Mosque identity:** name and logo on boards, cards and reports.
-- **Parent page:** parents can follow their child's attendance (requires sync).
+- **Parent portal** («بوابة الأهل»): a parent scans their child's card in the [portal](https://abdalrahman-alhamod.github.io/fajr-men/parent/) and follows the attendance (requires sync).
 - **Optional sync between supervisors' phones:** end-to-end encrypted, no accounts. Each phone has a role: **مشرف** (supervisor: everything) or **ماسح** (scanner: attendance only).
 - **Your data is safe:** instant saving, backup and restore (replace or merge across devices), an automatic copy before a reset, and a weekly reminder.
 - Light and dark themes, fully Arabic, accessible (AA contrast, 44 px touch targets, keyboard and screen reader).
@@ -83,9 +83,9 @@ For a mosque where several supervisors record from their own phones: one phone t
 
 Sync needs a small free server (Cloudflare) that stores encrypted data only. Deploying it or running your own: [docs/SYNC-SERVER.md](docs/SYNC-SERVER.md).
 
-## Parent page
+## Parent portal
 
-Parents can follow their child's attendance on their own phone, with no app and no account. Details: [Parent guide](https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html).
+Parents follow their child's attendance on their own phone, with no app and no account: they open the **[parent portal](https://abdalrahman-alhamod.github.io/fajr-men/parent/)** («بوابة الأهل»), tap «إضافة ابن» and scan the child's card (the same card used at the door). One phone can follow several children. Supervisors share the link from Settings → المزامنة → «بوابة الأهل». Details: [Parent guide](https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html).
 
 ## Privacy
 
@@ -130,7 +130,7 @@ js/core/    pure logic (dates, attendance rules, honor boards, merge, backup for
 js/data/    IndexedDB access (db.js) and the repository (repo.js), the only data reader/writer
 js/ui/      DOM helpers, canvas/PNG rendering, camera, sharing, PWA glue
 js/views/   one module per screen
-parent.html, js/parent/, css/parent.css    the read-only parent page
+parent/, js/parent/, css/parent.css       the parent portal (its own manifest and service worker)
 css/        app.css (design tokens, light/dark themes, RTL via logical properties)
 vendor/     jsQR, qrcode-generator, SheetJS (with licences)   fonts/  IBM Plex Sans Arabic   icons/  app icons
 server/     the optional sync server (Cloudflare Worker + D1): handler, schema, wrangler.toml, deploy steps
@@ -156,7 +156,7 @@ npm run test:offline -- <url>              # every route offline -> OFFLINE:PASS
 npm run test:update -- <url>               # update toast, one reload, data kept -> UPDATE:PASS
 npm run test:e2e -- <url>                  # screens, flows, print, WhatsApp, a11y -> VERIFY:PASS
 npm run test:perf -- <url>                 # 1000 students x 365 days -> PERF:PASS
-npm run test:sync -- <url>                 # three phones (one scanner), the parent page + a local sync server -> SYNC-E2E:PASS
+npm run test:sync -- <url>                 # three phones (one scanner), the parent portal + a local sync server -> SYNC-E2E:PASS
 ```
 
 `<url>` is a running static server (default `http://127.0.0.1:8765/`); `CHROME_BIN` selects the browser. Manual device checklist: [docs/TESTING.md](docs/TESTING.md).
