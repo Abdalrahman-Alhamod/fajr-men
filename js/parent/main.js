@@ -725,6 +725,13 @@ if (typeof document !== 'undefined' && document.documentElement.dataset.page ===
   // The portal's own service worker (scope parent/): offline after the first visit. Not inside a frame (tests, a
   // preview): an embedded copy does not install itself.
   if ('serviceWorker' in navigator && globalThis.top === globalThis.self && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { /* offline-first is a bonus */ });
+    // A new portal version takes over at once (its worker skips waiting): reload once so the parent sees it now, not
+    // on the next visit. Only when an older worker was already in charge (not on the very first install).
+    const sw = navigator.serviceWorker;
+    if (sw.controller) {
+      let reloaded = false;
+      sw.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+    }
+    sw.register('./sw.js', { scope: './' }).then((reg) => reg.update().catch(() => {})).catch(() => { /* offline-first is a bonus */ });
   }
 }

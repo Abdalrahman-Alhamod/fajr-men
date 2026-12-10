@@ -32,6 +32,9 @@ import { todayYmd } from '../core/dates.js';
 
 /** Least time between two publisher runs on one device. */
 export const PUBLISH_EVERY = 30 * 60_000;
+/** What the snapshots carry (2: the child's photo, since 1.10). A device whose last run made an older format publishes
+ * at once instead of waiting out PUBLISH_EVERY, so an update reaches the parents right away. */
+export const SNAPSHOT_FORMAT = 2;
 /** A logo blob larger than this never fits the 12 KB snapshot as a data URL: not even read. */
 const LOGO_MAX_BLOB = 9 * 1024;
 /** Students built between two yields to the event loop (with the shared context a snapshot costs well under 1 ms on a
@@ -93,13 +96,13 @@ async function publish(o) {
   const t = now();
   const prev = await repo.getParentPublish();
   const same = prev && prev.group === state.group;
-  if (same && Number.isFinite(prev.at) && t >= prev.at && t - prev.at < PUBLISH_EVERY) {
+  if (same && prev.format === SNAPSHOT_FORMAT && Number.isFinite(prev.at) && t >= prev.at && t - prev.at < PUBLISH_EVERY) {
     return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('soon') };
   }
   /** @type {Record<string, string>} */
   const old = same && prev.hashes && typeof prev.hashes === 'object' ? prev.hashes : {};
   const refused = new Set(same && Array.isArray(prev.refused) ? prev.refused : []);
-  const book = { group: state.group, at: t, hashes: { ...old }, refused: [...refused] };
+  const book = { group: state.group, at: t, format: SNAPSHOT_FORMAT, hashes: { ...old }, refused: [...refused] };
   if (!(await repo.setParentPublish(book))) return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('off') };
 
   const [students, records, settings] = await Promise.all([repo.listStudents(), repo.listAttendance(), repo.getSettings()]);

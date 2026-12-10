@@ -9,6 +9,20 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.1] — 2026-12-10
+
+### Changed
+- **«صفحة المسجد» redesigned:** a dawn header (night sky to first light, the mosque on the horizon) with the name, then
+  «تواصل مع المسجد»: each link a coloured card that says what it does («انضم إلى مجموعة المسجد», «تابع قناة المسجد», …),
+  then «حضور الفجر في هذا المسجد» with what the app does there and, on the page itself, «افتح بوابة الأهل». A mosque
+  without links says so plainly.
+
+### Fixed
+- **Photos and the new details did not reach parents right after the update.** A supervisor's phone published at most
+  every 30 minutes, so the first 1.10 run could wait; a phone whose last run made the older snapshot format now
+  publishes at once. The portal also reloads once when its new version takes over, instead of showing the old one until
+  the next visit.
+
 ## [1.10.0] — 2026-12-10
 
 ### Added

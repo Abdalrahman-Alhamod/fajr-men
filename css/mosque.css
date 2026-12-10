@@ -8,15 +8,39 @@
 }
 .mq-main { display: grid; gap: 14px; }
 
-.mq-head { display: grid; justify-items: center; text-align: center; gap: 6px; padding: 24px 18px 20px; }
-.mq-logo {
-  inline-size: 64px; block-size: 64px; border-radius: 18px; margin-block-end: 6px;
-  box-shadow: var(--shadow-2);
+/* The dawn header: night sky to the first light, a crescent and the mosque on the horizon; the same in both themes. */
+.mq-head {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: grid; justify-items: center; text-align: center; gap: 6px;
+  padding: 28px 18px 96px; border: 0; color: #FFF8EA;
+  background: linear-gradient(180deg, #0B1B33 0%, #1C3461 46%, #6A4E7A 78%, #E9A15A 100%);
 }
-.mq-name { margin: 0; font-size: 1.5rem; line-height: 1.35; overflow-wrap: anywhere; outline: none; }
-.mq-sub { margin: 0; color: var(--c-muted); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-.mq-sub .brand-name { color: var(--c-text); }
-.mq-bad .mq-sub { font-weight: 500; }
+.mq-scene { position: absolute; inset: auto 0 0 0; z-index: -1; inline-size: 100%; block-size: auto; max-block-size: 140px; margin-inline: auto; }
+/* The hill under the mosque, drawn by the header itself so it always spans the full width. */
+.mq-head::after {
+  content: ''; position: absolute; z-index: -2; inset-inline: 0; inset-block-end: 0; block-size: 30px;
+  background: radial-gradient(120% 100% at 50% 100%, rgba(11, 27, 51, .6) 60%, transparent 61%);
+}
+.mq-moon { fill: #FFE7A8; }
+.mq-moon-cut { fill: #13264A; }
+.mq-stars circle { fill: #FFF8EA; opacity: .85; }
+.mq-mosque { fill: #0B1B33; }
+.mq-mosque .mq-door { fill: #F2B544; opacity: .9; }
+.mq-logo {
+  inline-size: 68px; block-size: 68px; border-radius: 20px; margin-block-end: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35), 0 0 0 3px rgba(255, 248, 234, .18);
+}
+.mq-name {
+  margin: 0; font-size: 1.75rem; line-height: 1.3; overflow-wrap: anywhere; outline: none; color: #FFFFFF;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, .35);
+}
+.mq-sub { margin: 0; color: #F6D79A; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.mq-sub .brand-name { color: #FFF8EA; }
+.mq-bad { padding-block-end: 104px; }
+.mq-bad .mq-sub { font-weight: 500; color: #FFF8EA; max-inline-size: 34ch; }
+
+.mq-section { display: grid; gap: 10px; }
+.mq-section-title { margin: 4px 4px 0; font-size: 1.0625rem; font-weight: 800; color: var(--c-text); }
 
 .mq-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .mq-link {
@@ -36,13 +60,27 @@
 .mq-whatsapp, .mq-phone { --mq-tile: #25D366; --mq-ink: #053A1E; }
 .mq-telegram { --mq-tile: #229ED9; --mq-ink: #FFFFFF; }
 .mq-facebook { --mq-tile: #1877F2; --mq-ink: #FFFFFF; }
-.mq-link-text { display: grid; gap: 2px; min-inline-size: 0; }
-.mq-link-label { font-weight: 700; font-size: 1.125rem; line-height: 1.35; }
+.mq-link-text { display: grid; gap: 1px; min-inline-size: 0; }
+.mq-link-label { font-weight: 800; font-size: 1.125rem; line-height: 1.35; }
+.mq-link-hint { color: var(--c-text); opacity: .8; font-size: .9375rem; line-height: 1.45; }
 .mq-link-caption {
-  color: var(--c-muted); font-size: .875rem; line-height: 1.4; text-align: end; unicode-bidi: plaintext;
+  color: var(--c-muted); font-size: .8125rem; line-height: 1.4; text-align: end; unicode-bidi: plaintext;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .mq-link-go { display: grid; color: var(--c-faint); }
+.mq-link { border-inline-start: 5px solid var(--mq-tile, var(--c-border)); }
+
+.mq-info { display: grid; gap: 12px; padding: 18px; }
+.mq-info .mq-section-title { margin: 0; }
+.mq-features { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mq-features li { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 12px; line-height: 1.55; }
+.mq-feature-icon {
+  display: grid; place-items: center; inline-size: 40px; block-size: 40px; border-radius: 12px;
+  background: var(--c-gold-soft); color: var(--c-text);
+}
+.mq-portal { justify-self: stretch; margin-block-start: 4px; }
+.mq-none { padding: 18px; }
+.mq-none strong { color: var(--c-text); font-size: 1.0625rem; }
 
 .mq-about { margin: 0; text-align: center; color: var(--c-muted); line-height: 1.7; }
 .mq-foot { margin: 0; text-align: center; font-size: .875rem; }
@@ -54,5 +92,6 @@
 
 @media (min-width: 900px) {
   .mq-page { padding-block-start: 48px; }
-  .mq-name { font-size: 1.75rem; }
+  .mq-name { font-size: 2rem; }
+  .mq-head { padding-block: 40px 112px; }
 }

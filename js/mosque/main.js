@@ -17,7 +17,7 @@ export function renderMosquePage(root, hash) {
   const main = document.createElement('main');
   main.id = 'main';
   main.className = 'mq-main';
-  main.append(...(data ? mosqueView(data, { icon: ICON }) : badLinkView(ICON)));
+  main.append(...(data ? mosqueView(data, { icon: ICON, portal: new URL('../../parent/', import.meta.url).href }) : badLinkView(ICON)));
   const foot = document.createElement('p');
   foot.className = 'mq-foot';
   const about = document.createElement('a');
