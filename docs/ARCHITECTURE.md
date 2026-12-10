@@ -76,6 +76,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `core/sync-crypto.js` | Web Crypto only (runs in node, the browser and the Worker): data key, HKDF-derived AES-GCM and HMAC keys, `seal`/`open`, opaque `recordKey`, base64url. |
 | `core/sync-code.js` | Invite and recovery codes (`FAJRSYNC1|I|…`, `FAJRSYNC1|R|…`), the printable recovery groups, `isSyncServer` (https, or http on localhost), `DEFAULT_SYNC_SERVER` (here since 1.6.0 so parent.html can use it; `data/sync.js` re-exports it). |
 | `core/parent.js` | The parent page's data (§14): `makeSnapshotContext` (the group-wide work, once per publish) and `buildSnapshot` (one child: two months, streak, the honor board and the child's rank, ≤ 12 KB, the logo dropped first), `parentIds` (`pid`, `pkey`), `parentUrl` / `parseParentUrl`, `encryptSnapshot` / `decryptSnapshot` (AES-128-GCM), `snapshotHash` (ignores the `at` stamp), `snapshotTag` (the content tag the server compares). |
+| `core/setup.js` | «تجهيز البرنامج» (1.7.0), pure: `setupStatus` reads every item's tick from the data each time (no state of its own): name (`mosqueName`), students (≥ 1), photos (none missing, or declined), cards (device-local `cardsPrintedAt`), sync (on), install (standalone); `done`/`total` count the first four (`SETUP_TOTAL` = 4). `photosDeclined` (every `photoDisplay` place off; «لن نستخدم الصور» saves `PHOTOS_OFF`). `landOnSetup`, the first-run rule (below). |
 | `core/pow.js` | Proof-of-work for group creation (SHA-256 leading zero bits), shared by the client and the Worker. |
 | `core/format.js` | Arabic digits, plural phrases, percent, 12-hour time, avatar colours (WCAG contrast helper). |
 | **data** | |
@@ -102,7 +103,7 @@ boot the app inside the browser tests) — the exceptions read `appState.setting
 | `ui/sync-status.js` | Sync status in words and colour (`syncStatusText`, `pendingText`, `syncTone`), the header dot (`createSyncIndicator`), and the pre-send check `ensureSyncedBeforeSend` («لم تكتمل المزامنة»). |
 | `ui/sync-gate.js` | Who may resolve a same-name pair: this device with sync off, else a main device (synchronous; the role is pushed in by the status). |
 | `ui/duplicates.js` | «طالبان بالاسم نفسه» notice (students list, student page) and the resolve dialog («دمج» → `repo.mergeStudents`, «مختلفان» → rename; members see «بانتظار قرار الجهاز الرئيسي»). |
-| **views** | `scan`, `students` (search, halaqa and photo filters, the «ترتيب» select kept in the device-local `studentsSort`), `student-import` (`#/students/import`: read the first sheet of an xlsx or CSV with the vendored SheetJS mini build — CSV as text, UTF-8, UTF-16 with a BOM or windows-1256, so leading zeros survive; legacy .xls is refused with «احفظه بصيغة xlsx» — then the preview with status chips and the column mapping, and `repo.importStudents` on confirm), `quick-photos` (students without a photo, one at a time), `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings` (five tabs: عام · المنشورات · الصور والبطاقات · البيانات · المزامنة; `#/settings?tab=posts` opens one), `settings-sync` (the «المزامنة» tab: create, join by scan or paste, status and «مزامنة الآن», invite QR with countdown, devices, recovery, leave/delete), `install`. |
+| **views** | `scan`, `students` (search, halaqa and photo filters, the «ترتيب» select kept in the device-local `studentsSort`), `student-import` (`#/students/import`: read the first sheet of an xlsx or CSV with the vendored SheetJS mini build — CSV as text, UTF-8, UTF-16 with a BOM or windows-1256, so leading zeros survive; legacy .xls is refused with «احفظه بصيغة xlsx» — then the preview with status chips and the column mapping, and `repo.importStudents` on confirm), `quick-photos` (students without a photo, one at a time), `student-form`, `student-detail`, `today`, `honor`, `reports`, `cards`, `settings` (five tabs: عام · المنشورات · الصور والبطاقات · البيانات · المزامنة; `#/settings?tab=posts` opens one), `settings-sync` (the «المزامنة» tab: create, join by scan or paste, status and «مزامنة الآن», invite QR with countdown, devices, recovery, leave/delete), `setup` (`#/setup` «تجهيز البرنامج»: the six items from `core/setup.js`, the inline mosque name, «لن نستخدم الصور», «تم» on the cards, «ابدأ المسح», «إخفاء قائمة التجهيز», «أدوات التجهيز», and the join offer for a new phone of a mosque already in sync), `install`. |
 | **parent** | `parent/main.js` (parent.html): parse the link, show the cached snapshot at once, fetch `GET /v1/parent/<pid>`, decrypt, render (month tabs, calendar, honor board, «آخر تحديث»), and the states loading / no data / invalid / offline. |
 | `js/types.js` | JSDoc typedefs only (`Student`, `Attendance`, `Settings`, `BackupV1`, `CardLayout`, …). Never loaded. |
 | `js/dev-seed.js` | Dev-only demo data (`?seed=1`) and the performance data set (`?seed=perf`); localhost only, not precached. |
@@ -119,6 +120,29 @@ the content) and scrolls to the top.
 
 Cross-view events on `window`: `fajr:settings` (settings saved → theme, brand, backup banner) and `fajr:data`
 (students/attendance changed → backup reminder).
+
+**Navigation (1.7.0).** `NAV` in `app.js` is ordered by how often a screen is used: المسح · اليوم · الطلاب · الشرف ·
+التقارير, then the desktop-only `extra` items (بطاقات QR, الإعدادات; hidden on phones by CSS). `renderNav()` filters it:
+a «ماسح» keeps the items marked `scanner: true` (المسح · اليوم · الطلاب) plus the extras; `.nav-items` uses auto columns,
+so three or five tabs fill the bar. It runs at boot and again from `onScannerChange`, so a role change while the app is
+open leaves no stale tab. The today view ends with «المزيد» (لوحة الشرف, التقارير) for everyone: the scanner's way to
+those screens. `manifest.webmanifest` `shortcuts`: «المسح» `./#/scan`, «تقرير اليوم» `./#/today`, «لوحة الشرف» `./#/honor`.
+
+**Backup banner suppression.** `updateBanner()` (app.js) calls `banner.setSuppressed(route.view === 'scan' ||
+isScanner())` on every route change and role change, and once before the first check, so a launch onto the scan screen
+never flashes it. Suppressed means hidden; when suppression lifts the last answer shows at once and a fresh check runs.
+Being due is unchanged (`shouldRemindBackup`), so the reminder still appears on any other screen.
+
+**First run (`#/setup`).** `maybeLandOnSetup` (app.js) runs after the role is known and before the router's first
+render. It applies `core/setup.landOnSetup`: no students, not a «ماسح», `setupDismissed` unset (device-local), the
+launch hash `''`, `#`, `#/` or `#/scan`, and no `seed` query parameter (captured before `maybeSeed` drops it). Then it
+`history.replaceState`s to `#/setup` (no extra history entry). The cheap checks go first, so the students are only
+read when everything else allows it. Any explicit deep link wins. The settings page starts with a permanent
+`a[data-setup-row]` «تجهيز البرنامج» «N من ٤» (not on a «ماسح», which can do none of the items). The scan screen with
+no students shows a slim `[data-scan-empty]` card linking there; the camera starts as usual. `#/settings?…&join=scan`
+(the setup join offer) opens the sync tab and starts the join scanner once (`syncPanel({ startJoin })`, only when sync
+is off and the device is not a «ماسح»); the flag is always dropped from the address with `replaceState`.
+`#/settings?…&focus=halaqat|social` scrolls that card into view.
 
 ## 3. Data model
 
@@ -380,8 +404,8 @@ impossible without WhatsApp's paid Business API, so the app does not pretend to 
 | Layer | Tool | Command | What it proves |
 |---|---|---|---|
 | Pure logic | `node:test` | `npm test` | dates/Hijri, absence rules, ranking, merge, sync joins (both orders), record crypto, sync codes, proof-of-work, name folding, backup validation, ZIP, WhatsApp texts and phones, card geometry, routes, `sw.js` asset list + versions, colour contrast of the design tokens. |
-| Browser units | in-page harness (`tests/browser/*.btest.js`) in headless Chromium | `bash tests/run-browser.sh` | repo/IndexedDB (incl. the read cache), router, shell, views (scan, reports, boards, cards, settings, WhatsApp payloads with stubbed `navigator.share`/`window.open`), images, logo. |
-| End-to-end UI | CDP, no deps | `node tests/e2e/verify-ui.mjs` (`ONLY=sweep,flows,qr,logo,wa,a11y,matrix,backdate,pages,import,roles,parent`) | every route × 390 light/dark, 1280, 360, empty DB (no JS errors, no overflow, Arabic digits); user flows; real PDF printing with every QR decoded; ZIP contents; logo everywhere; WhatsApp payloads; accessibility audit; option matrix (theme × calendar × offset incl. month boundaries, period × halaqa vs the raw DB, Excel parsed, data shapes, overlap check); back-dated bulk entry vs the raw DB; the students sort and the import page (a generated xlsx on the real file input → the preview); the scanner's screens (`roles`); the parent page (`parent`: the card back's parent QR read off the screen and opened, snapshot and states at 390 light/dark and 1280, a11y). |
+| Browser units | in-page harness (`tests/browser/*.btest.js`) in headless Chromium | `bash tests/run-browser.sh` | repo/IndexedDB (incl. the read cache), router, shell, views (scan, reports, boards, cards, settings, WhatsApp payloads with stubbed `navigator.share`/`window.open`), images, logo; the daily-first nav, banner suppression and «المزيد» (`ux-daily`); «تجهيز البرنامج» (`setup`: every tick source, the join offer and its flag, the first-run landing in a real app frame and every case where it must not happen). |
+| End-to-end UI | CDP, no deps | `node tests/e2e/verify-ui.mjs` (`ONLY=sweep,flows,qr,logo,wa,a11y,setup,matrix,backdate,pages,import,roles,parent`) | every route × 390 light/dark, 1280, 360, empty DB (no JS errors, no overflow, Arabic digits), the nav order; user flows; «تجهيز البرنامج» (`setup`: first-run landing, empty / half / done at 390 and 1280 × light and dark, the join offer to the camera, the settings row, a11y); real PDF printing with every QR decoded; ZIP contents; logo everywhere; WhatsApp payloads; accessibility audit; option matrix (theme × calendar × offset incl. month boundaries, period × halaqa vs the raw DB, Excel parsed, data shapes, overlap check); back-dated bulk entry vs the raw DB; the students sort and the import page (a generated xlsx on the real file input → the preview); the scanner's screens and its three-tab nav, and `join=scan` ignored on a scanner and on a phone already in the group (`roles`); the parent page (`parent`: the card back's parent QR read off the screen and opened, snapshot and states at 390 light/dark and 1280, a11y). |
 | Offline | CDP | `node tests/offline-check.mjs` | every route works with the network cut, all responses from the SW. |
 | Update | CDP | `node tests/update-check.mjs` | update toast → one reload → new cache, data kept. |
 | Firefox print | WebDriver BiDi | `node tests/e2e/firefox-print.mjs` | every size × orientation, the stickers and a custom size print in Firefox too: ⌈25 / perPage⌉ pages, 25 unique QR codes decoded (turned cards turned back first), the smallest ≥ the layout's `minSymbolMm`; then the back side with sync on (std-p mixed, md-p, lg-p): every back's parent QR, read at the mirror of its front's slot, is the link of the student on that front (≥ 20 mm). |
