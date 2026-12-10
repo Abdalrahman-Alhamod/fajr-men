@@ -32,6 +32,7 @@ const ASSETS = [
   './js/core/attendance.js',
   './js/core/backup.js',
   './js/core/card-layouts.js',
+  './js/core/cards-new.js',
   './js/core/dates.js',
   './js/core/format.js',
   './js/core/honor.js',

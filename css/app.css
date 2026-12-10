@@ -690,13 +690,21 @@ textarea.input { min-height: 96px; resize: vertical; }
 .month-count-cap { font-size: .75rem; color: var(--c-muted); justify-self: start; }
 .month-count .meter { grid-column: 1 / -1; }
 .row-chevron { flex: none; display: grid; color: var(--c-faint); }
-.cards-link { flex: none; }
-.cards-link .icon { color: var(--c-accent); }
+/* «أدوات»: a <details> menu; the panel opens under the summary, anchored to its end edge so it stays on screen in RTL */
+.students-tools { position: relative; flex: none; }
+.students-tools > summary { list-style: none; cursor: pointer; }
+.students-tools > summary::-webkit-details-marker { display: none; }
+.students-tools[open] > summary { background: var(--c-surface-2); }
+.students-tools-panel { position: absolute; inset-block-start: calc(100% + 6px); inset-inline-end: 0; z-index: 20; inline-size: max-content; min-inline-size: 14rem; max-inline-size: calc(100vw - 32px); display: grid; gap: 2px; padding: 6px; border-radius: var(--r-control); background: var(--c-elevated, var(--c-surface)); border: 1px solid var(--c-border-strong, var(--c-border)); box-shadow: var(--shadow-2); }
+.tools-item { display: flex; align-items: center; gap: 10px; min-block-size: var(--tap, 44px); padding-inline: 10px; border-radius: 8px; color: var(--c-text); font-weight: 600; font-size: .9375rem; text-decoration: none; }
+.tools-item:hover, .tools-item:focus-visible { background: var(--c-surface-2); }
+.tools-item .icon { color: var(--c-accent); flex: none; }
+.tools-sort { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-block-size: var(--tap, 44px); padding-inline: 10px; font-weight: 600; font-size: .9375rem; border-block-start: 1px solid var(--c-border); margin-block-start: 2px; }
 @media (max-width: 599px) {
   .students-controls .halaqa-filter { inline-size: 8.5rem; }
   /* count + sort on the first line, the month under them (all three do not fit in one line at 390 px) */
   .students-page .list-meta { flex-wrap: wrap; row-gap: 4px; }
-  .students-page .list-meta .sort-select { margin-inline-start: auto; }
+  .students-page .list-meta .students-tools { margin-inline-start: auto; }
   .students-page .list-meta-month { order: 3; flex-basis: 100%; }
 }
 @media (min-width: 900px) {
@@ -1690,7 +1698,6 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 /* ---------- students: photo filter + quick photo mode ---------- */
 .students-photo-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .students-photo-bar .chips { flex-wrap: wrap; }
-.students-quick-photo { flex: none; }
 .chip-count { font-weight: 500; }
 .photo-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-block-start: 12px; padding: 10px 12px; border-radius: var(--r-control); background: var(--c-surface-2); border: 1px solid var(--c-border); font-size: .9375rem; font-weight: 600; }
 .quick-photos-page { max-inline-size: 520px; margin-inline: auto; inline-size: 100%; }

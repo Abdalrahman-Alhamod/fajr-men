@@ -1,5 +1,6 @@
 // Students list: search (debounced), halaqa filter, photo filter («بدون صورة» / «بصورة», combinable with both),
-// count and rows with this month's present count; a shortcut to the quick photo mode when photos are missing.
+// count and rows with this month's present count; the occasional tools (print cards, quick photos, import, sort)
+// live in one «أدوات» menu.
 // Two students sharing a name show a notice on top with the resolve dialog (ui/duplicates.js).
 // Records pulled from the other phones (`fajr:data`) redraw the list in place (search text and focus kept).
 // A scanner device («ماسح») gets no add, import or quick-photo entry; a change of role redraws the page in place.
@@ -14,6 +15,7 @@ import { studentStats, sessionDays, presenceIndex } from '../core/attendance.js'
 import { todayYmd, monthOf, monthRange } from '../core/dates.js';
 import { toArabicDigits, countLabel, timeAgo } from '../core/format.js';
 import { duplicateGroups } from '../core/names.js';
+import { newCardStudents } from '../core/cards-new.js';
 import { photosDeclined } from '../core/setup.js';
 import { duplicatesNotice } from '../ui/duplicates.js';
 import { isScanner, onScannerChange, syncLink, SCANNER_EMPTY_TEXT } from '../ui/sync-gate.js';
@@ -50,6 +52,22 @@ export async function render(root) {
   let timer = null;
   onCleanup(() => { clearTimeout(timer); fab?.remove(); });
   let search = null;
+  let tools = null; // the «أدوات» <details> of the current draw
+
+  // Closes on Escape (focus back on the summary) and on a tap outside; the summary toggles it by itself.
+  const closeTools = (focus) => {
+    if (!tools?.open) return;
+    tools.open = false;
+    if (focus) tools.querySelector('summary').focus();
+  };
+  const onKey = (e) => { if (e.key === 'Escape' && tools?.open) { e.preventDefault(); closeTools(true); } };
+  const onOutside = (e) => { if (tools && !tools.contains(e.target)) closeTools(false); };
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('pointerdown', onOutside, true);
+  onCleanup(() => {
+    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('pointerdown', onOutside, true);
+  });
 
   // The whole page from the loaded students (first draw, and again after a merge or a pull).
   function build() {
@@ -90,10 +108,6 @@ export async function render(root) {
       h('label', { class: 'search grow' }, icon('search'), input),
       halaqaFilter(students, filter.halaqa, (v) => { filter.halaqa = v; paint(); }));
 
-    // Printable QR cards for everyone, or for the halaqa currently selected in the filter.
-    const cardsLink = h('a', { class: 'btn btn-icon cards-link', 'data-action': 'print-cards' }, icon('qr'));
-    controls.append(cardsLink);
-
     const hasPhoto = (s) => s.photo instanceof Blob;
     const missing = students.filter((s) => !hasPhoto(s)).length;
     const photoChips = [['none', 'بدون صورة'], ['with', 'بصورة']].map(([v, label]) => h('button', {
@@ -104,10 +118,11 @@ export async function render(root) {
         paint();
       },
     }, label, h('span', { class: 'chip-count num' })));
-    const photosBar = h('div', { class: 'students-photo-bar' },
-      h('div', { class: 'chips', role: 'group', 'aria-label': 'تصفية حسب الصورة' }, photoChips),
-      missing && !scanner && !photosDeclined(settings.photoDisplay) ? h('a', { href: '#/students/photos', class: 'btn btn-sm students-quick-photo', 'data-action': 'quick-photos' },
-        icon('camera', 18), 'إضافة الصور بسرعة') : null);
+    // The chips only help while photos are missing (and the lists show photos at all).
+    const showChips = missing > 0 && settings.photoDisplay?.lists !== false;
+    if (!showChips) filter.photo = 'all';
+    const photosBar = showChips ? h('div', { class: 'students-photo-bar' },
+      h('div', { class: 'chips', role: 'group', 'aria-label': 'تصفية حسب الصورة' }, photoChips)) : null;
     const countEl = h('span', { class: 'list-meta-count', 'aria-live': 'polite' });
     const sortSel = h('select', {
       class: 'input sort-select', 'data-sort': '', 'aria-label': 'ترتيب',
@@ -118,12 +133,25 @@ export async function render(root) {
       },
     }, SORTS.map(([v, label]) => h('option', { value: v }, label)));
     sortSel.value = sort;
-    const meta = h('div', { class: 'list-meta' }, countEl, sortSel,
+    // One «أدوات» menu holds what is used now and then: printing, quick photos, import and the sort.
+    const newCount = scanner ? 0 : newCardStudents(students, settings.cardsPrintedAt).length;
+    const cardsLink = h('a', { class: 'tools-item', 'data-action': 'print-cards' }, icon('qr', 20), 'طباعة البطاقات');
+    const toolItem = (action, href, ic, label) => h('a', { class: 'tools-item', href, 'data-action': action }, icon(ic, 20), label);
+    tools = h('details', { class: 'students-tools' },
+      h('summary', { class: 'btn btn-sm', 'aria-haspopup': 'true' }, icon('more', 18), 'أدوات'),
+      h('div', { class: 'students-tools-panel' },
+        cardsLink,
+        newCount > 0 ? toolItem('print-new', '#/cards?new=1', 'qr', `طباعة الجديدة (${toArabicDigits(newCount)})`) : null,
+        !scanner && missing > 0 && !photosDeclined(settings.photoDisplay)
+          ? toolItem('quick-photos', '#/students/photos', 'camera', `إضافة الصور بسرعة (${toArabicDigits(missing)})`) : null,
+        !scanner ? toolItem('import', '#/students/import', 'sheet', 'استيراد من Excel') : null,
+        h('label', { class: 'tools-sort' }, h('span', null, 'ترتيب'), sortSel)));
+    const meta = h('div', { class: 'list-meta' }, countEl, tools,
       h('span', { class: 'list-meta-month' }, icon('calendar', 16), 'الحضور في ', monthTitle(month)));
     const listHost = h('div');
     // After a merge the list is drawn again (the merged student is gone, the survivor's counts change).
     const dupNotice = duplicatesNotice(duplicateGroups(students), { onResolved: () => refresh() });
-    mount(page, dupNotice, controls, photosBar, meta, listHost);
+    mount(page, dupNotice, controls, ...(photosBar ? [photosBar] : []), meta, listHost);
 
     function row(s) {
       const st = stats.get(s.id);
@@ -153,7 +181,6 @@ export async function render(root) {
         ? 'طباعة بطاقات QR لجميع الطلاب'
         : `طباعة بطاقات QR — ${filter.halaqa || 'بدون حلقة'}`;
       cardsLink.title = cardsLabel;
-      cardsLink.setAttribute('aria-label', cardsLabel);
       const base = filterStudents(students, { query: filter.query, halaqa: filter.halaqa });
       const none = base.filter((s) => !hasPhoto(s)).length;
       for (const c of photoChips) c.querySelector('.chip-count').textContent = ` (${toArabicDigits(c.dataset.photoFilter === 'none' ? none : base.length - none)})`;

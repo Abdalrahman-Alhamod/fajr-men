@@ -374,11 +374,13 @@ test('import entry points: the empty students list and the settings data tab', a
     const row = [...root.querySelectorAll('.data-action')].find((r) => r.textContent.includes('استيراد طلاب من Excel'));
     assert(row, 'settings data row');
     assertEqual(row.querySelector('a.btn')?.getAttribute('href'), '#/students/import');
-    // With students the list has no import action.
+    // With students the import lives only inside the «أدوات» menu (not in the page itself).
     for (const f of takeCleanups().reverse()) await f();
     root.replaceChildren();
     await repo.createStudent({ name: 'بدر' });
     await renderStudents(root);
-    assert(![...root.querySelectorAll('a')].some((a) => a.getAttribute('href') === '#/students/import'), 'none once students exist');
+    const imports = [...root.querySelectorAll('a')].filter((a) => a.getAttribute('href') === '#/students/import');
+    assertEqual(imports.length, 1, 'one entry once students exist');
+    assert(imports[0].closest('.students-tools-panel'), 'inside the tools menu');
   });
 });

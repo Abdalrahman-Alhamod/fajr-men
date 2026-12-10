@@ -55,6 +55,7 @@ const photoBlob = () => new Promise((r) => {
 
 const titles = (root) => [...root.querySelectorAll('.student-row .list-title')].map((e) => e.textContent);
 const pick = async (root, v) => {
+  root.querySelector('details.students-tools').open = true; // the sort lives in the «أدوات» menu
   const sel = root.querySelector('select[data-sort]');
   sel.value = v;
   sel.dispatchEvent(new Event('change', { bubbles: true }));
