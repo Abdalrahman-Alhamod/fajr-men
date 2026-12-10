@@ -114,10 +114,11 @@ How it works:
   and are skipped. A row that needs a screen the served version lacks (e.g. 1.8 «أدوات» on 1.7) makes the video
   skip with the reason.
 - A row whose actions take longer than its time span is cut at the end of the span (logged with `!`).
-- **Coverage.** Driven now: 01 (overview), 04 (Excel import), 06 (scan at the door), 07 (today report and honor
-  board to WhatsApp), 09 (parent page). Not yet in `VIDEOS` (skipped with a note): 03 (zero to first Fajr, 3½ min,
-  mostly the 1.7 «تجهيز البرنامج» flow plus print dialog and real footage), 05 (printing; its «أدوات» and
-  «طباعة الجديدة» rows need 1.8), 10 (backup/restore; share sheet and a second phone). Phone-only: 02, 08.
+- **Coverage.** Driven now (rendered from 1.8.1): 01 (overview), 03 (zero to first Fajr: the 1.7 «تجهيز البرنامج»
+  flow; the print dialog and real-footage rows are text cards), 04 (Excel import), 05 (printing, with «أدوات» and
+  «طباعة الجديدة»; the print dialog and cutting rows are text cards), 06 (scan at the door), 07 (today report and
+  honor board to WhatsApp), 09 (parent page), 10 (backup/restore; the «second phone» is the same app restoring the
+  file it just made; the share sheet is a text card). Phone-only, skipped: 02 (install), 08 (two phones, sync).
 - Slow by design: about 3–4 min per 60 s video (recording in real time, then two encodes). Not part of `all.mjs`.
 
 ### What the owner adds

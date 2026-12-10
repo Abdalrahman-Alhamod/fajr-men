@@ -1,1 +1,4 @@
-assets/
+node_modules/
+.DS_Store
+*-raw.mp4
+*.filter.txt

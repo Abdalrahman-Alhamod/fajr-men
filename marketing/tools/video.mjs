@@ -563,7 +563,7 @@ VIDEOS['05'] = {
     5: { card: true }, // the browser's print dialog: A4, 100%, no headers, both sides
     6: { card: true }, // real footage: scanning a printed card, cutting, the holder
     7: { prep: async (b) => {
-        await b.evaluate(saveSettings({ cardsPrintedAt: Date.now() - 60000 }));
+        await b.evaluate(`import('/js/data/repo.js').then((m) => m.saveSettings({ cardsPrintedAt: Date.now() - 60000 })).then(() => true)`); // page clock, not node's (the page runs on a shifted date)
         await b.evaluate(`import('/js/data/repo.js').then(async (m) => { for (const name of ['عبدالإله سامي النفيعي', 'ماجد فواز الحربي', 'طلال نايف الشهراني'])
           await m.createStudent({ name, halaqa: 'حلقة أبي بكر الصديق' }); return true; })`);
         await goRoute(b, '#/students');
