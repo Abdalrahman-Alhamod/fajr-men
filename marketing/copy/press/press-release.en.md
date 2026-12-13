@@ -9,12 +9,12 @@ supervisors of dawn (Fajr) prayer programmes record attendance by scanning a QR 
 door, without touching the screen between students.
 
 After the prayer, the app prepares the daily report as images with the mosque's logo, ready to share in the class
-WhatsApp group without naming absent students. It produces weekly and monthly honor boards to share or print,
-Excel reports, and a calendar per student in the Hijri or Gregorian calendar. Absences are counted fairly: days
+WhatsApp group without naming absent students. It produces honor boards for a week, a month, the last 40 days or
+the last 100 days to share or print (also a 40-day Fajr challenge from a start day the supervisor picks), Excel reports, and a calendar per student in the Hijri or Gregorian calendar. Absences are counted fairly: days
 with no session never count, nor days before a student joined.
 
-Parents can follow their own child's attendance in the parent portal («بوابة الأهل»): one link, where they scan the
-child's card once, with no account, at mosques that use sync between their supervisors' phones.
+The back of every card carries one QR code to the mosque page: the mosque's links as buttons, the parent portal first.
+Parents can follow their own child's attendance in the parent portal («بوابة الأهل»), where they scan the child's card once, with no account, at mosques that use sync between their supervisors' phones.
 
 The app is built for privacy. Data stays on the supervisor's phone; there are no accounts, ads or trackers.
 Optional sync between the mosque's phones is end-to-end encrypted on the device before upload, so the server

@@ -34,6 +34,8 @@ export const MOCKUPS = [
   { name: 'setup', shot: 'setup-half-light', title: 'جهّز برنامجك خطوة بخطوة' },
   { name: 'students-tools', shot: 'students-tools-light', title: 'أدوات التجهيز في مكان واحد' },
   { name: 'cards-new', shot: 'cards-new-light', title: 'اطبع البطاقات الجديدة فقط' },
+  { name: 'honor-40', shot: 'honor-40-light', title: 'تحدي الأربعين يوماً', sub: 'لوحة الشرف تعدّ من يوم البداية' },
+  { name: 'mosque-page', shot: 'mosque-page-light', title: 'خلف البطاقة: صفحة المسجد', sub: 'روابط المسجد وبوابة الأهل' },
   { name: 'desktop-honor', shot: 'desktop-honor-dark', title: 'لوحة شرف بعرض الشاشة', device: 'laptop' },
 ];
 

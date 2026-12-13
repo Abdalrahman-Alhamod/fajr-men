@@ -15,7 +15,7 @@
 ### متوسطة (فقرة)
 
 ```
-عن «رجال الفجر»: تطبيق مجاني ومفتوح المصدر (ترخيص MIT) يعين مشرفي برامج صلاة الفجر في المساجد على تسجيل حضور الشباب بمسح بطاقة QR لكل طالب، ويصنع تقرير اليوم ولوحات الشرف الأسبوعية والشهرية وتقارير Excel، ويتيح لولي الأمر متابعة حضور ابنه. يعمل دون إنترنت على أندرويد وآيفون واللابتوب، وبياناته على جوال المشرف، بلا حسابات ولا إعلانات ولا تتبّع، ومزامنته الاختيارية بين جوالات المسجد مشفّرة من طرف لطرف. https://abdalrahman-alhamod.github.io/fajr-men/
+عن «رجال الفجر»: تطبيق مجاني ومفتوح المصدر (ترخيص MIT) يعين مشرفي برامج صلاة الفجر في المساجد على تسجيل حضور الشباب بمسح بطاقة QR لكل طالب، ويصنع تقرير اليوم ولوحات الشرف (للأسبوع والشهر و٤٠ و١٠٠ يوم) وتقارير Excel، ويتيح لولي الأمر متابعة حضور ابنه. يعمل دون إنترنت على أندرويد وآيفون واللابتوب، وبياناته على جوال المشرف، بلا حسابات ولا إعلانات ولا تتبّع، ومزامنته الاختيارية بين جوالات المسجد مشفّرة من طرف لطرف. https://abdalrahman-alhamod.github.io/fajr-men/
 ```
 
 ---
@@ -31,7 +31,7 @@ Fajr Men is a free, open-source app that records young people's attendance at th
 ### Medium (paragraph)
 
 ```
-About Fajr Men: Fajr Men (رجال الفجر) is a free, open-source (MIT) app that helps mosque supervisors record attendance in dawn (Fajr) prayer programmes by scanning a QR card per student. It produces the daily report, weekly and monthly honor boards and Excel reports, and lets parents follow their own child's attendance. It works offline on Android, iPhone and laptops, keeps data on the supervisor's phone with no accounts, ads or tracking, and its optional sync between a mosque's phones is end-to-end encrypted. The interface is in Arabic. https://abdalrahman-alhamod.github.io/fajr-men/
+About Fajr Men: Fajr Men (رجال الفجر) is a free, open-source (MIT) app that helps mosque supervisors record attendance in dawn (Fajr) prayer programmes by scanning a QR card per student. It produces the daily report, honor boards (week, month, 40 or 100 days) and Excel reports, and lets parents follow their own child's attendance. It works offline on Android, iPhone and laptops, keeps data on the supervisor's phone with no accounts, ads or tracking, and its optional sync between a mosque's phones is end-to-end encrypted. The interface is in Arabic. https://abdalrahman-alhamod.github.io/fajr-men/
 ```
 
 ---

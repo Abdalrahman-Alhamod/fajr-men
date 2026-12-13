@@ -1,7 +1,8 @@
 // «بوابة الأهل» (parent/) for the marketing shots and videos, with nothing sent to the internet:
 //
 // - liveLinks(b, root): the app shows the portal's public address (https://abdalrahman-alhamod.github.io/fajr-men/parent/)
-//   instead of the local server's, in Settings «بوابة الأهل» and on the card back. The page gets js/core/parent.js
+//   instead of the local server's, in Settings «بوابة الأهل», and the card back's QR (1.10+) opens the public
+//   mosque page (js/views/cards.js appSite() answered with the live site). The page gets js/core/parent.js
 //   from `root` with the site in portalUrl() set to the live one (answered inside the browser; the app's own font
 //   fitting then runs on the real link). With the group on the default sync server there is no `#s=`.
 // - The default sync server (DEFAULT_SYNC_SERVER) is answered inside the browser: GET /v1/parent/<pid> gives the
@@ -27,6 +28,14 @@ function patchedParentJs(root) {
   return code.replace(from, `new URL('parent/', ${JSON.stringify(LIVE_SITE)})`);
 }
 
+/** js/views/cards.js of `root` with the live site in appSite() (the card back's mosque page QR). Null if it moved. */
+function patchedCardsJs(root) {
+  const code = src(root, 'js/views/cards.js');
+  const from = "return new URL('.', location.href).href;";
+  if (!code.includes(from)) return null; // before 1.10 (no mosque page): the card back keeps its own link
+  return code.replace(from, `return ${JSON.stringify(LIVE_SITE)};`);
+}
+
 /**
  * Answer js/core/parent.js (live portal link) and the default sync server inside browser `b`. Call before the first
  * navigation. Returns { server, serve(kids) } (serve: the snapshots GET /v1/parent/<pid> returns from then on).
@@ -45,6 +54,9 @@ export async function liveLinks(b, root) {
   });
   const js = patchedParentJs(root);
   await b.intercept(['*/js/core/parent.js'], () => ({ status: 200, body: js, type: 'text/javascript' }));
+  // The card back's QR opens the mosque page on the public site (the QR in a guide's picture works when scanned).
+  const cards = patchedCardsJs(root);
+  if (cards) await b.intercept(['*/js/views/cards.js'], () => ({ status: 200, body: cards, type: 'text/javascript' }));
   return { server, serve: (kids) => { for (const k of kids) bodies.set(k.pid, k.body); } };
 }
 

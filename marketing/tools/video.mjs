@@ -33,8 +33,11 @@ import { options, ensureServer, launch, fakeClock, demoDay, sleep, injectCss, CL
 import { CARD_PNG_JS, FOREIGN_QR_PNG_JS, buildCameraTimeline, writeB64 } from './lib/camera.mjs';
 import { renderer, pixel } from './lib/render.mjs';
 import { liveLinks, KIDS_JS, SAVE_KIDS_JS } from './lib/portal.mjs';
+import { DEMO_LOGO_JS } from './lib/demo-mosque.mjs';
 
 const opt = options();
+// Chromium in Arabic (with --lang in session()): date fields as on an Arabic phone, not the US mm/dd/yyyy.
+process.env.LANGUAGE = 'ar';
 const OUT = join(MKT, 'assets', 'video');
 const SCRIPTS = join(MKT, 'copy', 'video-scripts');
 mkdirSync(OUT, { recursive: true });
@@ -72,7 +75,8 @@ function readScript(nn) {
 const DEMO_SETTINGS = {
   mosqueName: 'مسجد التجربة',
   lastBackupAt: Date.now(), // no backup nudge on screen
-  socialLinks: { whatsapp: 'chat.whatsapp.com/DemoGroup', telegram: 'fajr_men', facebook: '', phone: '' },
+  countryCode: '963',
+  socialLinks: { whatsapp: 'chat.whatsapp.com/DemoGroup', telegram: 'fajr_men', facebook: '', phone: '0944123456' },
 };
 const saveSettings = (patch) => `import('/js/data/repo.js').then((m) => m.saveSettings(${JSON.stringify(patch)})).then(() => true)`;
 /** Make the named demo students absent today (the scripts: «ألغِ حضور اليوم للطلاب…»); returns [{id, name}]. */
@@ -91,7 +95,7 @@ const TOUCH_CSS = `
   #mkt-touch.is-up { opacity: 0; transform: scale(1.5); transition: opacity .35s ease-out, transform .35s ease-out; }`;
 
 async function session({ seed = true, hash = '#/today', prep = null, flags = [], dark = false } = {}) {
-  const b = await launch({ chrome: opt.chrome, port: opt.cdpPort, flags });
+  const b = await launch({ chrome: opt.chrome, port: opt.cdpPort, flags: ['--lang=ar', ...flags] });
   try {
     // the default sync server and the portal's snapshots are answered inside the browser (lib/portal.mjs)
     const live = await liveLinks(b, opt.root);
@@ -101,7 +105,7 @@ async function session({ seed = true, hash = '#/today', prep = null, flags = [],
     await b.viewport(PHONE.w, PHONE.h, { scale: PHONE.scale, dark });
     await b.goto(opt.base + (seed ? '?seed=1' : '') + hash);
     await b.settled();
-    if (seed) await b.evaluate(saveSettings(DEMO_SETTINGS));
+    if (seed) { await b.evaluate(saveSettings(DEMO_SETTINGS)); await b.evaluate(DEMO_LOGO_JS); } // the demo mosque's logo (lib/demo-mosque.mjs)
     if (prep) await prep(b);
     await b.send('Page.reload', {});
     await b.waitFor(`document.readyState === 'complete'`, 30000);
@@ -397,11 +401,13 @@ const VIDEOS = {
         app: async (c) => {
           await c.at(0.5); await c.tap(nav('honor'));
           await c.at(2.0); await c.tap({ sel: '#view [role=tab]', text: 'الأكثر حضوراً' });
-          await c.at(3.4); await c.tap('#view [data-kind="week"]');
-          await c.at(4.8); await c.tap('#view [data-kind="month"]');
-          await c.at(6.2); await c.tap('#view [data-step="-1"]');
-          await c.at(7.6); await c.tap('#view [data-step="1"]');
-          await c.at(9.0); await c.tap('#view select.halaqa-filter');
+          await c.at(3.0); await c.tap('#view [data-kind="week"]');
+          // 1.10.8+: the 40 days between week and month, as the script says
+          await c.at(4.3); if (await c.has('#view [data-kind="d40"]')) await c.tap('#view [data-kind="d40"]');
+          await c.at(5.8); await c.tap('#view [data-kind="month"]');
+          await c.at(7.0); await c.tap('#view [data-step="-1"]');
+          await c.at(8.2); await c.tap('#view [data-step="1"]');
+          await c.at(9.2); await c.tap('#view select.halaqa-filter');
           await c.b.evaluate(`(() => { const s = document.querySelector('#view select.halaqa-filter'); const o = [...s.options].find((x) => x.text.includes('أبي بكر'));
             if (!o) return false; s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
           await c.at(10.6); await c.scroll('#view .board', { offset: 70, wait: 900 });
@@ -427,6 +433,12 @@ const VIDEOS = {
         await c.at(0.8); await c.tap('[data-act="add"]');
         await c.waitFor(`!!document.querySelector('.scan-stage.is-live')`, 6000);
         await c.waitFor(`${portalState('snapshot')} && !!document.querySelector('.pp-name')`, 9000);
+        // 1.10+: the child's details first (photo, name, halaqa, mosque, this month), then «نعم، هذا ابني»
+        if (await c.has('[data-act="confirm"]')) {
+          await c.glide(3, 250); await c.glide(-3, 250); // a fresh frame after the camera closed (see below)
+          await c.at(7.6); await c.tap('[data-act="confirm"]');
+          await c.waitFor(`!document.getElementById('app')?.dataset.confirm && !document.querySelector('[data-confirm-card]')`, 5000);
+        }
         // the camera closed and the page changed: the screencast stalls until the page itself moves (a nudge of a
         // hidden element is not enough), so a scroll of a few px and back
         await c.glide(3, 250); await c.glide(-3, 250);

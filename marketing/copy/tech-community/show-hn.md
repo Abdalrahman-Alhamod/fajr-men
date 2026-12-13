@@ -26,7 +26,7 @@ writes down who came, and at the end of the month someone counts absences by han
 
 Fajr Men (رجال الفجر) replaces the notebook. Each student gets a printed QR card; the supervisor points a phone
 at the door and the cards are recorded without touching the screen (green + beep, yellow if already recorded
-today). After the prayer the daily report and weekly/monthly honor boards are ready as images to share in the
+today). After the prayer the daily report and honor boards (week, month, or a 40/100-day window from a chosen start) are ready as images to share in the
 class WhatsApp group.
 
 Try it (Arabic UI, works on a laptop too): https://abdalrahman-alhamod.github.io/fajr-men/

@@ -24,8 +24,11 @@
 //   honor-participants, honor-top, student (Hijri calendar), cards, share (WhatsApp «مشاركة» dialog),
 //   import (Excel preview of a generated demo xlsx), students-tools (the «أدوات» menu open, 1.8+)
 //   cards-new            cards with «الجديدة منذ آخر طباعة (n)» and «خيارات الطباعة» folded (1.8+)
-//   cards-sheets         the A4 front and back sheets; with a (fake) sync group, so the back (1.9+) has the mosque's
-//                        chosen QR and «تابع حضور ابنك: بوابة الأهل» with the portal's short link
+//   cards-sheets         the A4 front and back sheets (standard badge); with a (fake) sync group, so from 1.10 the
+//                        back's one QR is the mosque page (with the mosque secret from 1.11), opening the public site
+//   honor-40             «الشرف» → «الأكثر حضوراً» on «٤٠ يوماً» from a start date 11 days ago («اليوم ١٢ من ٤٠», 1.11+)
+//   mosque-page          «صفحة المسجد» (mosque/, 1.10+) as the card back's QR opens it, with the demo mosque's logo
+//                        (1.11+: answered as the supervisors' devices publish it; before, the app icon)
 //   setup                «تجهيز البرنامج»: setup-empty / setup-half / setup-done (1.7+)
 //   scanner              a «ماسح» phone (fake sync state, role scanner): scanner-today, with the 3-tab nav (1.7+)
 //   portal, parent       «بوابة الأهل» (parent/, 1.9+): `portal` the home with two saved children (this month at a
@@ -42,14 +45,19 @@ import { join } from 'node:path';
 import { options, ensureServer, launch, fakeClock, demoDay, sleep, injectCss, CLEAN_CSS, MKT } from './lib/browser.mjs';
 import { ABSENT_TODAY_JS, CARD_PNG_JS, buildCameraFeed, writeB64 } from './lib/camera.mjs';
 import { liveLinks, SYNC_STATE_JS, KIDS_JS, SAVE_KIDS_JS } from './lib/portal.mjs';
+import { DEMO_LOGO_JS, MOSQUE_PAGE_JS } from './lib/demo-mosque.mjs';
 
 const opt = options();
+// Chromium in Arabic (--lang in session(), LANGUAGE for the browsers this script starts): the date fields show the day
+// as on an Arabic phone (yyyy/mm/dd, right to left), not the US mm/dd/yyyy.
+process.env.LANGUAGE = 'ar';
 const OUT = join(MKT, 'assets', 'screens');
 mkdirSync(OUT, { recursive: true });
 const TMP = mkdtempSync(join(tmpdir(), 'fajr-shots-'));
 const want = (name) => !opt.only || opt.only.has(name);
 
-// Demo identity shown on boards and cards (made up; no real mosque).
+// Demo identity shown on boards and cards (made up; no real mosque). Every seeded session also gets the demo mosque
+// logo (lib/demo-mosque.mjs), so the cards show a mosque logo beside the photo, as a real mosque's would.
 const DEMO_SETTINGS = {
   mosqueName: 'مسجد النور',
   lastBackupAt: Date.now(), // no «لم تُحفظ أي نسخة احتياطية بعد» nudge on the shots
@@ -75,7 +83,7 @@ const reload = async (b) => {
 };
 /** A fresh browser on the app: demo data (unless seed=false), the demo settings, optional extra setup, reloaded. */
 async function session({ seed = true, hash = '#/today', prep = null, flags = [], w = PHONE.w, h = PHONE.h, scale = PHONE.scale, mobile } = {}) {
-  const b = await launch({ chrome: opt.chrome, port: opt.cdpPort, flags });
+  const b = await launch({ chrome: opt.chrome, port: opt.cdpPort, flags: ['--lang=ar', ...flags] });
   try {
     const live = await liveLinks(b, opt.root);
     SERVER = live.server;
@@ -84,7 +92,7 @@ async function session({ seed = true, hash = '#/today', prep = null, flags = [],
     await b.viewport(w, h, { scale, mobile });
     await b.goto(opt.base + (seed ? '?seed=1' : '') + hash);
     await b.settled();
-    if (seed) await b.evaluate(saveSettings(DEMO_SETTINGS));
+    if (seed) { await b.evaluate(saveSettings(DEMO_SETTINGS)); await b.evaluate(DEMO_LOGO_JS); }
     if (prep) await prep(b);
     await reload(b); // the backup nudge, the brand and a sync role are read at boot
     await injectCss(b, CLEAN_CSS);
@@ -205,7 +213,8 @@ async function phoneScreens() {
 }
 
 // ---------------------------------------------------------------- cards ---------------------------------------
-/** The A4 sheets alone (front and back) at 820 px wide, DPR 2; a fake sync group so the back gets the portal line. */
+/** The A4 sheets alone (front and back) at 820 px wide, DPR 2; a fake sync group, so the back's mosque page QR carries
+ * the mosque secret (1.11+) as a supervisor's phone prints it. */
 async function cardSheets() {
   if (!want('cards-sheets')) return;
   const b = await session({ w: 820, h: 1300, scale: 2, mobile: false,
@@ -214,7 +223,6 @@ async function cardSheets() {
     await b.hash('#/cards');
     await cardsReady(b);
     // 1.8 folds the options into «خيارات الطباعة»; the sheets render either way.
-    const portalLine = await b.evaluate(`!!document.querySelector('#view .qr-back .back-portal')`);
     for (const [sel, name] of [['#view .sheet-frame:not(.is-back-frame) .card-sheet', 'cards-sheet-front'], ['#view .is-back-frame .card-sheet', 'cards-sheet-back']]) {
       await b.evaluate(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: 'center' }), true`);
       await sleep(300);
@@ -226,7 +234,6 @@ async function cardSheets() {
       done.push(name);
       console.log('  ✓', `${name}.png`);
     }
-    if (!portalLine) skip('cards-sheet-back portal line', 'this version prints no «بوابة الأهل» line on the back (before 1.9)');
   } finally { await b.close(); }
 }
 
@@ -332,6 +339,50 @@ async function settingsPortal() {
   } finally { await b.close(); }
 }
 
+// ---------------------------------------------------------------- 40 days from a start date (1.11) --------------
+/** «الأكثر حضوراً» on «٤٠ يوماً» from a start 11 days ago: «٤٠ يوماً من …» and «اليوم ١٢ من ٤٠». */
+async function honor40() {
+  if (!want('honor-40')) return;
+  const START_JS = `import('/js/core/dates.js').then((d) => { localStorage.setItem('fajr.periodStart.d40', d.addDays(d.todayYmd(), -11)); return true; })`;
+  const b = await session({ hash: '#/honor?tab=top', prep: (b) => b.evaluate(START_JS) });
+  try {
+    await bothThemes(b, 'honor-40', async () => {
+      await b.hash('#/today'); await b.hash('#/honor?tab=top'); await sleep(500);
+      if (!await b.evaluate(`!!document.querySelector('#view [data-kind="d40"]') && !!document.querySelector('#view [data-period-start]')`)) {
+        skip('honor-40', 'no «٤٠ يوماً» with «من تاريخ» on the honor board in this version (1.11+)'); return false;
+      }
+      await b.click('#view [data-kind="d40"]');
+      if (!await b.waitFor(`/من ٤٠/.test(document.querySelector('#view .period-sub')?.textContent || '')`, 5000)) throw new Error('no «اليوم k من ٤٠» under the period');
+      await sleep(400);
+      await scrollTo(b, '#view .honor-controls', 76);
+    });
+  } finally { await b.close(); }
+}
+
+// ---------------------------------------------------------------- «صفحة المسجد» (1.10) --------------------------
+/** The mosque page as the card back's QR opens it; the mosque logo answered as the supervisors' phones publish it. */
+async function mosquePage() {
+  if (!want('mosque-page')) return;
+  const has = await fetch(opt.base + 'mosque/').then((r) => r.ok).catch(() => false);
+  if (!has) { skip('mosque-page', 'no mosque/ page in this version of the app (1.10+)'); return; }
+  const b = await session({ prep: (b) => b.evaluate(syncState('main')) });
+  try {
+    const page = await b.evaluate(MOSQUE_PAGE_JS(opt.base));
+    if (page.pid) b.serve([{ pid: page.pid, body: page.body }]);
+    for (const [theme, dark] of THEMES) {
+      await b.viewport(PHONE.w, PHONE.h, { dark, scale: PHONE.scale });
+      await b.goto('about:blank');
+      await b.goto(page.href);
+      if (!await b.waitFor(`!!document.querySelector('.mq-head .mq-name') && !document.querySelector('.mq-head[aria-busy="true"]')`, 15000)) throw new Error('the mosque page did not open');
+      const logo = await b.waitFor(`document.querySelector('.mq-head')?.dataset.logo === 'mosque'`, 12000);
+      if (!logo && theme === 'light') skip('mosque-page logo', 'the page shows the app icon (the mosque logo on the page is 1.11+)');
+      await b.evaluate('document.fonts.ready.then(() => true)');
+      await sleep(600);
+      await shot(b, 'mosque-page', theme);
+    }
+  } finally { await b.close(); }
+}
+
 // ---------------------------------------------------------------- scan: a real scan through a fake camera ----
 async function scanScreen() {
   if (!want('scan')) return;
@@ -431,7 +482,7 @@ async function syncScreen() {
 const server = await ensureServer(opt.base, opt.root);
 try {
   console.log(`shots of ${opt.base} → ${OUT}`);
-  for (const step of [phoneScreens, cardSheets, cardsNew, setupScreens, scannerScreens, portalScreens, settingsPortal, scanScreen, desktopHonor, syncScreen]) {
+  for (const step of [phoneScreens, cardSheets, cardsNew, setupScreens, scannerScreens, portalScreens, settingsPortal, honor40, mosquePage, scanScreen, desktopHonor, syncScreen]) {
     try { await step(); } catch (err) { skip(step.name, err.message); }
   }
 } finally {

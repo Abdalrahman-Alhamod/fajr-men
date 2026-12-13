@@ -73,7 +73,7 @@ if (existsSync(gif)) {
 // ---- guides/ ----
 for (const name of ['scan', 'today', 'today-more', 'honor-top', 'honor-participants', 'share', 'student', 'import',
   'cards', 'cards-new', 'students-tools', 'setup-empty', 'setup-half', 'setup-done', 'scanner-today', 'sync-scanner',
-  'parent', 'portal']) screen(name, GUIDE_IMG);
+  'parent', 'portal', 'honor-40', 'mosque-page']) screen(name, GUIDE_IMG);
 
 for (const name of ['cards-sheet-front', 'cards-sheet-back']) {
   const src = join(ASSETS, 'screens', `${name}.png`);

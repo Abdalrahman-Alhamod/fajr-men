@@ -46,12 +46,13 @@ More: [Landing page](https://abdalrahman-alhamod.github.io/fajr-men/about/) · [
 - **Fast camera scanning** without touching the screen between students: colour, sound and vibration feedback, no duplicates within a day, a torch for dim light, and manual entry for a student who forgot the card. Works on iPhone too.
 - **Fair absence counting:** absence is counted only on days when attendance was opened, and only after the student's registration date.
 - **Per-student calendar** in both Hijri (Umm al-Qura, with a ±1 adjustment) and Gregorian, with the percentage and longest streak.
-- **Today's report and honor boards** (participants / most present), weekly or monthly, for everyone or one circle (halaqa), as images ready to share.
-- **Real Excel reports** (right-to-left): summary, attendance table, log.
+- **Today's report and honor boards** (participants / most present) for a week, a month, the last 40 days or the last 100 days, for everyone or one circle (halaqa), as images ready to share.
+- **A 40-day Fajr challenge:** «من تاريخ» on the honor board and the reports starts the 40 (or 100) days on a day you pick, with «اليوم k من ٤٠» while it runs.
+- **Real Excel reports** (right-to-left): summary, attendance table, log. Gregorian months use the Levantine names (كانون الثاني، شباط، آذار …).
 - **Import students from Excel** (xlsx or CSV) with a ready template and a preview of what will be added or skipped.
 - **Sorting** the student list by name, newest, last edited, or most/least present.
 - **WhatsApp:** send images and reports to any group or chat, and messages to parents from editable templates.
-- **Printable QR cards** on A4 (recommended standard size: 10 per sheet, other sizes, or a custom size), portrait or landscape, with crop marks and a back side (the mosque's logo and name, one QR to the **mosque page** with every mosque link as a button, and the parent portal's address), or high-resolution images (ZIP). Print only the **new** cards (added or photo changed since the last print) from «أدوات» on the students screen.
+- **Printable QR cards** on A4 (recommended standard size: 10 per sheet, other sizes, or a custom size), portrait or landscape, with crop marks. The front has the mosque logo beside the student's photo, the mosque name and «رجال الفجر» under both, then the name and the QR; the back (optional) has the mosque's logo and name, one large QR to the **mosque page** (every mosque link as a button, the parent portal first, and the mosque logo with sync, on cards printed from 1.11) and the contact number, or high-resolution images (ZIP). Print only the **new** cards (added or photo changed since the last print) from «أدوات» on the students screen.
 - **First-run setup checklist** («تجهيز البرنامج»): mosque name and logo, students, photos, card printing; checks itself off as you go.
 - **Mosque identity:** name and logo on boards, cards and reports.
 - **Parent portal** («بوابة الأهل»): a parent scans their child's card in the [portal](https://abdalrahman-alhamod.github.io/fajr-men/parent/) and follows the attendance (requires sync).
@@ -85,7 +86,7 @@ Sync needs a small free server (Cloudflare) that stores encrypted data only. Dep
 
 ## Parent portal
 
-Parents follow their child's attendance on their own phone, with no app and no account: they open the **[parent portal](https://abdalrahman-alhamod.github.io/fajr-men/parent/)** («بوابة الأهل»), tap «إضافة ابن» and scan the child's card (the same card used at the door), then check the child's photo, name, halaqa and month before confirming. One phone can follow several children. Scanning the card's back shows the mosque page instead. Supervisors share the link from Settings → المزامنة → «بوابة الأهل». Details: [Parent guide](https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html).
+Parents follow their child's attendance on their own phone, with no app and no account: they open the **[parent portal](https://abdalrahman-alhamod.github.io/fajr-men/parent/)** («بوابة الأهل»), tap «إضافة ابن» and scan the child's card (the same card used at the door), then check the child's photo, name, halaqa and month before confirming. One phone can follow several children. Scanning the card's back shows the mosque page instead; with a phone's camera, that page also opens the portal. Supervisors share the link from Settings → المزامنة → «بوابة الأهل». Details: [Parent guide](https://abdalrahman-alhamod.github.io/fajr-men/guides/parent.html).
 
 ## Privacy
 

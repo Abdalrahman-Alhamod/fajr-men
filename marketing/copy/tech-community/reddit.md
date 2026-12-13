@@ -142,7 +142,7 @@ Many of our mosques run programmes to encourage boys and young men to pray Fajr 
 who run them often keep attendance in a notebook and count it by hand at the end of the month.
 
 I built a free tool for them, as sadaqah: each young man gets a printed QR card, the supervisor scans it at the
-door, and at the end of the week or month the app makes an honor board the mosque can print and put up. Parents
+door, and at the end of the week, the month or a 40-day challenge the app makes an honor board the mosque can print and put up. Parents
 can follow their own son's attendance by scanning his card once in the parent portal.
 
 It has no ads, no accounts and no tracking; the data stays on the supervisor's phone. The interface is in

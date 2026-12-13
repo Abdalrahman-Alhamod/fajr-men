@@ -25,7 +25,7 @@
 «رجال الفجر» تطبيق مجاني ومفتوح المصدر يعين مشرفي برامج صلاة الفجر في المساجد على تسجيل حضور الشباب، بلا دفتر ولا حساب يدوي.
 
 ■ عند الباب: امسح… وانتهى
-• لكل طالب بطاقة مطبوعة فيها رمز QR.
+• لكل طالب بطاقة مطبوعة فيها رمز QR وشعار المسجد، وعلى ظهرها رمز «صفحة المسجد» بروابطه.
 • وجّه الكاميرا إلى البطاقة: أخضر وصوت واهتزاز يعني سُجّل الحضور. لا لمس للشاشة بين طالب وآخر.
 • أصفر يعني سُجّل اليوم من قبل، فلا يتكرر الحضور.
 • فلاش للإضاءة الخافتة، و«تسجيل يدوي» لمن نسي بطاقته.
@@ -36,7 +36,8 @@
 • ألبوم صور واضحة بعد ضغط واتساب، أو ملف PDF واحد للطباعة.
 
 ■ لوحة الشرف والتقارير
-• «المشاركون» و«الأكثر حضوراً»، أسبوعية أو شهرية، لكل حلقة أو للمسجد كله.
+• «المشاركون» و«الأكثر حضوراً»، للأسبوع أو الشهر أو ٤٠ يوماً أو ١٠٠ يوم، لكل حلقة أو للمسجد كله.
+• تحدي الأربعين يوماً: «من تاريخ» يبدأ الفترة من يوم تختاره، مع «اليوم ١٢ من ٤٠».
 • روزنامة لكل طالب بالهجري (أم القرى، مع تعديل ±١ يوم) أو الميلادي، مع النسبة وأطول مواظبة.
 • غياب عادل: لا يُحسب يوم لم يُفتح فيه التحضير، ولا يوم قبل تسجيل الطالب.
 • تقارير Excel حقيقية من اليمين لليسار.
@@ -88,7 +89,7 @@ Scan QR cards at the mosque door. Honor boards & WhatsApp reports. Offline.
 Fajr Men (رجال الفجر) is a free, open-source app that helps mosque supervisors record attendance in dawn (Fajr) prayer programmes for boys and young men. The interface is in Arabic.
 
 ■ At the door: scan, done
-• Each student has a printed QR card.
+• Each student has a printed QR card with the mosque's logo; its back opens the mosque page with the mosque's links.
 • Point the camera at the card: green, a beep and a vibration mean recorded. No tapping between students.
 • Yellow means already recorded today, so nobody is counted twice.
 • Torch for dim light, and manual entry for a forgotten card.
@@ -99,7 +100,8 @@ Fajr Men (رجال الفجر) is a free, open-source app that helps mosque supe
 • A clear photo album that survives WhatsApp compression, or a single PDF for printing.
 
 ■ Honor boards and reports
-• "Participants" and "most attending", weekly or monthly, per class or for the whole mosque.
+• "Participants" and "most attending" for a week, a month, 40 days or 100 days, per class or for the whole mosque.
+• A 40-day challenge: pick a start date and the board counts "day 12 of 40".
 • A calendar per student in Hijri (Umm al-Qura, ±1 day) or Gregorian, with the rate and the longest streak.
 • Fair absences: days with no session never count, nor days before a student joined.
 • Real right-to-left Excel reports.

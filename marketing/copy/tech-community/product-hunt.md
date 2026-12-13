@@ -50,7 +50,7 @@ Fajr Men turns that into a QR card per student:
 • At the door: point the phone, the card is recorded with a green flash and a beep. No tapping between students.
 • After the prayer: the daily report is ready as clear images with the mosque's logo, to share in the class
   WhatsApp group. Absent students are counted, never named.
-• Weekly and monthly honor boards ("participants" and "most attending"), Hijri or Gregorian.
+• Honor boards ("participants" and "most attending") for a week, a Hijri or Gregorian month, or 40 / 100 days, optionally from a start date (a 40-day Fajr challenge with "day 12 of 40").
 • Fair absence counting: only days when a session was opened, only after a student joined.
 • Printable A4 card sheets, Excel import and real RTL Excel reports.
 • A parent scans their child's card once in the parent portal and sees this month's attendance (for mosques using sync).
@@ -75,7 +75,7 @@ All screenshots from demo data. No faces.
 |---|---|---|
 | 1 | Hero: phone with the scan screen and the green "recorded" moment, title in English and Arabic | Scan a card at the door, hands-free. |
 | 2 | Shot 2: today's report, next to the WhatsApp share dialog | The daily report, ready for the class WhatsApp group. |
-| 3 | Shot 3: "most attending" honor board, dark theme | Weekly and monthly honor boards, as shareable images. |
+| 3 | Shot 3: "most attending" honor board, dark theme | Honor boards for a week, a month or a 40-day challenge, as shareable images. |
 | 4 | Shot 6: A4 sheet of QR badges, front and back | Print 10 standard badges per A4 sheet, with the mosque's name and logo. |
 | 5 | Shot 10: the parent portal on a phone (demo name) | Parents scan their child's card once in the parent portal to follow attendance. |
 | 6 | Diagram: phone → lock → Worker mailbox → lock → phone; "no accounts · no ads · data on your phone" | Offline-first. Optional sync is end-to-end encrypted. |

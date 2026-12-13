@@ -41,8 +41,10 @@ calendars are full (the demo data is built relative to the app's today). `--cloc
 
 `scan` (a real scan, see below), `today`, `honor-participants`, `honor-top`, `student` (Hijri calendar), `cards`,
 `share` (the «مشاركة» dialog of today's report), `import` (preview of a generated demo xlsx), `cards-sheets` (the A4
-front and back; with a fake sync group, so from 1.9 the back has the chosen mosque QR and «تابع حضور ابنك: بوابة
-الأهل»), `portal` and `parent` («بوابة الأهل», 1.9+: the home with two saved children, and one child's page; the
+front and back; with a fake sync group, so from 1.10 the back's one QR is the mosque page, carrying the mosque secret
+from 1.11), `honor-40` («الأكثر حضوراً» on «٤٠ يوماً» from a start date 11 days back: «اليوم ١٢ من ٤٠», 1.11+),
+`mosque-page` («صفحة المسجد», mosque/, as the card back opens it; from 1.11 with the demo mosque logo, answered inside
+the browser as the supervisors' phones publish it), `portal` and `parent` («بوابة الأهل», 1.9+: the home with two saved children, and one child's page; the
 snapshots are built and encrypted by the app's own `js/core/parent.js` from the card text and answered from inside the
 browser), `settings-portal` (Settings → «المزامنة» → «بوابة الأهل»), `desktop-honor`.
 
@@ -55,6 +57,11 @@ the served checkout's local dev sync server (`tests/server/dev-server.mjs`) on a
 default run.
 
 The scan view is always dark in the app, so `scan-light.png` = `scan-dark.png`.
+
+Every seeded session (shots and videos) saves a made-up mosque logo (`lib/demo-mosque.mjs`: a green disc with a white
+mosque), so the cards show a mosque logo beside the photo and on the back, as a real mosque's would. The card back's
+QR is answered with the public site's address (`lib/portal.mjs` patches `appSite()` of `js/views/cards.js`), so a QR
+in a guide's picture opens the real mosque page.
 
 ### How the scans are made
 
@@ -119,7 +126,8 @@ How it works:
   and are skipped. A row that needs a screen the served version lacks (e.g. 1.8 «أدوات» on 1.7) makes the video
   skip with the reason.
 - A row whose actions take longer than its time span is cut at the end of the span (logged with `!`).
-- **Coverage.** Driven now (rendered from 1.8.1; 01, 05 and 09 from 1.9.0): 01 (overview; its parent scene is the
+- **Coverage.** Driven now (06 and 10 rendered from 1.8.1; 01, 03, 04, 05, 07 and 09 from 1.11.0, with the demo mosque logo, the
+  1.10.7 card front, the one-QR card back, «٤٠ يوماً» in 07 and the portal's «نعم، هذا ابني» in 09): 01 (overview; its parent scene is the
   child's page in the portal), 03 (zero to first Fajr: the 1.7 «تجهيز البرنامج» flow; the print dialog and
   real-footage rows are text cards), 04 (Excel import), 05 (printing, with «أدوات», the 1.9 card back and «طباعة
   الجديدة»; the print dialog and cutting rows are text cards), 06 (scan at the door), 07 (today report and honor
