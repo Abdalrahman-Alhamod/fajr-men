@@ -50,6 +50,13 @@ export function addDays(ymd, n) { return fromMs(toMs(ymd) + n * DAY); }
  */
 export function daysRange(end, n) { return { start: addDays(end, -(n - 1)), end }; }
 /**
+ * The `n` days starting on `start`, inclusive (a 40 / 100-day challenge from a set date; the end may be in the future).
+ * @param {import('../types.js').Ymd} start
+ * @param {number} n
+ * @returns {import('../types.js').DateRange}
+ */
+export function daysFrom(start, n) { return { start, end: addDays(start, n - 1) }; }
+/**
  * Comparator for Ymd strings.
  * @param {import('../types.js').Ymd} a
  * @param {import('../types.js').Ymd} b

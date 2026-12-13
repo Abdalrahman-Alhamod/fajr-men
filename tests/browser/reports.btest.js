@@ -197,6 +197,39 @@ test('reports view: modes, halaqa-free rows, header sort toggles, كل المد�
   });
 });
 
+test('reports view: the 40 days from a start picked here or on the honor board; clearing returns to the last 40', async () => {
+  await withDb(async () => {
+    const today = todayYmd();
+    const key = 'fajr.periodStart.d40';
+    localStorage.removeItem(key);
+    try {
+      const a = await repo.createStudent({ name: 'بلال', registeredOn: addDays(today, -90) });
+      await repo.markPresent(a.id, addDays(today, -50), 'manual');
+      const title = (root) => root.querySelector('.report-period .period-title').textContent;
+      let root = document.createElement('div');
+      await renderReports(root, {});
+      root.querySelector('[data-mode="d40"]').click();
+      assertEqual(title(root), 'آخر ٤٠ يوماً');
+      // picked on another view (the same device): the reports open on that window
+      localStorage.setItem(key, addDays(today, -55));
+      root = document.createElement('div');
+      await renderReports(root, {});
+      root.querySelector('[data-mode="d40"]').click();
+      assert(title(root).startsWith('٤٠ يوماً من '), title(root));
+      assert(!root.querySelector('.report-period .period-sub').textContent.includes('اليوم'), 'today is after the window');
+      const row = [...root.querySelectorAll('.report-row')].find((r) => r.textContent.includes('بلال'));
+      assertEqual(row.querySelector('.is-present').textContent, '١', 'the day 50 days ago is inside');
+      const input = root.querySelector('.report-period [data-period-start]');
+      assertEqual(input.value, addDays(today, -55));
+      input.value = '';
+      input.dispatchEvent(new Event('change'));
+      assertEqual(title(root), 'آخر ٤٠ يوماً');
+      assertEqual(localStorage.getItem(key), null);
+      assertEqual([...root.querySelectorAll('.report-row')].find((r) => r.textContent.includes('بلال')).querySelector('.is-present').textContent, '٠');
+    } finally { localStorage.removeItem(key); }
+  });
+});
+
 test('reports view: a new Hijri offset resets the remembered month to the month containing today', async () => {
   await withDb(async () => {
     const { monthOf } = await import('../../js/core/dates.js');

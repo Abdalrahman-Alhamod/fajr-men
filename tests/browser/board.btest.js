@@ -242,3 +242,50 @@ test('honor view: a new Hijri offset resets the remembered period to the month c
     await repo.saveSettings({ hijriOffset: 0 });
   });
 });
+
+// A 40-day start picked in the reports (the same device key) opens the honor board on that window; it survives the
+// reset of a new day / Hijri offset; clearing it returns to the last 40 days.
+test('honor view: the 40 days from a start picked in the reports; kept over the period reset; cleared → the last 40', async () => {
+  const key = 'fajr.periodStart.d40';
+  localStorage.removeItem(key);
+  await withDb(async () => {
+    try {
+      await seedSmall();
+      const { render } = await import('../../js/views/honor.js');
+      const { calendarParts } = await import('../../js/ui/period-picker.js');
+      const { toArabicDigits } = await import('../../js/core/format.js');
+      const title = (root) => root.querySelector('.period-title').textContent;
+      const sub = (root) => root.querySelector('.period-sub').textContent;
+      const expected = (ymd, offset) => {
+        const p = calendarParts(ymd, 'hijri', offset);
+        return `٤٠ يوماً من ${toArabicDigits(p.d)} ${p.month} ${toArabicDigits(p.y)}${p.suffix}`;
+      };
+      await repo.saveSettings({ primaryCalendar: 'hijri', hijriOffset: 0 });
+      let root = document.createElement('div');
+      await render(root, { tab: 'participants' });
+      root.querySelector('[data-kind="d40"]').click();
+      assertEqual(title(root), 'آخر ٤٠ يوماً');
+      const start = addDays(todayYmd(), -10);
+      localStorage.setItem(key, start); // picked in the reports
+      root = document.createElement('div');
+      await render(root, {});
+      assertEqual(title(root), expected(start, 0));
+      assert(sub(root).endsWith(' · اليوم ١١ من ٤٠'), sub(root));
+      assertEqual(root.querySelector('[data-period-start]').value, start);
+      // the period reset (here a new Hijri offset, as on a new day) keeps the picked window
+      await repo.saveSettings({ hijriOffset: 1 });
+      root = document.createElement('div');
+      await render(root, {});
+      assertEqual(title(root), expected(start, 1));
+      assertEqual(root.querySelector('[data-period-start]').value, start);
+      // cleared (in the reports): the last 40 days again
+      localStorage.removeItem(key);
+      root = document.createElement('div');
+      await render(root, {});
+      assertEqual(title(root), 'آخر ٤٠ يوماً');
+      assertEqual(root.querySelector('[data-period-start]').value, '');
+      root.querySelector('[data-kind="month"]').click(); // leave the module on a month for later tests
+      await repo.saveSettings({ hijriOffset: 0 });
+    } finally { localStorage.removeItem(key); }
+  });
+});

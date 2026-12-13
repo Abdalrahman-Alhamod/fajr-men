@@ -56,8 +56,10 @@ export function socialEntries(links, countryCode = '') {
  * @param {unknown} name settings.mosqueName
  * @param {unknown} links settings.socialLinks
  * @param {string} [countryCode] settings.countryCode
+ * @param {{secret?: string, server?: string}} [logo] with sync, where the page finds the mosque logo
+ *   (core/mosque-logo.js mosqueLinkOf of the sync state); without it, no `k` line and the page shows the app icon
  * @returns {string}
  */
-export function mosquePageHref(site, name, links, countryCode = '') {
-  return mosquePageUrl(site, encodeMosquePage(typeof name === 'string' ? name : '', socialEntries(links, countryCode)));
+export function mosquePageHref(site, name, links, countryCode = '', logo = {}) {
+  return mosquePageUrl(site, encodeMosquePage(typeof name === 'string' ? name : '', socialEntries(links, countryCode), logo));
 }

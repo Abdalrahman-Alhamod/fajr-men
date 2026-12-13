@@ -3232,7 +3232,7 @@ async function startDevSync() {
     sv.listen(0, '127.0.0.1', () => { const { port: p } = sv.address(); sv.close(() => resolve(p)); });
   });
   const proc = spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), '..', 'server', 'dev-server.mjs'), String(port)], {
-    stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, POW_BITS: process.env.POW_BITS || '8' },
+    stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, POW_BITS: process.env.POW_BITS || '8', PARENT_GET_PER_MINUTE: process.env.PARENT_GET_PER_MINUTE || '1000' }, // the portal phases read far more than a parent would
   });
   const ready = await new Promise((resolve) => {
     let out = '';
@@ -3536,7 +3536,9 @@ async function phaseParent() {
       list.push({ id: 'ZZ23CD', name: 'طالب لم تُنشر صفحته' });
       const site = new URL('.', location.href).href;
       const mosque = (await r.getSettings()).mosqueName;
-      list.push({ id: 'BACK', name: mosque, text: so.mosquePageHref(site, mosque, ${JSON.stringify(BACK_LINKS)}, '966') });
+      // since 1.11 the printed back carries the group's mosque secret (the logo): the same helper the app uses
+      const logo = await (await import('/js/core/mosque-logo.js')).mosqueLinkOf(await r.getSyncState());
+      list.push({ id: 'BACK', name: mosque, text: so.mosquePageHref(site, mosque, ${JSON.stringify(BACK_LINKS)}, '966', logo) });
       list.push({ id: 'BACK0', name: mosque, text: so.mosquePageHref(site, mosque, null) });
       const out = [];
       for (const s of list) {
@@ -3598,10 +3600,9 @@ async function phaseParent() {
       check(`parent settings ${conf.name}: «إغلاق» closes the QR dialog`, await A.waitFor(`!document.querySelector('.modal-overlay')`, 3000));
     }
 
-    // ---- the card back: the mosque brand, the mosque page's one QR, the portal line with the short link ----
+    // ---- the card back: the mosque brand, the mosque page's one QR (with the mosque secret), the contact bar ----
     const cdir = join(dir, 'cards');
     mkdirSync(cdir, { recursive: true });
-    const SHORT = `${base}parent`.replace(/^https?:\/\//, '');
     await A.evaluate(saveSettingsJs({ socialLinks: BACK_LINKS, countryCode: '966', cardBack: true, cardBackMosque: true, cardLayout: 'std-p' }));
     const LINK = kids[3].text;
     // Settings → «الصور والبطاقات»: the switch «رمز صفحة المسجد على ظهر البطاقة» and «فتح الصفحة»
@@ -3630,12 +3631,12 @@ async function phaseParent() {
         const fronts = document.querySelectorAll('#view .card-sheet:not(.is-back) .qr-card').length;
         return { n: all.length, fronts, oneQr: all.every((c) => c.querySelectorAll('.back-qr svg').length === 1),
           label: all.every((c) => c.querySelector('.back-label')?.textContent === 'صفحة المسجد'),
-          line: all.every((c) => c.querySelector('.back-portal-line')?.textContent === 'تابع حضور ابنك: بوابة الأهل'),
-          url: all[0]?.querySelector('.back-portal-url')?.textContent, ids: all.filter((c) => c.dataset.id).length,
+          line: !all.some((c) => c.querySelector('.back-portal-line')), ids: all.filter((c) => c.dataset.id).length,
           parentOption: !!document.querySelector('[data-card-parent]'),
           hint: document.querySelector('[data-card-back]')?.closest('label')?.textContent || '' }; })()`);
-      check(`parent cards ${conf.name}: one shared back behind every card: one QR («صفحة المسجد»), «تابع حضور ابنك: بوابة الأهل» and the short link; no parent QR option`,
-        v.n === v.fronts && v.n > 0 && v.oneQr && v.label && v.line && v.url === SHORT && !v.ids && !v.parentOption && v.hint.includes('سطر بوابة الأهل'), JSON.stringify(v));
+      // the 1.5 back since 1.10.4: one QR «صفحة المسجد» (the portal is reached from that page), no portal line
+      check(`parent cards ${conf.name}: one shared back behind every card: one QR («صفحة المسجد»), no portal line; no parent QR option`,
+        v.n === v.fronts && v.n > 0 && v.oneQr && v.label && v.line && !v.ids && !v.parentOption && v.hint.includes('صفحة المسجد'), JSON.stringify(v));
       await A.screenshot(join(cdir, `${conf.name}-cards-options.png`));
       await auditOf(A, `parent cards ${conf.name} options`);
       await A.evaluate(`document.querySelector('#view .is-back-frame').scrollIntoView({ block: 'start' }), scrollBy(0, -80), true`);

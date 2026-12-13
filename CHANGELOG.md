@@ -9,6 +9,20 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.11.0] — 2026-12-13
+
+### Added
+- **A start date for the 40 / 100 days:** «من تاريخ» on the honor board and the reports picks the first day of a
+  challenge (the window may run past today; «اليوم k من ٤٠» while it runs). Remembered on the device for both screens;
+  clearing it returns to the last 40 / 100 days.
+- **The mosque logo on «صفحة المسجد»** for mosques with sync: the card-back QR carries a key derived from the group's
+  data key, the supervisors' devices publish the logo encrypted in the existing parent-snapshot slot, and the page shows
+  it on a plate (the app icon until it loads, or when anything fails). Cards printed from 1.11 carry it.
+
+### Changed
+- The card back picks its compact step when a dense QR would print under 0.25 mm per module (the same 1.5 design).
+- The parent publisher sends the mosque item in its own request; snapshot format 3.
+
 ## [1.10.8] — 2026-12-13
 
 ### Added

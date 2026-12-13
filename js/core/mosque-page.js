@@ -9,6 +9,12 @@
 //   (chat.whatsapp.com/<code>), `t` a Telegram name (t.me/<name>), `f` the Facebook path (facebook.com/<path>),
 //   `p` the international phone digits (wa.me/<digits>). Uppercase `W`, `T`, `F` store any other address of that kind
 //   without its `https://`.
+// - After the links, for a group with sync (the mosque logo): `k<secret>`, the mosque secret (22 base64url characters,
+//   core/mosque-logo.js mosqueSecret: HKDF of the group's data key), from which the page finds the mosque logo the
+//   supervisors' devices publish (GET /v1/parent/<pid>, encrypted); and `s<server>`, the group's sync server without
+//   its `https://`, only when it is not the default one. A page without them shows the app icon, as before. Older
+//   pages skip both codes (unknown); a malformed value is dropped (k: exactly 22 base64url characters; s: a safe
+//   https address).
 // - Text is packed one byte per character for ASCII and the Arabic block U+0600–U+067F (0x80 + offset); any other
 //   character is 0x1B followed by its UTF-8 bytes.
 
@@ -84,6 +90,16 @@ function cleanName(name) {
     .slice(0, MAX_NAME_CHARS).join('');
 }
 
+/** The mosque secret of a `k` line: exactly 22 base64url characters (16 bytes). */
+const SECRET_RE = /^[A-Za-z0-9_-]{22}$/;
+
+/** A sync server for an `s` line: a safe https address with no query or hash, without a trailing slash; else null.
+ * @param {unknown} url */
+function safeServer(url) {
+  const u = typeof url === 'string' ? safeUrl(url.replace(/\/+$/, '')) : null;
+  return u && /^https:\/\//i.test(u) && !/[?#]/.test(u) ? u : null;
+}
+
 /** An address a page may link to: http(s), a host, no spaces or control characters. @param {string} url */
 function safeUrl(url) {
   // eslint-disable-next-line no-control-regex
@@ -99,9 +115,11 @@ function safeUrl(url) {
  * @param {string} name the mosque name ('' when unset)
  * @param {{key: string, url: string}[]} entries socialEntries(settings.socialLinks, settings.countryCode): absolute
  *   URLs, phone already international (a local number without a country code is not in it)
+ * @param {{secret?: string, server?: string}} [logo] the mosque secret (core/mosque-logo.js mosqueLinkOf) and, only
+ *   when it is not the default one, the group's sync server; an invalid value (or an http server) is left out
  * @returns {string}
  */
-export function encodeMosquePage(name, entries) {
+export function encodeMosquePage(name, entries, logo = {}) {
   const bytes = [VERSION, ...packText(cleanName(name))];
   for (const key of SOCIAL_KEYS) {
     const e = (entries || []).find((x) => x && x.key === key);
@@ -114,14 +132,22 @@ export function encodeMosquePage(name, entries) {
     else line = LINK_CODES[key].toUpperCase() + url.replace(/^https:\/\//i, '');
     bytes.push(NL, ...packText(line));
   }
+  const secret = logo && typeof logo.secret === 'string' && SECRET_RE.test(logo.secret) ? logo.secret : '';
+  if (secret) {
+    bytes.push(NL, ...packText(`k${secret}`));
+    const server = logo.server ? safeServer(logo.server) : null;
+    if (server) bytes.push(NL, ...packText(`s${server.replace(/^https:\/\//i, '')}`));
+  }
   return b64url(bytes);
 }
 
 /**
  * The mosque page data of a fragment (with or without `#`), or null when it is empty or not a mosque page.
- * Unknown link codes (a newer app) are skipped; a link that is not a safe http(s) address is dropped.
+ * Unknown link codes (a newer app) are skipped; a link that is not a safe http(s) address is dropped. `secret` and
+ * `server` (the `k` and `s` lines) are there only when the fragment carries valid ones.
  * @param {string} fragment
- * @returns {{name: string, entries: {key: string, label: string, url: string, caption: string, ltr: boolean}[]}|null}
+ * @returns {{name: string, entries: {key: string, label: string, url: string, caption: string, ltr: boolean}[],
+ *   secret?: string, server?: string}|null}
  */
 export function decodeMosquePage(fragment) {
   const bytes = unb64url(String(fragment ?? '').replace(/^#/, '').trim());
@@ -134,10 +160,14 @@ export function decodeMosquePage(fragment) {
   const nameText = unpackText(lines[0] || new Uint8Array(0));
   if (nameText === null) return null;
   const found = {};
+  let secret = '';
+  let server = '';
   for (const raw of lines.slice(1)) {
     const text = unpackText(raw);
     if (!text || text.length < 2) continue;
     const code = text[0];
+    if (code === 'k') { if (!secret && SECRET_RE.test(text.slice(1))) secret = text.slice(1); continue; }
+    if (code === 's') { if (!server) server = safeServer(`https://${text.slice(1)}`) || ''; continue; }
     const key = KEY_OF[code.toLowerCase()];
     if (!key || found[key]) continue;
     const value = text.slice(1);
@@ -146,7 +176,12 @@ export function decodeMosquePage(fragment) {
     else if (key !== 'phone') url = safeUrl(/^https?:\/\//i.test(value) ? value : `https://${value}`);
     if (url) found[key] = linkEntry(key, url);
   }
-  return { name: cleanName(nameText), entries: SOCIAL_KEYS.filter((k) => found[k]).map((k) => found[k]) };
+  const out = { name: cleanName(nameText), entries: SOCIAL_KEYS.filter((k) => found[k]).map((k) => found[k]) };
+  if (secret) {
+    out.secret = secret;
+    if (server) out.server = server;
+  }
+  return out;
 }
 
 /**

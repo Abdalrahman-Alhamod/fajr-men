@@ -23,18 +23,26 @@
 // The child's photo (since 1.10) goes in as a small thumbnail (photoThumb: 96 px, WebP or JPEG). The hash stands for
 // the photo by its version (photoAt and size), not by the thumbnail's bytes, so only the changed students' photos are
 // ever drawn, and every supervisor's device gets the same tag for the same photo.
+// The mosque item (the mosque logo on «صفحة المسجد», core/mosque-logo.js): in the same run, in its own PUT after the
+// children's chunks (a failure of one never holds back the other), the mosque's `{v: 1, logo: <data:image/ URL or ''>,
+// at}` goes under the pid of the group's mosque secret, encrypted with its key, hashed and tagged like a child's
+// snapshot (only when its hash changed; a removed logo uploads `logo: ''`). Its hash sits in `hashes` with the
+// children's, is stored only once its own PUT succeeded, and is never forgotten as a gone student's; it never counts in
+// `refused`, nor in the run's `uploaded` / `changed` (those are the children's): `mosque: true` says it was sent.
 // It never throws to its caller (sync.js fires it and forgets), and never logs (keys and names stay private).
 
 import * as repo from './repo.js';
 import * as api from './sync-api.js';
 import { buildSnapshot, makeSnapshotContext, cardParentIds, encryptSnapshot, snapshotHash, snapshotTag, isSnapshotPhoto } from '../core/parent.js';
 import { todayYmd } from '../core/dates.js';
+import { mosqueSecret, mosqueIds } from '../core/mosque-logo.js';
 
 /** Least time between two publisher runs on one device. */
 export const PUBLISH_EVERY = 30 * 60_000;
-/** What the snapshots carry (2: the child's photo, since 1.10). A device whose last run made an older format publishes
- * at once instead of waiting out PUBLISH_EVERY, so an update reaches the parents right away. */
-export const SNAPSHOT_FORMAT = 2;
+/** What the snapshots carry (2: the child's photo, since 1.10; 3: the mosque item with the mosque logo). A device whose
+ * last run made an older format publishes at once instead of waiting out PUBLISH_EVERY, so an update reaches the
+ * parents right away. */
+export const SNAPSHOT_FORMAT = 3;
 /** A logo blob larger than this never fits the 12 KB snapshot as a data URL: not even read. */
 const LOGO_MAX_BLOB = 9 * 1024;
 /** Students built between two yields to the event loop (with the shared context a snapshot costs well under 1 ms on a
@@ -57,9 +65,9 @@ const thumbCache = new Map();
 /**
  * Publish the changed parent snapshots. A call while one is running shares it.
  * @param {PublishOpts} [opts]
- * @returns {Promise<{uploaded: number, changed: number, skipped?: 'off'|'role'|'soon'|'failed'}>}  'role': a scanner;
- *   `changed`: snapshots that differed from the last upload; `uploaded`: those the server answered for (stored, or
- *   equal to the stored content)
+ * @returns {Promise<{uploaded: number, changed: number, mosque?: boolean, skipped?: 'off'|'role'|'soon'|'failed'}>}
+ *   'role': a scanner; `changed`: children's snapshots that differed from the last upload; `uploaded`: those the
+ *   server answered for (stored, or equal to the stored content); `mosque`: the mosque item was sent this run
  */
 export function publishParents(opts = {}) {
   if (!running) running = publish(opts).catch(() => ({ uploaded: 0, changed: 0, skipped: /** @type {const} */ ('failed') }))
@@ -120,6 +128,9 @@ async function publish(o) {
     live[ids.pid] = old[ids.pid];
     if (old[ids.pid] !== hash) changed.push({ pid: ids.pid, pkey: ids.pkeyBytes, hash, snap, student });
   }
+  // The mosque item: kept in the book like a live student, sent in its own PUT below when its hash changed.
+  const mosque = await mosqueItem(state.dataKey, logo, t);
+  if (mosque) live[mosque.pid] = old[mosque.pid];
   // Only the changed students' photos are drawn; one that cannot be read leaves the initials.
   // The real maker's results are kept in memory for the next runs (a new day changes every snapshot, not the photos).
   const thumb = o.thumb || photoThumb;
@@ -140,11 +151,14 @@ async function publish(o) {
   for (const k of [...cache.keys()]) if (!keep.has(k)) cache.delete(k);
   // Forget the students gone since (their pids would never be asked again).
   book.hashes = Object.fromEntries(Object.entries(live).filter(([, h]) => h !== undefined));
-  for (const pid of refused) if (!Object.hasOwn(live, pid)) refused.delete(pid);
+  // The mosque pid is never in `refused` (see its PUT below).
+  for (const pid of refused) if (!Object.hasOwn(live, pid) || pid === mosque?.pid) refused.delete(pid);
   book.refused = [...refused];
 
   const call = { server: state.server, token: state.token, fetch: o.fetch, setTimeout: o.setTimeout, clearTimeout: o.clearTimeout };
   let uploaded = 0;
+  let mosqueSent = false;
+  let left = false;
   try {
     for (let i = 0; i < changed.length; i += api.MAX_PARENT_ITEMS) {
       const part = changed.slice(i, i + api.MAX_PARENT_ITEMS);
@@ -160,13 +174,39 @@ async function publish(o) {
       }
       book.refused = [...refused];
       uploaded += part.length;
-      if (!(await repo.setParentPublish(book))) break; // the group was left meanwhile
+      if (!(await repo.setParentPublish(book))) { left = true; break; } // the group was left meanwhile
     }
   } catch (_) {
     // Offline, rate limited, group_full, a 422, …: what was not sent keeps its old hash and goes out on a later run.
   }
-  if (uploaded === 0) await repo.setParentPublish(book).catch(() => {}); // the pruned hashes
-  return { uploaded, changed: changed.length };
+  if (mosque && !left && old[mosque.pid] !== mosque.hash) {
+    try {
+      const [data, tag] = await Promise.all([encryptSnapshot(mosque.pkey, mosque.snap), snapshotTag(mosque.pkey, mosque.hash)]);
+      await api.putParent(call, [{ pid: mosque.pid, data, tag }]);
+      // Its hash only after its own PUT succeeded. Never in `refused` (it is no child's page): the secret is public on
+      // every printed back, so another group could claim this pid first; that counts as done (the page then keeps the
+      // app icon), by design, exactly like a child's refused pid.
+      book.hashes[mosque.pid] = mosque.hash;
+      mosqueSent = true;
+      await repo.setParentPublish(book);
+    } catch (_) {
+      // As a children's chunk: its old hash stays and it goes out on a later run.
+    }
+  }
+  if (uploaded === 0 && !mosqueSent) await repo.setParentPublish(book).catch(() => {}); // the pruned hashes
+  return mosqueSent ? { uploaded, changed: changed.length, mosque: true } : { uploaded, changed: changed.length };
+}
+
+/**
+ * The mosque item of a run: `{v: 1, logo, at}` with its pid, key and hash (core/mosque-logo.js); null when the data
+ * key is missing (it never is with sync).
+ * @param {unknown} dataKey the sync state's data key @param {string} logo logoDataUrl(settings.mosqueLogo) @param {number} t
+ */
+async function mosqueItem(dataKey, logo, t) {
+  if (!(dataKey instanceof Uint8Array) || dataKey.length !== 32) return null;
+  const ids = await mosqueIds(await mosqueSecret(dataKey));
+  const snap = { v: 1, logo: typeof logo === 'string' && logo.startsWith('data:image/') ? logo : '', at: t };
+  return { pid: ids.pid, pkey: ids.pkeyBytes, hash: await snapshotHash(snap), snap };
 }
 
 /** The version of a student's photo, for the hash: '' without one. @param {any} s */

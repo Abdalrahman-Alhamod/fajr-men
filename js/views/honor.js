@@ -7,7 +7,7 @@
 import { h, icon, mount, emptyState } from '../ui/dom.js';
 import { onDataChange } from '../ui/shell.js';
 import { avatar } from '../ui/avatar.js';
-import { periodPicker, halaqaFilter, monthTitle, spanLabel, currentPeriod, DAY_LABELS } from '../ui/period-picker.js';
+import { periodPicker, halaqaFilter, monthTitle, spanLabel, currentPeriod, startChanged, DAY_LABELS } from '../ui/period-picker.js';
 import { dayUnit, MOSQUE_PATH, WINDOWS_PATH, ART_BOX } from '../ui/board-canvas.js';
 import { fileSafe } from '../ui/share.js';
 import { openSharePages } from '../ui/share-pages.js';
@@ -71,6 +71,8 @@ export async function render(root, params = {}) {
   if (state.cal !== cal || state.offset !== offset || state.setOn !== today) {
     state.value = null; state.cal = cal; state.offset = offset; state.setOn = today;
   }
+  // A 40 / 100-day start picked, changed or cleared since (here or in the reports): open on that window.
+  if (startChanged(state.kind, state.value, today)) state.value = null;
   if (!state.value) state.value = currentPeriod(state.kind, today, cal, calOffset);
   if (state.halaqa && !listHalaqat(students).includes(state.halaqa)) state.halaqa = null;
 

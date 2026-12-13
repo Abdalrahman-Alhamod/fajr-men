@@ -232,14 +232,15 @@ function chargeDeviceRows(id, rows) {
 const parentHits = new Map();
 
 /** @param {string} ip @param {number} now */
-function parentLimit(ip, now) {
+/** @param {string} ip @param {number} now @param {number} [max] env PARENT_GET_PER_MINUTE (tests raise it) */
+function parentLimit(ip, now, max = PARENT_GET_PER_MINUTE) {
   let h = parentHits.get(ip);
   if (!h || h.until <= now) {
     if (parentHits.size > 10_000) parentHits.clear();
     h = { n: 0, until: now + 60_000 };
     parentHits.set(ip, h);
   }
-  if (++h.n > PARENT_GET_PER_MINUTE) throw new HttpError(429, 'rate_limited', Math.max(1, Math.ceil((h.until - now) / 1000)));
+  if (++h.n > max) throw new HttpError(429, 'rate_limited', Math.max(1, Math.ceil((h.until - now) / 1000)));
 }
 
 // ---- Client capabilities ----
@@ -670,7 +671,7 @@ async function parentPutRoute(req, env, me, now) {
 
 /** GET /v1/parent/:pid: public, rate limited per IP. @param {Request} req @param {any} env @param {string} pid @param {number} now */
 async function parentGetRoute(req, env, pid, now) {
-  parentLimit(clientIp(req), now);
+  parentLimit(clientIp(req), now, num(env.PARENT_GET_PER_MINUTE, PARENT_GET_PER_MINUTE));
   const r = await env.DB.prepare('SELECT data, updated_at FROM parent WHERE pid = ?').bind(pid).first();
   if (!r) return json({ error: 'not_found' }, 404);
   return json({ data: r.data, updatedAt: r.updated_at });

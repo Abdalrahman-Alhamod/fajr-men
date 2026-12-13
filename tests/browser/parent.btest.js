@@ -14,10 +14,11 @@ import { encodeStudentQr } from '../../js/core/qr-payload.js';
 import { newStudentId } from '../../js/core/ids.js';
 import { qrSvg } from '../../js/ui/qr.js';
 import { createPortal, TEXT, loadChildren, loadMosques, parseHash } from '../../js/parent/main.js';
-import { encodeMosquePage, mosquePageUrl } from '../../js/core/mosque-page.js';
+import { encodeMosquePage, decodeMosquePage, mosquePageUrl } from '../../js/core/mosque-page.js';
 import { socialEntries } from '../../js/core/social.js';
 import { PHOTO_MAX_CHARS } from '../../js/core/parent.js';
 import { decodePhoto } from '../../js/parent/camera.js';
+import { mosqueSecret, mosqueIds, mosqueLinkOf } from '../../js/core/mosque-logo.js';
 
 const SERVER = 'https://fake.sync/';
 const names = [];
@@ -93,10 +94,12 @@ test('parent publish: the first run uploads every live student, an unchanged run
 
     const r1 = await publishParents(opts);
     assertEqual([r1.uploaded, r1.changed], [3, 3], 'first run');
-    assertEqual(puts(s.fake).length, 1, 'one PUT');
+    assertEqual(puts(s.fake).length, 2, 'one PUT for the children, one for the mosque item');
     const ids = {};
     for (const st of [a, b, c, gone]) ids[st.id] = await cardParentIds(st.id, st.name);
+    const mq = await mosqueIds(await mosqueSecret(s.dataKey));
     assertEqual(puts(s.fake)[0].pids.sort(), [ids[a.id].pid, ids[b.id].pid, ids[c.id].pid].sort(), 'the live students only');
+    assertEqual(puts(s.fake)[1].pids, [mq.pid], 'then the mosque item alone');
     assert(!s.fake.parent(ids[gone.id].pid), 'a deleted student is not published');
     const row = s.fake.parent(ids[a.id].pid);
     const sent = JSON.parse(s.fake.calls.find((c) => c.path === '/v1/parent').bodyText).items;
@@ -111,15 +114,16 @@ test('parent publish: the first run uploads every live student, an unchanged run
     t += PUBLISH_EVERY;
     const r2 = await publishParents(opts);
     assertEqual([r2.uploaded, r2.changed], [0, 0], 'unchanged run');
-    assertEqual(puts(s.fake).length, 1, 'no request for an unchanged run');
+    assertEqual(puts(s.fake).length, 2, 'no request for an unchanged run');
 
     await repo.markPresent(c.id, day, 'manual');
     t += PUBLISH_EVERY;
     const r3 = await publishParents(opts);
     assertEqual([r3.uploaded, r3.changed], [1, 1], 'after the scan');
-    assertEqual(puts(s.fake)[1].pids, [ids[c.id].pid], 'only the changed student');
+    assertEqual(puts(s.fake)[2].pids, [ids[c.id].pid], 'only the changed student');
+    assertEqual(puts(s.fake).length, 3, 'the mosque item unchanged: not sent');
     const book = await repo.getParentPublish();
-    assertEqual(Object.keys(book.hashes).length, 3, 'one hash per live student');
+    assertEqual(Object.keys(book.hashes).sort(), [ids[a.id].pid, ids[b.id].pid, ids[c.id].pid, mq.pid].sort(), 'one hash per live student, and the mosque');
   } finally { await cleanup(); }
 });
 
@@ -137,7 +141,7 @@ test('parent publish: at most once every 30 minutes', async () => {
       t = t0 + after;
       assertEqual((await publishParents(opts)).skipped, 'soon', `${after} ms later`);
     }
-    assertEqual(puts(s.fake).length, 1, 'nothing sent within 30 minutes');
+    assertEqual(puts(s.fake).length, 2, 'nothing sent within 30 minutes (the first run: children, then the mosque)');
     t = t0 + PUBLISH_EVERY;
     assertEqual((await publishParents(opts)).uploaded, 1, 'the change goes out after 30 minutes');
   } finally { await cleanup(); }
@@ -157,7 +161,7 @@ test('parent publish: chunks of 100; a failed chunk is sent again next time, a r
     const opts = { fetch: s.fake.fetch, now: () => t };
     const r1 = await publishParents(opts);
     assertEqual([r1.uploaded, r1.changed], [100, 103], 'the first chunk went, the second failed');
-    assertEqual(puts(s.fake).map((c) => c.pids.length), [100, 3]);
+    assertEqual(puts(s.fake).map((c) => c.pids.length), [100, 3, 1], 'the failed chunk does not hold back the mosque item');
     s.fake.inject(null);
     t += PUBLISH_EVERY;
     const r2 = await publishParents(opts);
@@ -216,7 +220,7 @@ test('parent publish: every role but a scanner publishes; off without sync; leav
     const sc = await publishParents({ fetch: s.fake.fetch, now: () => Date.now() + PUBLISH_EVERY });
     assertEqual([sc.uploaded, sc.skipped], [0, 'role'], 'a scanner');
     assertEqual(r.uploaded, 3, 'the main publishes');
-    assertEqual(puts(s.fake).length, 1, 'the scanner sent nothing');
+    assertEqual(puts(s.fake).length, 2, 'the scanner sent nothing (the main: children, then the mosque)');
     for (const role of ['member', undefined]) {
       // A member, and a device stored before roles (no role at all): both supervisors' devices.
       await repo.setSyncState(null);
@@ -240,19 +244,19 @@ test('parent publish: two supervisors with the same data cost one write; a chang
     const t = noonToday();
     const { c, day } = await threeStudents(t);
     assertEqual((await publishParents({ fetch: s.fake.fetch, now: () => t })).uploaded, 3, 'the first supervisor');
-    assertEqual(s.fake.parentWrites(), 3);
+    assertEqual(s.fake.parentWrites(), 4, 'three children and the mosque');
     // The second supervisor: the same group key and data, its own device and bookkeeping, a later clock.
     const second = s.fake.addDevice(s.group, 'member');
     await repo.setSyncState({ deviceId: second.deviceId, token: second.token, role: 'member' });
     await repo.setParentPublish({ group: s.group, at: 0, hashes: {} }); // its own, empty bookkeeping
     const r2 = await publishParents({ fetch: s.fake.fetch, now: () => t + 60_000 });
     assertEqual([r2.uploaded, r2.changed], [3, 3], 'sent, and counted as done');
-    assertEqual(puts(s.fake).length, 2, 'it did send');
-    assertEqual(s.fake.parentWrites(), 3, 'but nothing was written');
+    assertEqual(puts(s.fake).length, 4, 'it did send (children, then the mosque)');
+    assertEqual(s.fake.parentWrites(), 4, 'but nothing was written');
     await repo.markPresent(c.id, day, 'manual');
     const r3 = await publishParents({ fetch: s.fake.fetch, now: () => t + PUBLISH_EVERY + 60_000 });
     assertEqual([r3.uploaded, r3.changed], [1, 1]);
-    assertEqual(s.fake.parentWrites(), 4, 'one write for the changed child');
+    assertEqual(s.fake.parentWrites(), 5, 'one write for the changed child');
   } finally { await cleanup(); }
 });
 
@@ -294,7 +298,7 @@ test('parent publish: the sync engine fires it after a successful run, without w
     assert(res.ok, 'run ok while the publisher waits');
     release();
     await publishIdle();
-    assertEqual(puts(s.fake).length, 1, 'published after the run');
+    assertEqual(puts(s.fake).length, 2, 'published after the run (children, then the mosque)');
     assertEqual(puts(s.fake)[0].caps, 'roles', 'an authenticated call through sync-api');
   } finally { await cleanup(); }
 });
@@ -320,6 +324,91 @@ test('parent publish: a published child opens in the portal from the card text a
     assert(after !== before, 'a new pid');
     assertEqual((await decryptSnapshot((await cardParentIds(a.id, 'أحمد علي حسن')).pkey, s.fake.parent(after).data)).name, 'أحمد علي حسن');
     assert(!Object.keys((await repo.getParentPublish()).hashes).includes(before), 'the old pid is forgotten');
+  } finally { await cleanup(); }
+});
+
+test('parent publish: the mosque item (the mosque logo) goes once with the children, not again unchanged, again on a new logo, \'\' when removed', async () => {
+  try {
+    const s = await setup();
+    let t = noonToday();
+    await threeStudents(t);
+    const mq = await mosqueIds(await mosqueSecret(s.dataKey));
+    const item = async () => decryptSnapshot(mq.pkey, s.fake.parent(mq.pid).data);
+    const pngBlob = (color) => new Promise((res) => {
+      const c = document.createElement('canvas');
+      c.width = 24; c.height = 24;
+      const g = c.getContext('2d');
+      g.fillStyle = color; g.fillRect(0, 0, 24, 24);
+      c.toBlob(res, 'image/png');
+    });
+    const asUrl = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); });
+    const opts = { fetch: s.fake.fetch, now: () => t };
+
+    // no logo yet: the item says so (logo ''), in the same PUT as the children
+    const r1 = await publishParents(opts);
+    assertEqual([r1.uploaded, r1.changed, r1.mosque], [3, 3, true], 'children counted, the mosque item sent');
+    assertEqual(puts(s.fake).map((c) => c.pids), [puts(s.fake)[0].pids, [mq.pid]], 'its own PUT after the children');
+    assert(!puts(s.fake)[0].pids.includes(mq.pid), 'not with the children');
+    assertEqual(await item(), { v: 1, logo: '', at: t });
+    const sent = JSON.parse(puts(s.fake)[1].bodyText).items.find((i) => i.pid === mq.pid);
+    assertEqual(sent.tag, await snapshotTag(mq.pkeyBytes, await snapshotHash({ v: 1, logo: '', at: 0 })), 'tagged like a child, `at` aside');
+
+    // unchanged: nothing
+    t += PUBLISH_EVERY;
+    const r2 = await publishParents(opts);
+    assertEqual([r2.uploaded, r2.changed, r2.mosque], [0, 0, undefined]);
+    assertEqual(puts(s.fake).length, 2, 'no request');
+
+    // a logo: the mosque item goes (with the children: their snapshots carry the logo too, since 1.6)
+    const red = await pngBlob('#c00');
+    await repo.saveSettings({ mosqueLogo: red });
+    t += PUBLISH_EVERY;
+    const r3 = await publishParents(opts);
+    assertEqual([r3.uploaded, r3.changed, r3.mosque], [3, 3, true]);
+    assertEqual(puts(s.fake).slice(2).map((c) => c.pids.length), [3, 1], 'the children, then the mosque item');
+    assertEqual(puts(s.fake).at(-1).pids, [mq.pid]);
+    const got = await item();
+    assertEqual([got.v, got.logo, got.at], [1, await asUrl(red), t]);
+    assert(got.logo.startsWith('data:image/png;base64,'), 'a data URL');
+
+    // the same logo again: nothing; another logo: sent again
+    t += PUBLISH_EVERY;
+    assertEqual((await publishParents(opts)).mosque, undefined, 'the same logo: nothing');
+    const blue = await pngBlob('#00c');
+    await repo.saveSettings({ mosqueLogo: blue });
+    t += PUBLISH_EVERY;
+    assertEqual((await publishParents(opts)).mosque, true, 'a new logo');
+    assertEqual((await item()).logo, await asUrl(blue));
+
+    // removed: logo ''
+    await repo.saveSettings({ mosqueLogo: null });
+    t += PUBLISH_EVERY;
+    assertEqual((await publishParents(opts)).mosque, true, 'removed');
+    assertEqual((await item()).logo, '');
+
+    // a failure of one PUT never holds back the other: 507 on the mosque item, the children still go (and back)
+    const green = await pngBlob('#0c0');
+    await repo.saveSettings({ mosqueLogo: green });
+    const isMosque = (call) => call.method === 'PUT' && call.path === '/v1/parent' && call.pids?.includes(mq.pid);
+    s.fake.inject((call) => (isMosque(call) ? { status: 507, error: 'group_full' } : undefined));
+    t += PUBLISH_EVERY;
+    const f1 = await publishParents(opts);
+    assertEqual([f1.uploaded, f1.mosque], [3, undefined], 'the children went, the mosque item failed');
+    assertEqual((await item()).logo, '', 'the server keeps the old item');
+    s.fake.inject((call) => (call.method === 'PUT' && call.path === '/v1/parent' && !isMosque(call) ? { status: 507, error: 'group_full' } : undefined));
+    t += PUBLISH_EVERY;
+    const f2 = await publishParents(opts);
+    assertEqual([f2.uploaded, f2.changed, f2.mosque], [0, 0, true], 'its old hash kept: sent again on its own');
+    assertEqual((await item()).logo, await asUrl(green));
+    s.fake.inject(null);
+
+    // the bookkeeping keeps the mosque pid (never forgotten as a gone student), and it is never «refused»
+    const book = await repo.getParentPublish();
+    assert(Object.hasOwn(book.hashes, mq.pid), 'its hash kept');
+    assertEqual(book.refused, []);
+    assertEqual(await refusedCount(), 0);
+    // every device of the group derives the same item: the page's address carries the same secret
+    assertEqual((await mosqueLinkOf(await repo.getSyncState())).secret, await mosqueSecret(s.dataKey));
   } finally { await cleanup(); }
 });
 
@@ -1122,6 +1211,41 @@ test('portal: a scanned card BACK shows the mosque page with every link as a but
     cam.feed(encodeStudentQr(c));
     await until(() => p.root.dataset.screen === 'child' && p.root.querySelector('[data-confirm-card]'), 'the front adds');
     assertEqual(loadChildren(storage).map((x) => x.name), [c.name]);
+  } finally { p.done(); }
+});
+
+test('portal: a card back carrying the mosque secret shows the mosque logo from the default server (or the fragment\'s); none keeps the app icon', async () => {
+  const srv = parentServer();
+  const secret = await mosqueSecret(crypto.getRandomValues(new Uint8Array(32)));
+  const mq = await mosqueIds(secret);
+  const c = document.createElement('canvas');
+  c.width = 16; c.height = 16;
+  c.getContext('2d').fillRect(0, 0, 16, 16);
+  const logo = c.toDataURL('image/png');
+  const data = await encryptSnapshot(mq.pkey, { v: 1, logo, at: 1 });
+  const fetch = async (url) => (String(url).endsWith(`/v1/parent/${mq.pid}`) && String(url).startsWith(DEFAULT_SYNC_SERVER)
+    ? answer(200, { data, updatedAt: 1 }) : srv.fetch(url));
+  const storage = memoryStorage();
+  const p = await portal({ fetch, storage });
+  try {
+    const url = mosquePageUrl('https://abdalrahman-alhamod.github.io/fajr-men/', encodeMosquePage('جامع الرحمن', [], { secret }));
+    assertEqual(await p.portal.addCard(url), 'mosque');
+    await p.portal.settled();
+    assertEqual(p.root.dataset.screen, 'mosque');
+    await until(() => p.root.querySelector('.mq-head')?.dataset.logo === 'mosque', 'the mosque logo');
+    const img = p.root.querySelector('[data-mosque-logo] img');
+    assertEqual([img.getAttribute('src'), img.alt], [logo, 'شعار جامع الرحمن']);
+    assertEqual(p.root.querySelector('[data-feedback]'), null, 'no error');
+    assertEqual(decodeMosquePage(loadMosques(storage)[0].frag).secret, secret, '«مسجدكم» keeps the secret');
+    // the fragment's own server: asked there (the fake has nothing): the app icon stays, quietly
+    p.portal.go({ name: 'add' });
+    await p.portal.settled();
+    const own = mosquePageUrl('https://abdalrahman-alhamod.github.io/fajr-men/', encodeMosquePage('جامع الرحمن', [], { secret, server: 'https://my-sync.example.org' }));
+    assertEqual(await p.portal.addCard(own), 'mosque');
+    await p.portal.settled();
+    await until(() => p.root.querySelector('.mq-head')?.dataset.logo === 'app', 'the app icon kept');
+    assert(srv.asked.includes(`https://my-sync.example.org/v1/parent/${mq.pid}`), 'asked the fragment server');
+    assert(p.root.querySelector('img.mq-logo'), 'the app icon');
   } finally { p.done(); }
 });
 

@@ -69,6 +69,13 @@ test('daysRange: the 40 / 100 days up to a day, inclusive', async () => {
   assert.equal(datesInRange(...Object.values(daysRange('2026-03-10', 100))).length, 100);
 });
 
+test('daysFrom: the 40 / 100 days from a day, inclusive (the end may be in the future)', async () => {
+  const { daysFrom, datesInRange } = await import('../js/core/dates.js');
+  assert.deepEqual(daysFrom('2026-11-01', 40), { start: '2026-11-01', end: '2026-12-10' });
+  assert.deepEqual(daysFrom('2026-12-01', 100), { start: '2026-12-01', end: '2027-03-10' });
+  assert.equal(datesInRange(...Object.values(daysFrom('2026-12-01', 100))).length, 100);
+});
+
 test('Gregorian months: the Levantine names (آذار)', async () => {
   const { GREG_MONTHS } = await import('../js/core/dates.js');
   assert.equal(GREG_MONTHS[2], 'آذار');

@@ -10,7 +10,8 @@ import { closeAllModals } from '../../js/ui/dom.js';
 import { DEFAULT_SYNC_SERVER } from '../../js/core/sync-code.js';
 import { mosquePageHref } from '../../js/core/social.js';
 import { mosquePageFromText } from '../../js/core/mosque-page.js';
-import { qrSvg } from '../../js/ui/qr.js';
+import { qrSvg, qrMatrix } from '../../js/ui/qr.js';
+import { mosqueSecret, mosqueLinkOf } from '../../js/core/mosque-logo.js';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const SOCIAL = { whatsapp: 'chat.whatsapp.com/AbCdEf123', telegram: 'fajr_men', facebook: 'facebook.com/fajr.men', phone: '+966501234567' };
@@ -161,6 +162,40 @@ test('card back: one QR, the mosque page (name and every link in its address), l
     const input = root.querySelector('[data-card-back]');
     assert(input.disabled && !input.checked, 'nothing to print: off');
     assertEqual(root.querySelectorAll('.card-sheet.is-back').length, 0, 'no back sheets');
+  });
+});
+
+test('card back: with sync the mosque page QR carries the mosque secret (`k`, for the mosque logo); without sync it does not', async () => {
+  await withDb(async (root) => {
+    await seed(1);
+    await repo.saveSettings({ socialLinks: SOCIAL, cardBack: true, cardLayout: 'std-p', mosqueName: 'جامع النور', countryCode: '966' });
+    const settings = await repo.getSettings();
+    const site = new URL('.', location.href).href;
+    const pathOf = (url) => /<path d="([^"]+)"/.exec(qrSvg(url, 4))[1];
+    const printed = () => root.querySelector('.card-sheet.is-back .qr-back .back-qr path').getAttribute('d');
+    const dataKey = crypto.getRandomValues(new Uint8Array(32));
+    for (const server of [DEFAULT_SYNC_SERVER, 'https://my-sync.example.org']) {
+      await repo.setSyncState({ server, group: 'g1', deviceId: 'd1', token: 't1', role: 'main', deviceName: 'A', dataKey,
+        lastSeq: 0, lastPushAt: null, lastPullAt: null, lastError: null, sessionPulledAfter: 0 });
+      await view(root);
+      const link = await mosqueLinkOf(await repo.getSyncState());
+      const url = mosquePageHref(site, settings.mosqueName, settings.socialLinks, settings.countryCode, link);
+      assertEqual(printed(), pathOf(url), `${server}: the QR of the page with the secret`);
+      const page = mosquePageFromText(url);
+      assertEqual([page.name, page.entries.length, page.secret], ['جامع النور', 4, await mosqueSecret(dataKey)]);
+      assertEqual(page.server, server === DEFAULT_SYNC_SERVER ? undefined : server, 'the server only when not the default');
+      // std-p keeps the roomiest step of the back (the header) and the QR size backLayout gives for its module count
+      const B = backLayout('std-p', { count: 1, punch: true, phone: true, modules: qrMatrix(url).size });
+      assertEqual(B, backLayout('std-p', { count: 1, punch: true, phone: true }), 'std-p: the module count changes nothing');
+      assert(root.querySelector('.card-sheet.is-back .back-head'), 'the header kept');
+      const printedQr = parseFloat(root.querySelector('.card-sheet.is-back .back-qr').style.inlineSize);
+      assert(Math.abs(printedQr - B.qr) < 0.01, `the QR box ${printedQr} mm`);
+    }
+    await repo.setSyncState(null);
+    await view(root);
+    const plain = mosquePageHref(site, settings.mosqueName, settings.socialLinks, settings.countryCode);
+    assertEqual(printed(), pathOf(plain), 'no sync: the page without a secret, as before');
+    assertEqual(mosquePageFromText(plain).secret, undefined);
   });
 });
 

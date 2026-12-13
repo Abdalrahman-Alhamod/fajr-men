@@ -1,5 +1,5 @@
-/* «صفحة المسجد» (mosque/, js/mosque/): the mosque name and the app logo, then the mosque's links as large buttons.
-   Also shown inside the parent portal when a parent scans a card back. Builds on css/app.css tokens (.card). */
+/* «صفحة المسجد» (mosque/, js/mosque/): the mosque name and the app logo (or the mosque logo), then the mosque's links
+   as large buttons. Also shown inside the parent portal when a parent scans a card back. Builds on css/app.css tokens (.card). */
 
 .mq-page {
   max-inline-size: 560px; margin-inline: auto; min-block-size: 100dvh;
@@ -30,6 +30,14 @@
   inline-size: 68px; block-size: 68px; border-radius: 20px; margin-block-end: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, .35), 0 0 0 3px rgba(255, 248, 234, .18);
 }
+/* The mosque logo (once loaded, in the app icon's place): on a white plate like the portal's, so a transparent or dark
+   logo stays visible on the dawn sky in both themes. */
+.mq-logo-plate {
+  display: grid; place-items: center; inline-size: 68px; block-size: 68px; border-radius: 20px; margin-block-end: 8px;
+  background: #FFFFFF; overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35), 0 0 0 3px rgba(255, 248, 234, .18);
+}
+.mq-logo-img { inline-size: 100%; block-size: 100%; object-fit: contain; padding: 5px; box-sizing: border-box; }
 .mq-name {
   margin: 0; font-size: 1.75rem; line-height: 1.3; overflow-wrap: anywhere; outline: none; color: #FFFFFF;
   text-shadow: 0 2px 12px rgba(0, 0, 0, .35);

@@ -31,7 +31,7 @@
      .toast                from dom.toast(): .toast-success/-warn/-error/-info
      .modal                from dom.modal()/confirmDialog(): .modal-overlay .modal-title .modal-body .modal-actions
      .avatar               from avatar.js
-     .period               from period-picker.js: .period-nav(.period-label{.period-title,.period-sub}) + .period-toggle
+     .period               from period-picker.js: .period-nav(.period-label{.period-title,.period-sub}) + .period-start + .period-toggle
      .notice               inline callout (.notice-warn); .field-warn = small warning line under a field
      .meter                thin progress bar: <span class="meter"><span style="inline-size:60%"></span></span>
      .scan-*               scan view (stage, frame, banner .is-added/-new/-already/-error, recent)
@@ -636,6 +636,10 @@ textarea.input { min-height: 96px; resize: vertical; }
 .period-sub { font-size: .8125rem; color: var(--c-muted); }
 .period-nav .btn-icon { flex: none; border-radius: 50%; }
 .period-nav .btn-icon:disabled { opacity: .3; }
+/* «من تاريخ»: the start date of a 40 / 100-day period (a challenge from a set day) */
+.period-start { display: flex; align-items: center; gap: 8px; flex: 1 1 100%; min-width: 0; }
+.period-start-label { flex: none; font-size: .875rem; font-weight: 600; color: var(--c-muted); }
+.period-start-input { flex: 1; min-width: 0; inline-size: auto; }
 .halaqa-filter { width: auto; min-width: 140px; max-width: 100%; }
 
 /* .notice — inline callout (.notice-warn) */
@@ -1084,6 +1088,10 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
   .honor-controls { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
   .honor-controls .period { margin: 0; flex-wrap: nowrap; }
   .honor-controls .period-nav { flex-basis: auto; }
+  /* 40 / 100 days: the nav on its own row, then «من تاريخ», the toggle and the halaqa filter */
+  .honor-controls .period:has(> .period-start:not([hidden])) { flex-wrap: wrap; }
+  .honor-controls .period:has(> .period-start:not([hidden])) > .period-nav { flex-basis: 100%; }
+  .honor-controls .period-start { flex: 0 1 auto; }
   .honor-controls .halaqa-filter { inline-size: 13rem; flex: none; }
   .honor-controls .share-actions { grid-template-columns: none; gap: 8px; }
 }

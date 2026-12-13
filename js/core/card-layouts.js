@@ -653,6 +653,8 @@ export function badgeBrandBox(value, opts = {}) {
 const BACK_TEXT_MM = 5; // the label under the QR («صفحة المسجد»)
 /** Smallest QR on a back (mm, quiet zone included). */
 export const BACK_MIN_QR_MM = 15;
+/** Smallest printed module of the back QR a phone reads well (mm); the QR box holds modules + 8 (the quiet zone). */
+export const BACK_MIN_MODULE_MM = 0.25;
 const BACK_TITLE_MM = 4.5; // «تواصلوا معنا» with its margins
 // From the roomiest back to the most compact: header height, title shown, phone bar height.
 // No «تواصلوا معنا» title since 1.10.6: the room goes to the QR.
@@ -678,12 +680,15 @@ export function backGrid(n, w, h, maxQr) {
  * the brand header, the title «تواصلوا معنا», the grid of `count` QR codes (since 1.10.4 one: the mosque page, up to
  * 40 mm) and the phone bar (`phone`). The QR stays at least 15 mm: the title goes first, then the header and bar get
  * smaller; as a last resort on the smallest cards the header goes too.
+ * With `modules` (the QR's module count without the quiet zone, js/ui/qr.js qrMatrix(url).size) the QR must also give
+ * BACK_MIN_MODULE_MM per module: the same steps in the same order, the first one big enough wins; when none is, the
+ * one with the largest QR (never refused). Without it, only the 15 mm rule (as before).
  * @param {string} value layout value
- * @param {{count?: number, punch?: boolean, phone?: boolean}} [opts]
+ * @param {{count?: number, punch?: boolean, phone?: boolean, modules?: number}} [opts]
  * @returns {{band: Box|null, hole: Box|null, head: Box|null, title: Box|null, grid: Box|null, bar: Box|null,
  *   cols: number, qr: number, count: number}}
  */
-export function backLayout(value, { count = 1, punch = true, phone = false } = {}) {
+export function backLayout(value, { count = 1, punch = true, phone = false, modules = 0 } = {}) {
   const L = layoutOf(value);
   const W = L.cardW, H = L.cardH, p = L.safeMm;
   const top = punch ? BADGE_BAND_MM + 0.8 : p;
@@ -696,15 +701,22 @@ export function backLayout(value, { count = 1, punch = true, phone = false } = {
     const g = n ? backGrid(n, grid.w, grid.h, n === 1 ? 48 : 32) : { cols: 1, qr: 0 };
     return { head: headBox, title: n ? titleBox : null, grid, bar: barBox, cols: g.cols, qr: g.qr, count: n };
   };
+  const LAST = { head: 0, title: false, bar: 6 }; // the last resort: no header
+  const need = Math.max(BACK_MIN_QR_MM, modules > 0 ? BACK_MIN_MODULE_MM * (modules + 8) : 0);
   let r = null;
   if (count < 1) r = build(0, BACK_STEPS[0]);
   for (let n = count; n >= 1 && !r; n--) {
     for (const step of n === count ? BACK_STEPS : BACK_STEPS.slice(-1)) {
       const c = build(n, step);
-      if (c.qr >= BACK_MIN_QR_MM - 1e-9) { r = c; break; }
+      if (c.qr >= need - 1e-9) { r = c; break; }
     }
   }
-  r ||= build(1, { head: 0, title: false, bar: 6 });
+  if (!r && modules > 0) {
+    // A dense QR no step gives enough room: the no-header step when it does, else the largest QR of all the steps.
+    const all = [...BACK_STEPS, LAST].map((step) => build(1, step));
+    r = all.find((c) => c.qr >= need - 1e-9) || all.reduce((a, b) => (b.qr > a.qr + 1e-9 ? b : a));
+  }
+  r ||= build(1, LAST);
   const hole = { x: W / 2 - 6.5, y: 2.4, w: 13, h: 3.2 }; // the front's punch-hole guide (badgeBoxes)
   return { band: punch ? { x: 0, y: 0, w: W, h: BADGE_BAND_MM } : null, hole: punch ? hole : null, ...r };
 }

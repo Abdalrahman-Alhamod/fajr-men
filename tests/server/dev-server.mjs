@@ -22,6 +22,7 @@ const env = {
   POW_BITS: process.env.POW_BITS || '12',
   RATE_CREATE_PER_DAY: process.env.RATE_CREATE_PER_DAY,
   RATE_JOIN_PER_HOUR: process.env.RATE_JOIN_PER_HOUR,
+  PARENT_GET_PER_MINUTE: process.env.PARENT_GET_PER_MINUTE,
 };
 
 const server = createServer(async (req, res) => {

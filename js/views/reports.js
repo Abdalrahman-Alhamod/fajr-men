@@ -5,7 +5,7 @@
 
 import { h, icon, mount, emptyState, toast } from '../ui/dom.js';
 import { onDataChange } from '../ui/shell.js';
-import { periodPicker, halaqaFilter, monthTitle, spanLabel, DAY_LABELS, currentPeriod } from '../ui/period-picker.js';
+import { periodPicker, halaqaFilter, monthTitle, spanLabel, DAY_LABELS, currentPeriod, startChanged } from '../ui/period-picker.js';
 import { exportFullReport, fullReportFile } from '../ui/excel.js';
 import { waButton, shareToWhatsApp } from '../ui/whatsapp-share.js';
 import { ensureSyncedBeforeSend } from '../ui/sync-status.js';
@@ -88,6 +88,8 @@ export async function render(root, _params, embed) {
   }
   if (!state.month) state.month = monthOf(today, cal, calOffset);
   if (!state.week) state.week = weekRange(today);
+  // A 40 / 100-day start picked, changed or cleared since (here or on the honor board): open on that window.
+  for (const k of ['d40', 'd100']) if (startChanged(k, state[k], today)) state[k] = null;
   if (!state.d40) state.d40 = currentPeriod('d40', today);
   if (!state.d100) state.d100 = currentPeriod('d100', today);
   if (state.halaqa && !listHalaqat(students).includes(state.halaqa)) state.halaqa = null;

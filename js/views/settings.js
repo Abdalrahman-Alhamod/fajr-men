@@ -25,6 +25,7 @@ import { APP_VERSION } from '../version.js';
 import { PER_IMAGE } from '../core/pages.js';
 import { perImageControl } from '../ui/share-pages.js';
 import { SOCIAL_KEYS, MAX_SOCIAL_CHARS, cleanSocialLinks, socialEntries, mosquePageHref } from '../core/social.js';
+import { mosqueLinkOf } from '../core/mosque-logo.js';
 import { syncPanel } from './settings-sync.js';
 import { isScanner, onScannerChange, scannerOnlyNotice } from '../ui/sync-gate.js';
 import { isStandalone } from '../ui/pwa.js';
@@ -191,11 +192,14 @@ export async function render(root, params = {}) {
   let scanner = false;
   // Made once: a redraw (a change of role, a renamed halaqa) keeps it, so a join or an invite in progress goes on.
   let syncEl = null;
+  // With sync, the mosque page's address carries the mosque secret (the page then shows the mosque logo).
+  let mosqueLink = {};
 
   async function draw() {
     const [s, students, records, syncState] = await Promise.all([getSettings(), listStudents(), listAttendance(), getSyncState()]);
     settings = s;
     syncRole = syncState?.role ?? null;
+    mosqueLink = await mosqueLinkOf(syncState);
     scanner = isScanner();
     lastBackupNodes = [];
     paintPhoneWarning = () => {};
@@ -563,7 +567,7 @@ export async function render(root, params = {}) {
     };
     // «رمز صفحة المسجد على ظهر البطاقة» (device-local, default on): the card back prints one QR, the mosque page
     // (mosque/), which carries the name and every link above in its address. «فتح الصفحة» shows it as printed.
-    const pageHref = () => mosquePageHref(new URL('.', location.href).href, settings.mosqueName, current(), settings.countryCode);
+    const pageHref = () => mosquePageHref(new URL('.', location.href).href, settings.mosqueName, current(), settings.countryCode, mosqueLink);
     const backHint = h('span', { class: 'field-hint', 'data-back-hint': '' });
     const backToggle = toggleRow({
       label: 'رمز صفحة المسجد على ظهر البطاقة',
