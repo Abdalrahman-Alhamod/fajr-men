@@ -9,6 +9,16 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.11.1] — 2026-12-13
+
+### Changed
+- **The card back is exactly as before 1.11:** its QR carries the mosque name and links only (no `k` / `s` lines) and
+  the back layout is the 1.10.8 one (no module-aware step), so new cards match the ones already printed.
+
+### Removed
+- The mosque logo on «صفحة المسجد» (1.11.0): the page shows the app icon again, and the supervisors' devices no
+  longer publish a mosque item (snapshot format back to 2). The owner kept the printed backs unchanged.
+
 ## [1.11.0] — 2026-12-13
 
 ### Added

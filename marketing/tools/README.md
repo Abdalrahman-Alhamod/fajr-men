@@ -41,10 +41,8 @@ calendars are full (the demo data is built relative to the app's today). `--cloc
 
 `scan` (a real scan, see below), `today`, `honor-participants`, `honor-top`, `student` (Hijri calendar), `cards`,
 `share` (the «مشاركة» dialog of today's report), `import` (preview of a generated demo xlsx), `cards-sheets` (the A4
-front and back; with a fake sync group, so from 1.10 the back's one QR is the mosque page, carrying the mosque secret
-from 1.11), `honor-40` («الأكثر حضوراً» on «٤٠ يوماً» from a start date 11 days back: «اليوم ١٢ من ٤٠», 1.11+),
-`mosque-page` («صفحة المسجد», mosque/, as the card back opens it; from 1.11 with the demo mosque logo, answered inside
-the browser as the supervisors' phones publish it), `portal` and `parent` («بوابة الأهل», 1.9+: the home with two saved children, and one child's page; the
+front and back; with a fake sync group, so from 1.10 the back's one QR is the mosque page), `honor-40` («الأكثر حضوراً» on «٤٠ يوماً» from a start date 11 days back: «اليوم ١٢ من ٤٠», 1.11+),
+`mosque-page` («صفحة المسجد», mosque/, as the card back opens it: the name, the links and the app icon), `portal` and `parent` («بوابة الأهل», 1.9+: the home with two saved children, and one child's page; the
 snapshots are built and encrypted by the app's own `js/core/parent.js` from the card text and answered from inside the
 browser), `settings-portal` (Settings → «المزامنة» → «بوابة الأهل»), `desktop-honor`.
 

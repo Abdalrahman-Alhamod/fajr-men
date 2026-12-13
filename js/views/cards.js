@@ -15,20 +15,19 @@ import { h, icon, emptyState, toast, modal } from '../ui/dom.js';
 import { avatar, photosShown } from '../ui/avatar.js';
 import { onCleanup } from '../ui/shell.js';
 import { halaqaFilter } from '../ui/period-picker.js';
-import { qrSvg, qrMatrix } from '../ui/qr.js';
+import { qrSvg } from '../ui/qr.js';
 import { createImageShare, downloadBlob, shareOrDownload, fileSafe } from '../ui/share.js';
 import { waButton, shareToWhatsApp } from '../ui/whatsapp-share.js';
 import { renderStudentCard, buildCardsZipPart, cardsZipName, cardPngName, ZIP_PART_MAX_CARDS, ZIP_PART_MAX_BYTES } from '../ui/card-export.js';
 import { decodeLogoBitmap } from '../ui/board-canvas.js';
 import { uniqueNames } from '../core/zip.js';
 import { logoUrl, plateClass, APP_NAME } from '../ui/brand.js';
-import { listStudents, getStudent, getSettings, saveSettings, getSyncState } from '../data/repo.js';
+import { listStudents, getStudent, getSettings, saveSettings } from '../data/repo.js';
 import { filterStudents } from '../core/search.js';
 import { encodeStudentQr } from '../core/qr-payload.js';
 import { countLabel, toArabicDigits, toLatinDigits } from '../core/format.js';
 import { newCardStudents, nextPrintedAt, parseIdList, readSelection, tabStore } from '../core/cards-new.js';
 import { mosquePageHref } from '../core/social.js';
-import { mosqueLinkOf } from '../core/mosque-logo.js';
 import { localPhone } from '../core/whatsapp.js';
 import { isScanner, syncLink } from '../ui/sync-gate.js';
 import { PRESETS, PAGE_MM, DEFAULT_LAYOUT, layoutOf, parseCustom, sheetCount, cardSlots, cropMarks, perPage, badgeBoxes, badgeBrandBox,
@@ -332,9 +331,8 @@ export const PHONE_PREFIX = 'للتواصل:';
  * «تواصلوا معنا», the mosque page's QR with its label (`link`: {key: 'mosque', label, url}, or null), and the phone bar
  * with the mosque's number as dialled at home (`phone`, '' for none).
  */
-function backCard({ layout, mosqueName, logoSrc, punch, link, linkSvg, linkModules = 0, phone }) {
-  // `linkModules`: the QR's module count, so a dense address gets a QR large enough to read (backLayout).
-  const B = backLayout(layout, { count: link ? 1 : 0, punch, phone: !!phone, modules: linkModules });
+function backCard({ layout, mosqueName, logoSrc, punch, link, linkSvg, phone }) {
+  const B = backLayout(layout, { count: link ? 1 : 0, punch, phone: !!phone });
   let grid = null;
   if (B.grid && link) {
     grid = at(h('div', { class: 'back-grid' }), B.grid);
@@ -577,8 +575,6 @@ async function exportZip(students, { mosqueName, logo, scope, card = {}, onDone 
 
 export async function render(root, params = {}) {
   const settings = await getSettings(); // not appState: importing app.js would boot the app (tests)
-  // With sync, the mosque page's address carries the mosque secret (its `k` line): the page shows the mosque logo.
-  const mosqueLink = await mosqueLinkOf(await getSyncState().catch(() => null));
   const mosqueName = settings.mosqueName || '';
   const logo = settings.mosqueLogo instanceof Blob ? settings.mosqueLogo : null;
   const logoSrc = await logoUrl(logo);
@@ -603,13 +599,12 @@ export async function render(root, params = {}) {
   const photo = (settings.photoDisplay?.cards ?? photosShown('cards')) !== false;
   const cardOpts = () => ({ showHalaqa: state.showHalaqa, punch: state.punch, photo });
   const hasPhoto = (s) => s.photo instanceof Blob;
-  // The back: the QR of the mosque page (Settings → «رمز صفحة المسجد على ظهر البطاقة», on by default: the name, every
-  // link and, with sync, the mosque secret that finds the mosque logo travel in its address).
+  // The back: the QR of the mosque page (Settings → «رمز صفحة المسجد على ظهر البطاقة», on by default: the name and
+  // every link travel in its address; the same content as before 1.11, so the back prints exactly as it did).
   const backQrLink = settings.cardBackMosque !== false
-    ? { key: 'mosque', label: MOSQUE_PAGE_LABEL, url: mosquePageHref(appSite(), settings.mosqueName, settings.socialLinks, settings.countryCode, mosqueLink) }
+    ? { key: 'mosque', label: MOSQUE_PAGE_LABEL, url: mosquePageHref(appSite(), settings.mosqueName, settings.socialLinks, settings.countryCode) }
     : null;
   const backLinkSvg = backQrLink ? qrSvg(backQrLink.url, 4) : '';
-  const backLinkModules = backQrLink ? qrMatrix(backQrLink.url).size : 0;
   // The mosque's contact number, printed as people dial it (no country code), at the bottom of the back.
   const backPhone = localPhone(settings.socialLinks?.phone || '', settings.countryCode);
   // Since 1.10.3 the back has no portal line: parents reach the portal from the mosque page («افتح بوابة الأهل»).
@@ -1035,7 +1030,7 @@ export async function render(root, params = {}) {
       sheets.style.setProperty('--frame-ratio', `${L.cardW + 2 * SINGLE_PAD_MM} / ${L.cardH + 2 * SINGLE_PAD_MM}`);
     }
     // the back is the same for every card: built once, cloned into each slot
-    const back = backs ? backCard({ layout: state.layout, mosqueName, logoSrc, punch: state.punch, link: backQrLink, linkSvg: backLinkSvg, linkModules: backLinkModules, phone: backPhone }) : null;
+    const back = backs ? backCard({ layout: state.layout, mosqueName, logoSrc, punch: state.punch, link: backQrLink, linkSvg: backLinkSvg, phone: backPhone }) : null;
     for (let i = 0; i < n; i += per) {
       const slice = shown.slice(i, i + per);
       const frame = h('div', { class: 'sheet-frame', 'aria-label': `صفحة ${toArabicDigits(i / per + 1)}` },

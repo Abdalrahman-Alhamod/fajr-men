@@ -27,7 +27,7 @@
 //   cards-sheets         the A4 front and back sheets (standard badge); with a (fake) sync group, so from 1.10 the
 //                        back's one QR is the mosque page (with the mosque secret from 1.11), opening the public site
 //   honor-40             «الشرف» → «الأكثر حضوراً» on «٤٠ يوماً» from a start date 11 days ago («اليوم ١٢ من ٤٠», 1.11+)
-//   mosque-page          «صفحة المسجد» (mosque/, 1.10+) as the card back's QR opens it, with the demo mosque's logo
+//   mosque-page          «صفحة المسجد» (mosque/, 1.10+) as the card back's QR opens it
 //                        (1.11+: answered as the supervisors' devices publish it; before, the app icon)
 //   setup                «تجهيز البرنامج»: setup-empty / setup-half / setup-done (1.7+)
 //   scanner              a «ماسح» phone (fake sync state, role scanner): scanner-today, with the 3-tab nav (1.7+)
@@ -360,7 +360,7 @@ async function honor40() {
 }
 
 // ---------------------------------------------------------------- «صفحة المسجد» (1.10) --------------------------
-/** The mosque page as the card back's QR opens it; the mosque logo answered as the supervisors' phones publish it. */
+/** The mosque page as the card back's QR opens it (the mosque name and links, the app icon). */
 async function mosquePage() {
   if (!want('mosque-page')) return;
   const has = await fetch(opt.base + 'mosque/').then((r) => r.ok).catch(() => false);
@@ -368,14 +368,11 @@ async function mosquePage() {
   const b = await session({ prep: (b) => b.evaluate(syncState('main')) });
   try {
     const page = await b.evaluate(MOSQUE_PAGE_JS(opt.base));
-    if (page.pid) b.serve([{ pid: page.pid, body: page.body }]);
     for (const [theme, dark] of THEMES) {
       await b.viewport(PHONE.w, PHONE.h, { dark, scale: PHONE.scale });
       await b.goto('about:blank');
       await b.goto(page.href);
       if (!await b.waitFor(`!!document.querySelector('.mq-head .mq-name') && !document.querySelector('.mq-head[aria-busy="true"]')`, 15000)) throw new Error('the mosque page did not open');
-      const logo = await b.waitFor(`document.querySelector('.mq-head')?.dataset.logo === 'mosque'`, 12000);
-      if (!logo && theme === 'light') skip('mosque-page logo', 'the page shows the app icon (the mosque logo on the page is 1.11+)');
       await b.evaluate('document.fonts.ready.then(() => true)');
       await sleep(600);
       await shot(b, 'mosque-page', theme);

@@ -6,8 +6,7 @@
 // with jsQR, torch, «اختيار صورة للبطاقة»), child `#c=<pid>` (the 1.6 child view, «رجوع», «إزالة»; `#c=<pid>&new` right
 // after a card is added: the child's details first, to confirm with «نعم، هذا ابني» or undo with «ليس ابني»), and the
 // mosque page `#m=<fragment>` (since 1.10: a scanned card BACK, whose QR opens the mosque's page, shows that page here,
-// js/mosque/view.js; the last mosques scanned stay on the home under «مسجدكم»). A card back that carries the mosque
-// secret shows the mosque logo, fetched from the fragment's server or the default one (core/mosque-logo.js).
+// js/mosque/view.js; the last mosques scanned stay on the home under «مسجدكم»).
 // A portal link may carry `#s=<server>` (a self-hosted mosque). It holds for the session that opened it only
 // (sessionStorage): a card is looked up on the session's server, then the default one, then the servers of the children
 // already saved, and the child is saved with the first that has its data (else the session's, else the default). A
@@ -479,8 +478,7 @@ export function createPortal(opts) {
 
   function renderMosque(frag) {
     const data = decodeMosquePage(frag);
-    // The mosque logo (when the card back carries the mosque secret) from the fragment's server or the default one.
-    frame(topBar(), ...(data ? mosqueView(data, { icon: ICON, fetch: f }) : badLinkView(ICON)));
+    frame(topBar(), ...(data ? mosqueView(data, { icon: ICON }) : badLinkView(ICON)));
     root.dataset.state = !data ? 'bad' : data.entries.length ? 'links' : 'info';
     document.title = `${data?.name || MOSQUE_TEXT.page} — ${TEXT.portal}`;
   }
@@ -645,8 +643,8 @@ export function createPortal(opts) {
   async function addCard(text) {
     const page = mosquePageFromText(text);
     if (page) {
-      // Stored re-encoded: the same short form whatever the link's site (the mosque secret and server kept).
-      const frag = encodeMosquePage(page.name, page.entries, page);
+      // Stored re-encoded: the same short form whatever the link's site.
+      const frag = encodeMosquePage(page.name, page.entries);
       rememberMosque(page, frag);
       go({ name: 'mosque', frag }, { replace: true });
       return 'mosque';

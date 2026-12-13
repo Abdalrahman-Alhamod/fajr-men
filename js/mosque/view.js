@@ -1,12 +1,7 @@
 // «صفحة المسجد»: the view shared by the standalone page (mosque/) and the parent portal (a parent who scans a card
 // back sees the same page inside the portal). The mosque name and the app logo, then every link as a large button
 // that opens it directly; without links, the mosque only and one line about «رجال الفجر». No QR codes here.
-// When the address carries the mosque secret (a group with sync), the mosque logo is fetched in the background
-// (core/mosque-logo.js) and takes the app icon's place on a white plate; until then, and on any failure, the app icon
-// stays, quietly.
-// Light on purpose: the pure decoder (core/mosque-page.js), the logo reader (core/mosque-logo.js) and nothing of the app.
-
-import { fetchMosqueLogo } from '../core/mosque-logo.js';
+// Light on purpose: the pure decoder (core/mosque-page.js) and nothing of the app.
 
 /** Texts of the mosque page. */
 export const MOSQUE_TEXT = Object.freeze({
@@ -82,27 +77,22 @@ const SCENE = '<svg class="mq-scene" viewBox="0 0 360 140" preserveAspectRatio="
   + '<path class="mq-door" d="M172 112v-14a8 8 0 0 1 16 0v14z"/></g></svg>';
 
 /**
- * The mosque page content: a dawn header (the app logo, or the mosque logo once it has loaded, the mosque name as
- * `h1`, «صفحة المسجد · رجال الفجر»), the mosque's links as large described buttons (or a short note when it has none),
- * then what the app does at this mosque with, on the standalone page, a button to the parent portal.
- * @param {{name: string, entries: {key: string, label: string, url: string, caption: string}[], secret?: string,
- *   server?: string}} data core/mosque-page decodeMosquePage(…)
- * @param {{icon: string, heading?: 'h1'|'h2', portal?: string, fetch?: typeof fetch, timeout?: number}} opts the app
- *   icon URL; `portal`: the portal's URL (omitted inside the portal itself); `fetch` / `timeout`: for the mosque logo
+ * The mosque page content: a dawn header (the app logo, the mosque name as `h1`, «صفحة المسجد · رجال الفجر»), the
+ * mosque's links as large described buttons (or a short note when it has none), then what the app does at this
+ * mosque with, on the standalone page, a button to the parent portal.
+ * @param {{name: string, entries: {key: string, label: string, url: string, caption: string}[]}} data
+ *   core/mosque-page decodeMosquePage(…)
+ * @param {{icon: string, heading?: 'h1'|'h2', portal?: string}} opts the app icon URL; `portal`: the portal's URL
+ *   (omitted inside the portal itself)
  * @returns {HTMLElement[]}
  */
-export function mosqueView(data, { icon, heading = 'h1', portal, fetch, timeout }) {
+export function mosqueView(data, { icon, heading = 'h1', portal }) {
   const name = data.name || MOSQUE_TEXT.noName;
   const sub = heading === 'h1' ? 'h2' : 'h3';
   const head = el('header', { class: ['card', 'mq-head', 'mq-hero'] });
   head.insertAdjacentHTML('afterbegin', SCENE);
-  const appIcon = el('img', { class: 'mq-logo', src: icon, alt: '', width: 64, height: 64 });
-  if (data.secret) {
-    head.dataset.logo = 'loading';
-    showMosqueLogo(appIcon, data, { fetch, timeout }).then((shown) => { head.dataset.logo = shown ? 'mosque' : 'app'; });
-  }
   head.append(
-    appIcon,
+    el('img', { class: 'mq-logo', src: icon, alt: '', width: 64, height: 64 }),
     el(heading, { class: 'mq-name', tabindex: '-1' }, name),
     el('p', { class: 'mq-sub' }, `${MOSQUE_TEXT.page} · `, el('span', { class: 'brand-name' }, MOSQUE_TEXT.app)));
 
@@ -140,22 +130,6 @@ export function mosqueView(data, { icon, heading = 'h1', portal, fetch, timeout 
       el('li', null, el('span', { class: 'mq-feature-icon' }, svg(ic, 22)), el('span', null, text)))));
   out.push(info);
   return out;
-}
-
-/**
- * Put the mosque logo in place of the app icon `img` once it has been fetched and decoded; any failure keeps the icon.
- * @param {HTMLImageElement} img @param {{name: string, secret?: string, server?: string}} data
- * @param {{fetch?: typeof fetch, timeout?: number}} opts
- * @returns {Promise<boolean>} whether the mosque logo is shown
- */
-async function showMosqueLogo(img, data, opts) {
-  const url = await fetchMosqueLogo(data, opts);
-  if (!url) return false;
-  const logo = el('img', { class: 'mq-logo-img', src: url, alt: data.name ? `شعار ${data.name}` : 'شعار المسجد' });
-  try { await logo.decode(); } catch (_) { return false; } // not an image a browser can draw
-  if (!img.parentNode) return false;
-  img.replaceWith(el('span', { class: 'mq-logo-plate', 'data-mosque-logo': '' }, logo));
-  return true;
 }
 
 /** The friendly message of a link that carries no mosque page. @param {'h1'|'h2'} [heading] */

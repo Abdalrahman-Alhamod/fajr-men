@@ -4,9 +4,6 @@ import {
   encodeMosquePage, decodeMosquePage, mosquePageUrl, mosquePageFromText, LINK_CODES, MAX_NAME_CHARS,
 } from '../js/core/mosque-page.js';
 import { socialEntries, SOCIAL_KEYS, mosquePageHref } from '../js/core/social.js';
-import { mosqueSecret, mosqueIds, mosqueLinkOf, isMosqueSecret, fetchMosqueLogo } from '../js/core/mosque-logo.js';
-import { encryptSnapshot } from '../js/core/parent.js';
-import { DEFAULT_SYNC_SERVER } from '../js/core/sync-code.js';
 
 const LIVE = 'https://abdalrahman-alhamod.github.io/fajr-men/';
 // A realistic full set: a long mosque name and every link kind, as a supervisor types them.
@@ -85,105 +82,4 @@ test('mosquePageFromText: only links to …/mosque/ with a valid fragment', () =
 test('mosquePageHref: the live base when the app runs there, its own base elsewhere', () => {
   assert.ok(mosquePageHref(LIVE, 'م', {}).startsWith(`${LIVE}mosque/#`));
   assert.ok(mosquePageHref('http://192.168.1.5:8080/', 'م', {}).startsWith('http://192.168.1.5:8080/mosque/#'));
-});
-
-// ---------- the mosque logo: the `k` (mosque secret) and `s` (server) lines, core/mosque-logo.js ----------
-
-const KEY_A = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
-const KEY_B = Uint8Array.from({ length: 32 }, (_, i) => 200 - i);
-
-test('mosque page: the mosque secret and a non-default server round-trip; without them the page is as before', async () => {
-  const secret = await mosqueSecret(KEY_A);
-  const entries = socialEntries(FULL, '963');
-  const plain = decodeMosquePage(encodeMosquePage('مسجد', entries));
-  assert.ok(!('secret' in plain) && !('server' in plain), 'an old-format fragment: no secret, no server');
-  const withK = decodeMosquePage(encodeMosquePage('مسجد', entries, { secret }));
-  assert.deepEqual(withK, { ...plain, secret }, 'the same page, plus the secret');
-  const withS = decodeMosquePage(encodeMosquePage('مسجد', entries, { secret, server: 'https://sync.example.org/' }));
-  assert.deepEqual(withS, { ...plain, secret, server: 'https://sync.example.org' });
-  // the address stays short enough for a small QR: the secret adds 24 bytes
-  const url = mosquePageUrl(LIVE, encodeMosquePage('جامع الرحمن الكبير — حي الميدان', entries, { secret }));
-  assert.ok(url.length < 340, `${url.length} chars`);
-  // a server alone (no secret) is not written
-  assert.deepEqual(decodeMosquePage(encodeMosquePage('م', [], { server: 'https://sync.example.org' })), { name: 'م', entries: [] });
-  // through mosquePageHref, as the card back and Settings build it
-  const href = mosquePageHref('https://x.github.io/fajr-men/', 'م', FULL, '963', { secret });
-  assert.equal(mosquePageFromText(href).secret, secret);
-  assert.equal(mosquePageFromText(mosquePageHref('https://x.github.io/fajr-men/', 'م', FULL, '963')).secret, undefined);
-});
-
-test('mosque page: a malformed `k` or `s` line is dropped, the rest of the page kept', () => {
-  const enc = (s) => Buffer.from(s, 'latin1').toString('base64url');
-  const good = 'A'.repeat(21) + 'Q';
-  for (const k of ['', 'short', 'A'.repeat(23), `${'A'.repeat(21)}!`, `${'A'.repeat(21)}=`]) {
-    const d = decodeMosquePage(enc(`\x01X\nk${k}\nt` + 'abcd'));
-    assert.deepEqual([d.name, d.secret, d.entries.map((e) => e.key)], ['X', undefined, ['telegram']], k);
-  }
-  assert.equal(decodeMosquePage(enc(`\x01X\nk${good}`)).secret, good);
-  for (const s of ['localhost', 'a b.org', 'user:pw@sync.org', 'sync.org/?x=1', 'sync.org/#x', 'sync.org/<x>', '']) {
-    const d = decodeMosquePage(enc(`\x01X\nk${good}\ns${s}`));
-    assert.deepEqual([d.secret, d.server], [good, undefined], s);
-  }
-  assert.equal(decodeMosquePage(enc(`\x01X\nk${good}\nssync.example.org/fajr/`)).server, 'https://sync.example.org/fajr');
-  assert.equal(decodeMosquePage(enc('\x01X\nssync.example.org')).server, undefined, 'no server without a secret');
-  // an http server (a development machine) is never written
-  assert.equal(decodeMosquePage(encodeMosquePage('X', [], { secret: good, server: 'http://127.0.0.1:8787' })).server, undefined);
-  assert.equal(decodeMosquePage(encodeMosquePage('X', [], { secret: 'nope' })).secret, undefined, 'an invalid secret is not written');
-});
-
-test('mosque secret: deterministic for a data key, another per key; pid and key from it', async () => {
-  const a1 = await mosqueSecret(KEY_A);
-  assert.equal(a1, await mosqueSecret(new Uint8Array(KEY_A)));
-  assert.ok(isMosqueSecret(a1), a1);
-  const b = await mosqueSecret(KEY_B);
-  assert.notEqual(a1, b);
-  await assert.rejects(mosqueSecret(new Uint8Array(16)));
-  const ids = await mosqueIds(a1);
-  assert.deepEqual(ids, await mosqueIds(a1));
-  assert.match(ids.pid, /^[A-Za-z0-9_-]{22}$/);
-  assert.match(ids.pkey, /^[A-Za-z0-9_-]{22}$/);
-  assert.notEqual(ids.pid, ids.pkey);
-  assert.notEqual(ids.pid, a1);
-  assert.notEqual((await mosqueIds(b)).pid, ids.pid);
-  // the same derivation as written in core/mosque-logo.js: HKDF-SHA256 over the secret's 16 bytes, info 'pid' / 'key'
-  const { webcrypto } = await import('node:crypto');
-  const base = await webcrypto.subtle.importKey('raw', Buffer.from(a1, 'base64url'), 'HKDF', false, ['deriveBits']);
-  const pid = Buffer.from(await webcrypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: Buffer.from('pid') }, base, 128));
-  assert.equal(pid.toString('base64url'), ids.pid);
-});
-
-test('mosqueLinkOf: the secret with sync, the server only when not the default one; {} without sync', async () => {
-  assert.deepEqual(await mosqueLinkOf(null), {});
-  assert.deepEqual(await mosqueLinkOf({ server: DEFAULT_SYNC_SERVER }), {});
-  const secret = await mosqueSecret(KEY_A);
-  assert.deepEqual(await mosqueLinkOf({ dataKey: KEY_A, server: DEFAULT_SYNC_SERVER }), { secret });
-  assert.deepEqual(await mosqueLinkOf({ dataKey: KEY_A, server: `${DEFAULT_SYNC_SERVER}/` }), { secret });
-  assert.deepEqual(await mosqueLinkOf({ dataKey: KEY_A, server: 'https://my.sync.org/' }), { secret, server: 'https://my.sync.org' });
-});
-
-test('fetchMosqueLogo: the decrypted logo; \'\' on 404, 429, bad data, a wrong key, a non-image, a timeout', async () => {
-  const secret = await mosqueSecret(KEY_A);
-  const { pid, pkeyBytes } = await mosqueIds(secret);
-  const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
-  const item = async (o, key = pkeyBytes) => encryptSnapshot(key, o);
-  const answer = (status, body) => async () => new Response(body === undefined ? '' : JSON.stringify(body), { status });
-  let asked = '';
-  const ok = async (url) => { asked = url; return new Response(JSON.stringify({ data: await item({ v: 1, logo: LOGO, at: 1 }), updatedAt: 1 }), { status: 200 }); };
-  assert.equal(await fetchMosqueLogo({ secret }, { fetch: ok }), LOGO);
-  assert.equal(asked, `${DEFAULT_SYNC_SERVER}/v1/parent/${pid}`, 'the default server');
-  assert.equal(await fetchMosqueLogo({ secret, server: 'https://my.sync.org' }, { fetch: ok }), LOGO);
-  assert.equal(asked, `https://my.sync.org/v1/parent/${pid}`, 'the fragment server');
-  assert.equal(await fetchMosqueLogo({}, { fetch: ok }), '', 'no secret: nothing asked');
-  assert.equal(await fetchMosqueLogo({ secret }, { fetch: answer(404, { error: 'not_found' }) }), '');
-  assert.equal(await fetchMosqueLogo({ secret }, { fetch: answer(429, { error: 'rate_limited' }) }), '');
-  assert.equal(await fetchMosqueLogo({ secret }, { fetch: answer(200, { data: 'garbage!' }) }), '');
-  assert.equal(await fetchMosqueLogo({ secret }, { fetch: async () => { throw new TypeError('offline'); } }), '');
-  const other = (await mosqueIds(await mosqueSecret(KEY_B))).pkeyBytes;
-  assert.equal(await fetchMosqueLogo({ secret }, { fetch: answer(200, { data: await item({ v: 1, logo: LOGO }, other) }) }), '', 'another key');
-  for (const logo of ['', 'javascript:alert(1)', 'data:text/html;base64,PGI+', `data:image/png;base64,${'A'.repeat(20000)}`]) {
-    assert.equal(await fetchMosqueLogo({ secret }, { fetch: answer(200, { data: await item({ v: 1, logo }) }) }), '', logo.slice(0, 30));
-  }
-  const t0 = Date.now();
-  assert.equal(await fetchMosqueLogo({ secret }, { fetch: () => new Promise(() => {}), timeout: 50 }), '', 'a timeout');
-  assert.ok(Date.now() - t0 < 1000);
 });

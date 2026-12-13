@@ -2,10 +2,6 @@
 import { test, assert, assertEqual } from './harness.js';
 import { encodeMosquePage } from '../../js/core/mosque-page.js';
 import { socialEntries } from '../../js/core/social.js';
-import { renderMosquePage } from '../../js/mosque/main.js';
-import { mosqueSecret, mosqueIds } from '../../js/core/mosque-logo.js';
-import { encryptSnapshot } from '../../js/core/parent.js';
-import { DEFAULT_SYNC_SERVER } from '../../js/core/sync-code.js';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const FULL = {
@@ -66,9 +62,9 @@ test('mosque page: every link as a large labelled button, opened outside; no QR 
     assert(links.every((a) => a.target === '_blank' && a.rel.includes('noopener') && a.getAttribute('aria-label').startsWith(a.querySelector('.mq-link-label').textContent)), 'labelled, opened outside');
     assertEqual(doc.querySelectorAll('.qr-code, canvas').length, 0, 'no QR images');
     const loaded = frame.contentWindow.performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname);
-    for (const want of ['/js/mosque/main.js', '/js/mosque/view.js', '/js/core/mosque-page.js', '/js/core/social-links.js', '/js/core/mosque-logo.js', '/js/core/sync-crypto.js', '/js/core/sync-code.js']) assert(loaded.includes(want), `loads ${want}`);
+    for (const want of ['/js/mosque/main.js', '/js/mosque/view.js', '/js/core/mosque-page.js', '/js/core/social-links.js']) assert(loaded.includes(want), `loads ${want}`);
     for (const f of loaded.filter((u) => u.endsWith('.js'))) {
-      assert(['/js/mosque/main.js', '/js/mosque/view.js', '/js/core/mosque-page.js', '/js/core/social-links.js', '/js/core/mosque-logo.js', '/js/core/sync-crypto.js', '/js/core/sync-code.js'].includes(f), `must not load ${f}`);
+      assert(['/js/mosque/main.js', '/js/mosque/view.js', '/js/core/mosque-page.js', '/js/core/social-links.js'].includes(f), `must not load ${f}`);
     }
     assertEqual(frame.contentWindow.navigator.serviceWorker?.controller ?? null, null, 'no service worker of its own');
   } finally { frame.remove(); }
@@ -115,121 +111,4 @@ test('mosque page: nothing overflows, no text is cut and every target is 44 px a
     }
   }
   assertEqual(found, [], 'layout');
-});
-
-// ---------- the mosque logo (the `k` line: the mosque secret; core/mosque-logo.js) ----------
-
-/** A small real PNG as a data URL (a logo the browser can draw). */
-function pngLogo(color = '#0a7') {
-  const c = document.createElement('canvas');
-  c.width = 16; c.height = 16;
-  const g = c.getContext('2d');
-  g.fillStyle = color; g.fillRect(2, 2, 12, 12);
-  return c.toDataURL('image/png');
-}
-
-/** A fake GET /v1/parent/<pid>: `answer(pid)` gives [status, body]; every asked URL is kept. */
-function logoServer(answer) {
-  const asked = [];
-  const fetch = async (url) => {
-    asked.push(String(url));
-    const pid = String(url).split('/v1/parent/')[1];
-    const [status, body] = await answer(pid);
-    return new Response(body === undefined ? '' : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-  };
-  return { fetch, asked };
-}
-
-async function waitFor(fn, msg, ms = 3000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < ms) { if (fn()) return; await tick(10); }
-  throw new Error('timed out: ' + msg);
-}
-
-test('mosque page: with the mosque secret the published mosque logo replaces the app icon on a white plate; 404, bad data, offline keep the icon', async () => {
-  const dataKey = crypto.getRandomValues(new Uint8Array(32));
-  const secret = await mosqueSecret(dataKey);
-  const { pid, pkeyBytes } = await mosqueIds(secret);
-  const logo = pngLogo();
-  const frag = encodeMosquePage('جامع الرحمن', socialEntries(FULL), { secret });
-  const root = document.createElement('div');
-  document.body.append(root);
-  try {
-    const srv = logoServer(async (p) => (p === pid ? [200, { data: await encryptSnapshot(pkeyBytes, { v: 1, logo, at: 1 }), updatedAt: 1 }] : [404, { error: 'not_found' }]));
-    let resolveFetch;
-    const slow = { fetch: (url, init) => new Promise((r) => { resolveFetch = () => r(srv.fetch(url, init)); }) };
-    const data = renderMosquePage(root, `#${frag}`, slow);
-    // the page does not wait for the logo: the links and the app icon are there at once
-    assertEqual(data.secret, secret);
-    assertEqual(root.dataset.state, 'links');
-    assertEqual(root.querySelectorAll('a.mq-link').length, 4);
-    assert(root.querySelector('img.mq-logo').getAttribute('src').endsWith('/icons/icon.svg'), 'the app icon meanwhile');
-    assertEqual(root.querySelector('.mq-head').dataset.logo, 'loading');
-    await waitFor(() => resolveFetch, 'the logo asked');
-    resolveFetch();
-    await waitFor(() => root.querySelector('.mq-head').dataset.logo === 'mosque', 'the mosque logo');
-    assertEqual(srv.asked, [`${DEFAULT_SYNC_SERVER}/v1/parent/${pid}`], 'the default server, the mosque pid');
-    const img = root.querySelector('[data-mosque-logo] img.mq-logo-img');
-    assert(img, 'the logo on its plate');
-    assertEqual([img.getAttribute('src'), img.alt], [logo, 'شعار جامع الرحمن']);
-    assertEqual(root.querySelector('img.mq-logo'), null, 'the app icon is gone');
-    assert(root.querySelector('.mq-sub').textContent.includes('صفحة المسجد · رجال الفجر'), 'the page still names the app');
-    // a fragment server is asked instead of the default one
-    const own = encodeMosquePage('جامع الرحمن', [], { secret, server: 'https://my-sync.example.org' });
-    renderMosquePage(root, `#${own}`, { fetch: srv.fetch });
-    await waitFor(() => root.querySelector('.mq-head').dataset.logo === 'mosque', 'the logo from the own server');
-    assertEqual(srv.asked.at(-1), `https://my-sync.example.org/v1/parent/${pid}`);
-
-    // failures: the app icon stays, no message
-    const cases = [
-      ['404', logoServer(async () => [404, { error: 'not_found' }])],
-      ['429', logoServer(async () => [429, { error: 'rate_limited' }])],
-      ['bad data', logoServer(async () => [200, { data: 'not-encrypted-data' }])],
-      ['another key', logoServer(async () => [200, { data: await encryptSnapshot(crypto.getRandomValues(new Uint8Array(16)), { v: 1, logo }) }])],
-      ['removed logo', logoServer(async () => [200, { data: await encryptSnapshot(pkeyBytes, { v: 1, logo: '', at: 2 }) }])],
-      ['not an image', logoServer(async () => [200, { data: await encryptSnapshot(pkeyBytes, { v: 1, logo: 'data:image/png;base64,AAAA', at: 2 }) }])],
-      ['offline', { fetch: async () => { throw new TypeError('Failed to fetch'); }, asked: [] }],
-    ];
-    for (const [what, s] of cases) {
-      renderMosquePage(root, `#${frag}`, { fetch: s.fetch });
-      await waitFor(() => root.querySelector('.mq-head').dataset.logo === 'app', what);
-      assert(root.querySelector('img.mq-logo').getAttribute('src').endsWith('/icons/icon.svg'), `${what}: the app icon`);
-      assertEqual(root.querySelector('[data-mosque-logo]'), null, what);
-      assertEqual(root.dataset.state, 'links', `${what}: the page as before`);
-    }
-    // a timeout keeps the icon too
-    renderMosquePage(root, `#${frag}`, { fetch: () => new Promise(() => {}), timeout: 50 });
-    await waitFor(() => root.querySelector('.mq-head').dataset.logo === 'app', 'a timeout');
-    // no secret (an older card): nothing is asked
-    const none = logoServer(async () => [500, {}]);
-    renderMosquePage(root, `#${encodeMosquePage('جامع الرحمن', [])}`, { fetch: none.fetch });
-    await tick(30);
-    assertEqual(none.asked.length, 0, 'no secret, no request');
-    assertEqual(root.querySelector('.mq-head').dataset.logo, undefined);
-  } finally { root.remove(); }
-});
-
-test('mosque page: the logo plate stays 68 px with a white background in light and dark', async () => {
-  const dataKey = crypto.getRandomValues(new Uint8Array(32));
-  const secret = await mosqueSecret(dataKey);
-  // loaded without the secret (the real page would ask the real server), then drawn with it and a fake server
-  const frame = await frameAt(`/mosque/#${encodeMosquePage('مسجد النور', [])}`, 360);
-  try {
-    await waitIn(frame, (d) => d.getElementById('app').dataset.state === 'info', 'the page');
-    const doc = frame.contentDocument;
-    const { pid, pkeyBytes } = await mosqueIds(secret);
-    const data = await encryptSnapshot(pkeyBytes, { v: 1, logo: pngLogo('#000'), at: 1 });
-    const fetch = async (url) => (String(url).endsWith(pid) ? new Response(JSON.stringify({ data }), { status: 200 }) : new Response('', { status: 404 }));
-    const main = await frame.contentWindow.eval("import('/js/mosque/main.js')");
-    for (const theme of ['light', 'dark']) {
-      doc.documentElement.setAttribute('data-theme', theme);
-      main.renderMosquePage(doc.getElementById('app'), encodeMosquePage('مسجد النور', [], { secret }), { fetch });
-      await waitIn(frame, (d) => d.querySelector('.mq-head').dataset.logo === 'mosque', `${theme}: the logo`);
-      const plate = doc.querySelector('.mq-logo-plate');
-      const r = plate.getBoundingClientRect();
-      assertEqual([Math.round(r.width), Math.round(r.height)], [68, 68], theme);
-      assertEqual(frame.contentWindow.getComputedStyle(plate).backgroundColor, 'rgb(255, 255, 255)', theme);
-      assertEqual(problems(frame), [], theme);
-    }
-  } finally { frame.remove(); }
 });

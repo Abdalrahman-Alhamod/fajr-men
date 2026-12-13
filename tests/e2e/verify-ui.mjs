@@ -3536,9 +3536,7 @@ async function phaseParent() {
       list.push({ id: 'ZZ23CD', name: 'طالب لم تُنشر صفحته' });
       const site = new URL('.', location.href).href;
       const mosque = (await r.getSettings()).mosqueName;
-      // since 1.11 the printed back carries the group's mosque secret (the logo): the same helper the app uses
-      const logo = await (await import('/js/core/mosque-logo.js')).mosqueLinkOf(await r.getSyncState());
-      list.push({ id: 'BACK', name: mosque, text: so.mosquePageHref(site, mosque, ${JSON.stringify(BACK_LINKS)}, '966', logo) });
+      list.push({ id: 'BACK', name: mosque, text: so.mosquePageHref(site, mosque, ${JSON.stringify(BACK_LINKS)}, '966') });
       list.push({ id: 'BACK0', name: mosque, text: so.mosquePageHref(site, mosque, null) });
       const out = [];
       for (const s of list) {
@@ -3600,7 +3598,7 @@ async function phaseParent() {
       check(`parent settings ${conf.name}: «إغلاق» closes the QR dialog`, await A.waitFor(`!document.querySelector('.modal-overlay')`, 3000));
     }
 
-    // ---- the card back: the mosque brand, the mosque page's one QR (with the mosque secret), the contact bar ----
+    // ---- the card back: the mosque brand, the mosque page's one QR, the contact bar ----
     const cdir = join(dir, 'cards');
     mkdirSync(cdir, { recursive: true });
     await A.evaluate(saveSettingsJs({ socialLinks: BACK_LINKS, countryCode: '966', cardBack: true, cardBackMosque: true, cardLayout: 'std-p' }));
