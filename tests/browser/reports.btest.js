@@ -186,6 +186,13 @@ test('reports view: modes, halaqa-free rows, header sort toggles, كل المد�
       assertEqual(names(), ['أحمد', 'بلال'], 'rate desc: 100% first');
       root.querySelector('[data-mode="week"]').click();
       assert(root.querySelector('.report-period [data-step="-1"]'), 'week picker');
+      // the last 40 days: بلال's day 35 days ago counts; the last 100 days too
+      root.querySelector('[data-mode="d40"]').click();
+      assertEqual(root.querySelector('.report-period .period-title').textContent, 'آخر ٤٠ يوماً');
+      const row40 = [...root.querySelectorAll('.report-row')].find((r) => r.textContent.includes('بلال'));
+      assertEqual(row40.querySelector('.is-present').textContent, '١');
+      root.querySelector('[data-mode="d100"]').click();
+      assertEqual(root.querySelector('.report-period .period-title').textContent, 'آخر ١٠٠ يوم');
     } finally { root.remove(); }
   });
 });

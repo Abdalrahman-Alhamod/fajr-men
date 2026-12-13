@@ -1,12 +1,14 @@
-// Shared period controls: week/month picker (prev/next + label + toggle) and the halaqa filter select.
+// Shared period controls: week/month/40/100-day picker (prev/next + label + toggle) and the halaqa filter select.
 
 import { h, icon } from './dom.js';
 import { listHalaqat } from '../core/search.js';
 import {
-  todayYmd, addDays, weekRange, hijriOf, monthOf, monthRange, shiftMonth,
+  todayYmd, addDays, daysRange, weekRange, hijriOf, monthOf, monthRange, shiftMonth,
   HIJRI_MONTHS, GREG_MONTHS,
 } from '../core/dates.js';
 import { toArabicDigits } from '../core/format.js';
+
+export { daysRange };
 
 // monthOf/monthRange must not receive the Hijri offset for Gregorian months.
 const offFor = (cal, offset) => (cal === 'hijri' ? offset || 0 : 0);
@@ -38,7 +40,7 @@ export function monthTitle({ cal, y, m }) {
 }
 
 /**
- * Span of a range in a calendar: "نوفمبر – ديسمبر ٢٠٢٦م", or with days "٢٨ نوفمبر – ٤ ديسمبر ٢٠٢٦م".
+ * Span of a range in a calendar: "تشرين الثاني – كانون الأول ٢٠٢٦م", or with days "٢٨ تشرين الثاني – ٤ كانون الأول ٢٠٢٦م".
  * @param {import('../types.js').DateRange} range
  * @param {'hijri'|'greg'} cal
  * @param {number} [offset]
@@ -55,7 +57,31 @@ export function spanLabel({ start, end }, cal, offset = 0, withDays = false) {
   return `${D(a)}${a.month} ${Y(a)} – ${D(b)}${b.month} ${Y(b)}`;
 }
 
+/** The day-count periods (the 40 and 100 days a student keeps up), by kind. */
+export const DAY_SPANS = { d40: 40, d100: 100 };
+export const DAY_LABELS = { d40: '٤٠ يوماً', d100: '١٠٠ يوم' };
+
+
+/**
+ * The current period of a kind: this week, this month, or the last 40 / 100 days up to today.
+ * @param {'week'|'month'|'d40'|'d100'} kind
+ */
+export function currentPeriod(kind, today, cal, offset = 0) {
+  if (DAY_SPANS[kind]) return daysRange(today, DAY_SPANS[kind]);
+  return kind === 'week' ? weekRange(today) : monthOf(today, cal, offFor(cal, offset));
+}
+
+/** "١٣ كانون الأول ٢٠٢٦م" */
+function dayLabel(ymd, cal, offset) {
+  const p = calendarParts(ymd, cal, offset);
+  return `${toArabicDigits(p.d)} ${p.month} ${toArabicDigits(p.y)}${p.suffix}`;
+}
+
 function normalize(kind, value, cal, offset, today) {
+  if (DAY_SPANS[kind]) {
+    const end = typeof value === 'string' ? value : value?.end || today;
+    return daysRange(end > today ? today : end, DAY_SPANS[kind]);
+  }
   if (kind === 'week') {
     const anchor = typeof value === 'string' ? value : value?.start || today;
     return weekRange(anchor);
@@ -65,16 +91,17 @@ function normalize(kind, value, cal, offset, today) {
 }
 
 function rangeOf(kind, value, offset) {
-  return kind === 'week' ? { start: value.start, end: value.end } : monthRange(value, offFor(value.cal, offset));
+  return kind !== 'month' ? { start: value.start, end: value.end } : monthRange(value, offFor(value.cal, offset));
 }
 
 /**
- * Week/month picker: previous/next, the period in both calendars, and a week/month toggle. `value`: month →
- * {cal, y, m}; week → {start, end} (or any day inside it). Defaults to the current period; the future is
+ * Week/month/40/100-day picker: previous/next, the period in both calendars, and a toggle. `value`: month →
+ * {cal, y, m}; week → {start, end} (or any day inside it); 40 / 100 days ('d40' / 'd100') → {start, end}, the
+ * days up to `end` (today by default). Defaults to the current period; the future is
  * disabled unless allowFuture.
- * @param {{kind?: 'week'|'month', value?: any, cal?: 'hijri'|'greg', offset?: number, today?: string,
+ * @param {{kind?: 'week'|'month'|'d40'|'d100', value?: any, cal?: 'hijri'|'greg', offset?: number, today?: string,
  *   showToggle?: boolean, allowFuture?: boolean,
- *   onChange?: (p: {kind: 'week'|'month', value: any, range: import('../types.js').DateRange, label: string}) => void}} [opts]
+ *   onChange?: (p: {kind: 'week'|'month'|'d40'|'d100', value: any, range: import('../types.js').DateRange, label: string}) => void}} [opts]
  * @returns {HTMLElement}
  */
 export function periodPicker({
@@ -93,7 +120,7 @@ export function periodPicker({
   }, text);
   const toggle = showToggle
     ? h('div', { class: 'segmented period-toggle', role: 'group', 'aria-label': 'نوع الفترة' },
-      toggleBtn('week', 'أسبوع'), toggleBtn('month', 'شهر'))
+      toggleBtn('week', 'أسبوع'), toggleBtn('month', 'شهر'), toggleBtn('d40', DAY_LABELS.d40), toggleBtn('d100', DAY_LABELS.d100))
     : null;
   const el = h('div', { class: 'period' }, h('div', { class: 'period-nav' }, prev, label, next), toggle);
 
@@ -104,6 +131,9 @@ export function periodPicker({
     if (state.kind === 'month') {
       main = monthTitle(state.value);
       second = spanLabel(range, other, offset);
+    } else if (DAY_SPANS[state.kind]) {
+      main = range.end === today ? `آخر ${DAY_LABELS[state.kind]}` : `${DAY_LABELS[state.kind]} حتى ${dayLabel(range.end, cal, offset)}`;
+      second = `${spanLabel(range, cal, offset, true)} · ${spanLabel(range, other, offset, true)}`;
     } else {
       main = spanLabel(range, cal, offset, true);
       second = spanLabel(range, other, offset, true);
@@ -115,9 +145,11 @@ export function periodPicker({
     const { range, main, second } = describe();
     title.textContent = main;
     sub.textContent = second;
-    const unit = state.kind === 'week' ? 'الأسبوع' : 'الشهر';
-    prev.setAttribute('aria-label', `${unit} السابق`); prev.title = `${unit} السابق`;
-    next.setAttribute('aria-label', `${unit} التالي`); next.title = `${unit} التالي`;
+    const days = DAY_SPANS[state.kind];
+    const unit = state.kind === 'week' ? 'الأسبوع' : state.kind === 'month' ? 'الشهر' : '';
+    const [pl, nl] = days ? ['الفترة السابقة', 'الفترة التالية'] : [`${unit} السابق`, `${unit} التالي`];
+    prev.setAttribute('aria-label', pl); prev.title = pl;
+    next.setAttribute('aria-label', nl); next.title = nl;
     next.disabled = !allowFuture && addDays(range.end, 1) > today;
     if (toggle) for (const b of toggle.children) b.setAttribute('aria-pressed', String(b.dataset.kind === state.kind));
     return { range, label: main };
@@ -130,15 +162,19 @@ export function periodPicker({
 
   function step(delta) {
     if (state.kind === 'month') state.value = shiftMonth(state.value, delta);
-    else state.value = weekRange(addDays(state.value.start, 7 * delta));
+    else if (DAY_SPANS[state.kind]) {
+      const n = DAY_SPANS[state.kind];
+      const end = addDays(state.value.end, n * delta);
+      state.value = daysRange(!allowFuture && end > today ? today : end, n);
+    } else state.value = weekRange(addDays(state.value.start, 7 * delta));
     emit();
   }
 
   function setKind(k) {
     if (k === state.kind) return;
     const cur = rangeOf(state.kind, state.value, offset);
-    const anchor = today >= cur.start && today <= cur.end ? today : cur.start;
-    state = { kind: k, value: k === 'week' ? weekRange(anchor) : monthOf(anchor, cal, offFor(cal, offset)) };
+    const anchor = today >= cur.start && today <= cur.end ? today : cur.end; // a past period: its last day
+    state = { kind: k, value: DAY_SPANS[k] ? daysRange(cur.end > today ? today : cur.end, DAY_SPANS[k]) : k === 'week' ? weekRange(anchor) : monthOf(anchor, cal, offFor(cal, offset)) };
     emit();
   }
 

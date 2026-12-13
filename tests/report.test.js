@@ -78,8 +78,8 @@ test('reportTitle: «<mosque> — تقرير حضور الفجر — <period>»,
   assert.equal(reportTitle(null, undefined), 'تقرير حضور الفجر');
 });
 test('summarySheet with a title puts it in its own first row above the headers', () => {
-  const s = summarySheet([C, B, A], recs, R, T, 'جامع النور — تقرير حضور الفجر — نوفمبر');
-  assert.deepEqual(s[0], ['جامع النور — تقرير حضور الفجر — نوفمبر']);
+  const s = summarySheet([C, B, A], recs, R, T, 'جامع النور — تقرير حضور الفجر — تشرين الثاني');
+  assert.deepEqual(s[0], ['جامع النور — تقرير حضور الفجر — تشرين الثاني']);
   assert.equal(s[1][0], 'الرقم');
   assert.deepEqual(s[2], ['A', 'أحمد', '', '', '', '2026-11-01', 3, 1, 75]);
   assert.equal(s.length, 5);

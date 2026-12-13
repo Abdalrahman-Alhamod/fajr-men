@@ -34,9 +34,9 @@ test('shiftMonth wraps years', () => {
 });
 test('formatting', () => {
   assert.equal(formatHijri('2026-12-02', 0), '22 جمادى الآخرة 1448');
-  assert.equal(formatGreg('2026-12-02'), '2 ديسمبر 2026');
-  assert.equal(formatBoth('2026-12-02', 0, 'hijri'), '22 جمادى الآخرة 1448 (2 ديسمبر 2026)');
-  assert.equal(formatBoth('2026-12-02', 0, 'greg'), '2 ديسمبر 2026 (22 جمادى الآخرة 1448)');
+  assert.equal(formatGreg('2026-12-02'), '2 كانون الأول 2026');
+  assert.equal(formatBoth('2026-12-02', 0, 'hijri'), '22 جمادى الآخرة 1448 (2 كانون الأول 2026)');
+  assert.equal(formatBoth('2026-12-02', 0, 'greg'), '2 كانون الأول 2026 (22 جمادى الآخرة 1448)');
   assert.equal(monthLabel({ cal: 'hijri', y: 1448, m: 6 }), 'جمادى الآخرة 1448');
 });
 test('misc helpers', () => {
@@ -59,4 +59,19 @@ test('isValidYmd: real calendar dates only (round trip)', async () => {
   for (const v of ['2026-12-03', '2024-02-29', '2026-01-01', '2026-12-31']) assert.equal(isValidYmd(v), true, v);
   for (const v of ['2026-02-29', '2026-02-30', '2026-13-01', '2026-00-10', '2026-04-31', '2026-12-00', '2026-2-1', '2026-12-03x', '', null, 20261203])
     assert.equal(isValidYmd(v), false, String(v));
+});
+
+test('daysRange: the 40 / 100 days up to a day, inclusive', async () => {
+  const { daysRange, datesInRange } = await import('../js/core/dates.js');
+  assert.deepEqual(daysRange('2026-12-13', 40), { start: '2026-11-04', end: '2026-12-13' });
+  assert.equal(datesInRange(...Object.values(daysRange('2026-12-13', 40))).length, 40);
+  assert.deepEqual(daysRange('2026-03-10', 100), { start: '2025-12-01', end: '2026-03-10' });
+  assert.equal(datesInRange(...Object.values(daysRange('2026-03-10', 100))).length, 100);
+});
+
+test('Gregorian months: the Levantine names (آذار)', async () => {
+  const { GREG_MONTHS } = await import('../js/core/dates.js');
+  assert.equal(GREG_MONTHS[2], 'آذار');
+  assert.equal(GREG_MONTHS.length, 12);
+  assert.equal(formatGreg('2026-03-05'), '5 آذار 2026');
 });

@@ -1827,7 +1827,7 @@ async function phaseSetup() {
 const AR = '٠١٢٣٤٥٦٧٨٩';
 const ar = (v) => String(v).replace(/[0-9]/g, (d) => AR[d]);
 const H_MONTHS = ['محرم', 'صفر', 'ربيع الأول', 'ربيع الآخر', 'جمادى الأولى', 'جمادى الآخرة', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'];
-const G_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const G_MONTHS = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];
 const X_DAY = 86400000;
 const xMs = (ymd) => { const [y, m, d] = ymd.split('-').map(Number); return Date.UTC(y, m - 1, d); };
 const xPlus = (ymd, n) => new Date(xMs(ymd) + n * X_DAY).toISOString().slice(0, 10);
@@ -2235,12 +2235,12 @@ async function matrixPeriods(b, tag0, { exportExcel = true } = {}) {
   const one = Object.keys(counts).sort((x, y) => counts[y] - counts[x])[0] ?? null;
   const filters = [null, ...(one ? [one] : []), ...(model.students.some((s) => !s.halaqa) ? [''] : [])];
   const fl = (h) => (h === null ? 'all' : h === '' ? 'none' : 'one');
-  const ranges = { month: xMonth(today, cal, offset), week: xWeek(today), all: model.allRange() };
+  const ranges = { month: xMonth(today, cal, offset), week: xWeek(today), d40: { start: xPlus(today, -39), end: today }, d100: { start: xPlus(today, -99), end: today }, all: model.allRange() };
   let xl = 0;
   await b.evaluate(CAPTURE_STUB);
   for (const halaqa of filters) {
     // honor
-    for (const kind of ['month', 'week']) {
+    for (const kind of ['month', 'week', 'd40', 'd100']) {
       for (const tab of ['participants', 'top']) {
         const tag = `${tag0} honor[${kind} × ${fl(halaqa)} × ${tab}]`;
         await b.hash('#/students');
@@ -2270,7 +2270,7 @@ async function matrixPeriods(b, tag0, { exportExcel = true } = {}) {
       }
     }
     // reports
-    for (const mode of ['month', 'week', 'all']) {
+    for (const mode of ['month', 'week', 'd40', 'd100', 'all']) {
       const tag = `${tag0} reports[${mode} × ${fl(halaqa)}]`;
       await b.hash('#/students');
       await b.hash('#/reports');

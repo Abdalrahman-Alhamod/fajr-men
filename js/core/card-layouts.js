@@ -310,7 +310,7 @@ function portrait(L, { photo, halaqa }, c) {
     const nameY = top + ph + 0.5;
     // 'A': the logo panel beside the photo (the same height), the mosque name and «رجال الفجر» in a row under
     // both, the student's name under that row
-    const phA = Math.min(MAX_PHOTO_MM, W * lerp(22 / 54, 30 / 70, t));
+    const phA = Math.min(MAX_PHOTO_MM, W * lerp(21 / 54, 30 / 70, t));
     const pboxA = { x: W - p - phA, y: top, w: phA, h: phA };
     const brandRow = { x: p, y: top + phA + 0.6, w: cw, h: lerp(4.6, 5.2, t) };
     const nameYA = brandRow.y + brandRow.h + 0.3;

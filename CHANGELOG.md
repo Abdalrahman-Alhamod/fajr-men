@@ -9,6 +9,17 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.10.8] — 2026-12-13
+
+### Added
+- **40 and 100 days:** the honor board and the reports track the last 40 days and the last 100 days, besides the week
+  and the month («٤٠ يوماً» / «١٠٠ يوم»; the arrows move by the same number of days, never past today).
+
+### Changed
+- Gregorian months use the Levantine names everywhere (كانون الثاني، شباط، آذار … كانون الأول) instead of يناير، مارس ….
+- Card front: the student's name gets 1 mm more height (the photo is 21 mm on the standard badge), so a name never
+  runs into the QR's quiet zone.
+
 ## [1.10.7] — 2026-12-10
 
 ### Changed

@@ -1,11 +1,11 @@
-// Reports: period (شهر / أسبوع / كل المدة) + halaqa filter, a per-student table (حضور، غياب، النسبة) sortable
+// Reports: period (شهر / أسبوع / ٤٠ يوماً / ١٠٠ يوم / كل المدة) + halaqa filter, a per-student table (حضور، غياب، النسبة) sortable
 // by tapping the headers, and the full Excel export (الملخص / الجدول / السجل) for the same selection —
 // downloaded/shared, or sent with «إرسال عبر واتساب» together with a text summary (any chat or group).
 // Records pulled from the other phones (`fajr:data`) redraw the report, and both buttons reload before they build.
 
 import { h, icon, mount, emptyState, toast } from '../ui/dom.js';
 import { onDataChange } from '../ui/shell.js';
-import { periodPicker, halaqaFilter, monthTitle, spanLabel } from '../ui/period-picker.js';
+import { periodPicker, halaqaFilter, monthTitle, spanLabel, DAY_LABELS, currentPeriod } from '../ui/period-picker.js';
 import { exportFullReport, fullReportFile } from '../ui/excel.js';
 import { waButton, shareToWhatsApp } from '../ui/whatsapp-share.js';
 import { ensureSyncedBeforeSend } from '../ui/sync-status.js';
@@ -22,6 +22,8 @@ import { isScanner, syncLink } from '../ui/sync-gate.js';
 const MODES = [
   { id: 'month', label: 'شهر' },
   { id: 'week', label: 'أسبوع' },
+  { id: 'd40', label: DAY_LABELS.d40 },
+  { id: 'd100', label: DAY_LABELS.d100 },
   { id: 'all', label: 'كل المدة' },
 ];
 const COLUMNS = [
@@ -34,7 +36,7 @@ const COLUMNS = [
 const STUDENTS = { one: 'طالب واحد', two: 'طالبان', few: 'طلاب', many: 'طالباً' };
 
 // Session state so coming back from a student page restores the same report.
-const state = { mode: 'month', month: null, week: null, halaqa: null, sort: 'name', dir: 'asc', cal: null, offset: null, setOn: null };
+const state = { mode: 'month', month: null, week: null, d40: null, d100: null, halaqa: null, sort: 'name', dir: 'asc', cal: null, offset: null, setOn: null };
 
 const cmpName = (a, b) => String(a.student.name).localeCompare(String(b.student.name), 'ar');
 
@@ -82,10 +84,12 @@ export async function render(root, _params, embed) {
 
   // A new day, calendar or Hijri offset (it moves every month boundary) resets the period to the current one.
   if (state.cal !== cal || state.offset !== offset || state.setOn !== today) {
-    state.month = null; state.week = null; state.cal = cal; state.offset = offset; state.setOn = today;
+    state.month = null; state.week = null; state.d40 = null; state.d100 = null; state.cal = cal; state.offset = offset; state.setOn = today;
   }
   if (!state.month) state.month = monthOf(today, cal, calOffset);
   if (!state.week) state.week = weekRange(today);
+  if (!state.d40) state.d40 = currentPeriod('d40', today);
+  if (!state.d100) state.d100 = currentPeriod('d100', today);
   if (state.halaqa && !listHalaqat(students).includes(state.halaqa)) state.halaqa = null;
 
   const page = h('section', { class: 'page reports-page' });
@@ -165,6 +169,10 @@ export async function render(root, _params, embed) {
       const range = { start: state.week.start, end: state.week.end };
       return { range, label: spanLabel(range, cal, offset, true) };
     }
+    if (DAY_LABELS[state.mode]) {
+      const v = state[state.mode], range = { start: v.start, end: v.end };
+      return { range, label: `${DAY_LABELS[state.mode]}: ${spanLabel(range, cal, offset, true)}` };
+    }
     return { range: fullRange(students, today), label: 'كل المدة' };
   }
 
@@ -180,8 +188,8 @@ export async function render(root, _params, embed) {
     }
     const kind = state.mode;
     mount(periodHost, periodPicker({
-      kind, value: kind === 'month' ? state.month : state.week, cal, offset, today, showToggle: false,
-      onChange: ({ value }) => { if (kind === 'month') state.month = value; else state.week = value; paint(); },
+      kind, value: state[kind], cal, offset, today, showToggle: false,
+      onChange: ({ value }) => { state[kind] = value; paint(); },
     }));
   }
 

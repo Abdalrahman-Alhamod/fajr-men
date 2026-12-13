@@ -1163,6 +1163,11 @@ section.day-edit { display: grid; gap: 14px; padding: 16px 16px 0; border-color:
 
 /* ---------- view: reports ---------- */
 .report-controls { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+/* five periods (شهر، أسبوع، ٤٠ يوماً، ١٠٠ يوم، كل المدة): two rows on a narrow phone */
+@media (max-width: 479px) {
+  .report-modes { flex-wrap: wrap; }
+  .report-modes > button { flex: 1 1 28%; padding-inline: 8px; }
+}
 .report-period .period { margin-inline: -4px; }
 .report-period .period-nav { min-height: var(--tap); }
 .report-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

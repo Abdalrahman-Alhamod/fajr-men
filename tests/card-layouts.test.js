@@ -251,9 +251,9 @@ test('badges: content stays inside the card, nothing in the lanyard band but the
   }
 });
 
-test('badges: photo ≥ 22 mm wide (the logo beside it, the same height); without photos the QR grows', () => {
-  assert.ok(badgeBoxes('std-p').photo.w >= 22);
-  assert.ok(badgeBoxes('md-p').photo.w >= 21.9);
+test('badges: photo ≥ 20.5 mm wide (the logo beside it, the same height); without photos the QR grows', () => {
+  assert.ok(badgeBoxes('std-p').photo.w >= 21);
+  assert.ok(badgeBoxes('md-p').photo.w >= 20.5);
   assert.ok(badgeBoxes('std-p', { photo: false }).qr.w > badgeBoxes('std-p').qr.w);
   assert.ok(badgeBoxes('md-p', { photo: false }).qr.w > badgeBoxes('md-p').qr.w);
   assert.ok(badgeBoxes('std-p', { photo: false }).name.h > badgeBoxes('std-p').name.h);

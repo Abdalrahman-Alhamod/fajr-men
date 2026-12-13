@@ -1,7 +1,8 @@
 // Pure date utilities. ymd = 'YYYY-MM-DD'. All math in UTC to avoid DST issues.
 
 export const HIJRI_MONTHS = ['محرم', 'صفر', 'ربيع الأول', 'ربيع الآخر', 'جمادى الأولى', 'جمادى الآخرة', 'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'];
-export const GREG_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+// the Levantine names (آذار, not مارس), as the mosques using the app write them
+export const GREG_MONTHS = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];
 
 const hijriFmt = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', {
   timeZone: 'UTC', year: 'numeric', month: 'numeric', day: 'numeric',
@@ -41,6 +42,13 @@ export function todayYmd(now = new Date()) {
  * @returns {import('../types.js').Ymd}
  */
 export function addDays(ymd, n) { return fromMs(toMs(ymd) + n * DAY); }
+/**
+ * The `n` days ending on `end`, inclusive (the 40 / 100 days of attendance).
+ * @param {import('../types.js').Ymd} end
+ * @param {number} n
+ * @returns {import('../types.js').DateRange}
+ */
+export function daysRange(end, n) { return { start: addDays(end, -(n - 1)), end }; }
 /**
  * Comparator for Ymd strings.
  * @param {import('../types.js').Ymd} a
@@ -160,7 +168,7 @@ export function formatHijri(ymd, offset = 0) {
   return `${d} ${HIJRI_MONTHS[m - 1]} ${y}`;
 }
 /**
- * "3 ديسمبر 2026" (Latin digits).
+ * "3 كانون الأول 2026" (Latin digits).
  * @param {import('../types.js').Ymd} ymd
  * @returns {string}
  */
@@ -181,7 +189,7 @@ export function formatBoth(ymd, offset, primary) {
   return primary === 'hijri' ? `${h} (${g})` : `${g} (${h})`;
 }
 /**
- * "جمادى الآخرة 1448" / "ديسمبر 2026".
+ * "جمادى الآخرة 1448" / "كانون الأول 2026".
  * @param {import('../types.js').MonthRef} month
  * @returns {string}
  */

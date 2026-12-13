@@ -56,3 +56,34 @@ test('periodPicker steps months and toggles to week', () => {
   assertEqual(last.kind, 'week');
   assertEqual(last.range.end > last.range.start, true);
 });
+
+test('periodPicker: the last 40 / 100 days up to today, stepped by their length, never past today', () => {
+  const seen = [];
+  const el = periodPicker({ kind: 'month', value: { cal: 'greg', y: 2026, m: 12 }, cal: 'greg', offset: 0, today: '2026-12-13', onChange: (p) => seen.push(p) });
+  el.querySelector('[data-kind="d40"]').click();
+  assertEqual(seen.at(-1).kind, 'd40');
+  assertEqual(seen.at(-1).range, { start: '2026-11-04', end: '2026-12-13' });
+  assertEqual(el.querySelector('.period-title').textContent, 'آخر ٤٠ يوماً');
+  assert(el.querySelector('[data-step="1"]').disabled, 'no future period');
+  el.querySelector('[data-step="-1"]').click();
+  assertEqual(seen.at(-1).range, { start: '2026-09-25', end: '2026-11-03' });
+  assert(el.querySelector('.period-title').textContent.includes('٣ تشرين الثاني'), el.querySelector('.period-title').textContent);
+  el.querySelector('[data-step="1"]').click();
+  assertEqual(seen.at(-1).range.end, '2026-12-13');
+  el.querySelector('[data-kind="d100"]').click();
+  assertEqual(seen.at(-1).range, { start: '2026-09-05', end: '2026-12-13' });
+  assertEqual(el.querySelector('.period-title').textContent, 'آخر ١٠٠ يوم');
+});
+
+test('periodPicker: a past week turned into 40 days ends on that week\'s end; a future end clamps to today', () => {
+  const seen = [];
+  const el = periodPicker({ kind: 'week', value: '2026-10-07', cal: 'greg', offset: 0, today: '2026-12-13', onChange: (p) => seen.push(p) });
+  const weekEnd = seen.length ? seen.at(-1).range.end : null;
+  el.querySelector('[data-kind="d40"]').click();
+  const r = seen.at(-1).range;
+  assert(r.end < '2026-10-15' && r.end >= '2026-10-07', `ends with the week (${r.end}, ${weekEnd})`);
+  el.querySelector('[data-kind="month"]').click();
+  assertEqual(seen.at(-1).value, { cal: 'greg', y: 2026, m: 10 }, 'back to that month');
+  const f = periodPicker({ kind: 'd40', value: { start: '2026-12-01', end: '2027-01-09' }, cal: 'greg', offset: 0, today: '2026-12-13' });
+  assertEqual(f.querySelector('.period-title').textContent, 'آخر ٤٠ يوماً');
+});

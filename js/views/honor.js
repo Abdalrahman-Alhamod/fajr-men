@@ -1,5 +1,5 @@
 // Honor boards: "المشاركون" (everyone with ≥1 Fajr in the period, alphabetical) and "الأكثر حضوراً"
-// (top 10 by days, ties share a rank). Week/month period + halaqa filter; on-screen board styled like the
+// (top 10 by days, ties share a rank). Week/month/40/100-day period + halaqa filter; on-screen board styled like the
 // shared images; «مشاركة» / «إرسال عبر واتساب» send the board as images of at most N students each (or one
 // PDF) with the list as text (any chat or group; ui/share-pages.js). Records pulled from the other phones
 // (`fajr:data`) redraw the board, and «مشاركة» reloads before it builds the images.
@@ -7,7 +7,7 @@
 import { h, icon, mount, emptyState } from '../ui/dom.js';
 import { onDataChange } from '../ui/shell.js';
 import { avatar } from '../ui/avatar.js';
-import { periodPicker, halaqaFilter, monthTitle, spanLabel } from '../ui/period-picker.js';
+import { periodPicker, halaqaFilter, monthTitle, spanLabel, currentPeriod, DAY_LABELS } from '../ui/period-picker.js';
 import { dayUnit, MOSQUE_PATH, WINDOWS_PATH, ART_BOX } from '../ui/board-canvas.js';
 import { fileSafe } from '../ui/share.js';
 import { openSharePages } from '../ui/share-pages.js';
@@ -17,7 +17,7 @@ import { ensureSyncedBeforeSend } from '../ui/sync-status.js';
 import { listStudents, listAttendance, getSettings } from '../data/repo.js';
 import { participants, topAttendees } from '../core/honor.js';
 import { filterStudents, listHalaqat } from '../core/search.js';
-import { todayYmd, monthOf, monthRange, weekRange, formatHijri, formatGreg } from '../core/dates.js';
+import { todayYmd, monthRange, formatHijri, formatGreg } from '../core/dates.js';
 import { toArabicDigits, countLabel, nameInStyle } from '../core/format.js';
 import { honorText } from '../core/whatsapp.js';
 
@@ -71,7 +71,7 @@ export async function render(root, params = {}) {
   if (state.cal !== cal || state.offset !== offset || state.setOn !== today) {
     state.value = null; state.cal = cal; state.offset = offset; state.setOn = today;
   }
-  if (!state.value) state.value = state.kind === 'week' ? weekRange(today) : monthOf(today, cal, calOffset);
+  if (!state.value) state.value = currentPeriod(state.kind, today, cal, calOffset);
   if (state.halaqa && !listHalaqat(students).includes(state.halaqa)) state.halaqa = null;
 
   let shareSpec = null; // the shown board, for the «مشاركة» dialog
@@ -136,7 +136,8 @@ export async function render(root, params = {}) {
       return { range, lines: [monthTitle(state.value), spanLabel(range, other, offset)] };
     }
     const range = { start: state.value.start, end: state.value.end };
-    return { range, lines: [spanLabel(range, cal, offset, true), spanLabel(range, other, offset, true)] };
+    const days = DAY_LABELS[state.kind] ? `${DAY_LABELS[state.kind]}: ` : ''; // «٤٠ يوماً: …»
+    return { range, lines: [days + spanLabel(range, cal, offset, true), spanLabel(range, other, offset, true)] };
   }
 
   function paint() {

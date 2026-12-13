@@ -30,7 +30,7 @@ const entries = (n, { long = false } = {}) => Array.from({ length: n }, (_, i) =
   student: { id: `S${i}`, name: long ? `عبدالرحمن بن عبدالعزيز بن عبدالله ${i + 1}` : `${NAMES[i % NAMES.length]} ${i + 1}`, halaqa: 'حلقة النور' },
   line: '٥:١٢ ص', rank: i + 1, count: 40 - i,
 }));
-const base = { title: 'حضور صلاة الفجر', subtitle: 'يوم الأحد', period: ['١ رجب ١٤٤٨هـ', '١ يناير ٢٠٢٧م'], mosqueName: 'جامع النور', filterLabel: 'جميع الطلاب', summary: 'حضر ١ من ٢', progress: 0.5 };
+const base = { title: 'حضور صلاة الفجر', subtitle: 'يوم الأحد', period: ['١ رجب ١٤٤٨هـ', '١ كانون الثاني ٢٠٢٧م'], mosqueName: 'جامع النور', filterLabel: 'جميع الطلاب', summary: 'حضر ١ من ٢', progress: 0.5 };
 
 async function dims(blob) {
   const b = await createImageBitmap(blob);

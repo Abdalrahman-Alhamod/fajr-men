@@ -155,7 +155,8 @@ function badgeCard(student, { mosqueName, logoSrc, layout, showHalaqa, punch, ph
   const b = badgeBoxes(L.key, opts);
   const code = at(h('div', { class: 'qr-card-code' }), b.qr);
   code.innerHTML = qrSvg(encodeStudentQr(student), 4, { minVersion: L.qrVersion });
-  const nameSize = fitNameSize(student.name, { w: b.name.w - 1, h: b.name.h, max: b.nameMax, min: b.nameMin });
+  // less the room kept under the last line for the dots below it («أبي»: .qr-card-name padding-block-end .22em)
+  const nameSize = fitNameSize(student.name, { w: b.name.w - 1, h: b.name.h - 0.22 * b.nameMin - 0.1, max: b.nameMax, min: b.nameMin });
   const name = h('strong', { class: 'qr-card-name' }, student.name);
   name.style.fontSize = `${nameSize}mm`;
   const brandName = mosqueName || APP_NAME;

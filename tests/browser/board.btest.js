@@ -13,7 +13,7 @@ for (const kind of ['participants', 'top', 'daily']) {
     const entries = students.map((student, i) => ({ student, line: '٠٥:١' + i, rank: i + 1, count: 9 - i }));
     const blob = await renderBoardPng({
       title: 'لوحة الشرف', subtitle: 'المشاركون في صلاة الفجر', mosqueName: 'جامع النور',
-      filterLabel: 'جميع الطلاب', period: ['جمادى الآخرة ١٤٤٨هـ', 'نوفمبر – ديسمبر ٢٠٢٦م'], entries, kind,
+      filterLabel: 'جميع الطلاب', period: ['جمادى الآخرة ١٤٤٨هـ', 'تشرين الثاني – كانون الأول ٢٠٢٦م'], entries, kind,
     });
     assert(blob instanceof Blob, 'not a blob');
     assertEqual(blob.type, 'image/png');
