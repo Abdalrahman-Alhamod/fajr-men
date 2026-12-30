@@ -128,11 +128,16 @@ export const PRESEND_TEXT = Object.freeze({
   syncSend: 'مزامنة الآن ثم الإرسال',
   sendAnyway: 'إرسال على أي حال',
   failed: 'تعذّرت المزامنة — يمكنك الإرسال على أي حال',
+  slow: 'الإنترنت بطيء — المزامنة مستمرة، ويمكنك الإرسال الآن',
   synced: 'تمت المزامنة — اضغط للإرسال',
   send: 'إرسال',
 });
 
-const SEND_REAL = Object.freeze({ syncStatus: sync.syncStatus, needsSyncBeforeSend: sync.needsSyncBeforeSend, syncNow: sync.syncNow });
+/** Longest wait (ms) for «مزامنة الآن ثم الإرسال» before the report may go out anyway: on a weak mosque connection one
+ * request can take up to the sync's 60-second timeout. The sync goes on in the background. */
+export const PRESEND_WAIT = 8_000;
+
+const SEND_REAL = Object.freeze({ syncStatus: sync.syncStatus, needsSyncBeforeSend: sync.needsSyncBeforeSend, syncNow: sync.syncNow, wait: PRESEND_WAIT });
 let sendApi = SEND_REAL;
 
 /**
@@ -194,10 +199,14 @@ async function askBeforeSend({ reload, gesture = false }) {
   const anyBtn = h('button', { type: 'button', class: 'btn btn-ghost', 'data-action': 'send-anyway' }, PRESEND_TEXT.sendAnyway);
   const body = h('div', { class: 'presend', 'data-presend': '' }, text, h('div', { class: 'modal-actions' }, syncBtn, anyBtn));
   let ready = false; // synced, waiting for the tap that shares
-  const v = await modal({
+  let closed = false; // the question was answered or dismissed (its overlay leaves the page 200 ms later)
+  // Answered, dismissed, or «إرسال على أي حال» already on its way: a late sync result says nothing more.
+  const gone = (dialog) => closed || !dialog.isConnected || anyBtn.getAttribute('aria-busy') === 'true';
+  const asked = modal({
     title: PRESEND_TEXT.title,
     body,
-    onOpen(dialog, close) {
+    onOpen(dialog, closeModal) {
+      const close = (v) => { closed = true; closeModal(v); }; // marked at once, before any late sync result runs
       anyBtn.addEventListener('click', async () => {
         if (anyBtn.getAttribute('aria-busy') === 'true') return;
         anyBtn.setAttribute('aria-busy', 'true');
@@ -211,12 +220,34 @@ async function askBeforeSend({ reload, gesture = false }) {
         syncBtn.setAttribute('aria-busy', 'true');
         syncBtn.disabled = anyBtn.disabled = true;
         syncBtn.textContent = SYNC_TEXT.running;
-        let ok = false;
-        try { ok = !!(await sendApi.syncNow({ reason: 'manual' }))?.ok; } catch (_) { ok = false; }
+        // At most PRESEND_WAIT: then «إرسال على أي حال» is offered while the sync goes on; if it ends while the
+        // question is still open, it goes on as if it had been quick.
+        const run = Promise.resolve().then(() => sendApi.syncNow({ reason: 'manual' })).then((r) => !!r?.ok, () => false);
+        let timer = 0;
+        const slow = new Promise((res) => { timer = setTimeout(() => res('slow'), sendApi.wait); });
+        const first = await Promise.race([run, slow]);
+        clearTimeout(timer);
+        if (first === 'slow') {
+          anyBtn.disabled = false; // the sync button stays busy while the sync goes on
+          if (gone(dialog)) return;
+          toast(PRESEND_TEXT.slow, 'warn');
+          anyBtn.focus();
+          const late = await run;
+          if (gone(dialog)) return;
+          if (!late) {
+            syncBtn.removeAttribute('aria-busy');
+            syncBtn.textContent = PRESEND_TEXT.syncSend;
+            syncBtn.disabled = false;
+            toast(PRESEND_TEXT.failed, 'error');
+            anyBtn.focus();
+            return;
+          }
+        }
+        const ok = first === true || first === 'slow'; // a 'slow' run that failed returned above
         if (ok) await fresh();
         syncBtn.removeAttribute('aria-busy');
         syncBtn.disabled = anyBtn.disabled = false;
-        if (!dialog.isConnected) return;
+        if (gone(dialog)) return;
         if (!ok) {
           syncBtn.textContent = PRESEND_TEXT.syncSend;
           toast(PRESEND_TEXT.failed, 'error');
@@ -234,5 +265,7 @@ async function askBeforeSend({ reload, gesture = false }) {
       });
     },
   });
+  asked.then(() => { closed = true; }, () => { closed = true; });
+  const v = await asked;
   return v === true;
 }

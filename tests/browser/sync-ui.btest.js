@@ -939,6 +939,53 @@ test('pre-send: a failed sync says so and leaves «إرسال على أي حال
   });
 });
 
+test('pre-send: a slow sync (weak internet) offers «إرسال على أي حال» after the wait; it goes on, and ends the question if it finishes', async () => {
+  let finish;
+  const syncNow = () => new Promise((res) => { finish = res; });
+  await withSendDb({ send: { syncNow, wait: 60 } }, async (root) => {
+    await renderToday(root);
+    root.querySelector('.share-btn').click();
+    const dlg = await waitFor(presendModal, 'pre-send dialog');
+    const syncBtn = dlg.querySelector('[data-action="sync-send"]');
+    syncBtn.click();
+    await waitFor(() => [...document.querySelectorAll('#toasts .toast-text')].some((t) => t.textContent === 'الإنترنت بطيء — المزامنة مستمرة، ويمكنك الإرسال الآن'), 'slow toast');
+    const any = dlg.querySelector('[data-action="send-anyway"]');
+    assert(!any.disabled, '«إرسال على أي حال» is enabled');
+    assert(syncBtn.disabled, 'the sync button waits for the running sync');
+    assert(presendModal() && !sharePagesModal(), 'still asking');
+    finish({ ok: true });
+    await waitFor(sharePagesModal, 'the late sync goes on to the share dialog');
+  });
+  // «إرسال على أي حال» during the slow sync: the share dialog at once; the sync failing later says nothing more.
+  await withSendDb({ send: { syncNow: () => new Promise((res) => { finish = res; }), wait: 60 } }, async (root) => {
+    await renderToday(root);
+    root.querySelector('.share-btn').click();
+    const dlg = await waitFor(presendModal, 'pre-send dialog');
+    dlg.querySelector('[data-action="sync-send"]').click();
+    const any = await waitFor(() => { const b = dlg.querySelector('[data-action="send-anyway"]'); return !b.disabled && b; }, 'send anyway enabled');
+    any.click();
+    await waitFor(sharePagesModal, 'share dialog without waiting for the sync');
+    for (const t of document.querySelectorAll('#toasts > *')) t.remove(); // earlier tests' toasts
+    finish({ ok: false });
+    await new Promise((r) => setTimeout(r, 50));
+    assert(![...document.querySelectorAll('#toasts .toast-text')].some((t) => t.textContent === 'تعذّرت المزامنة — يمكنك الإرسال على أي حال'), 'no failure toast after the choice');
+  });
+  // The slow sync failing while the question is open: the failure toast, and the sync button is ready again.
+  await withSendDb({ send: { syncNow: () => new Promise((res) => { finish = res; }), wait: 60 } }, async (root) => {
+    await renderToday(root);
+    root.querySelector('.share-btn').click();
+    const dlg = await waitFor(presendModal, 'pre-send dialog');
+    const syncBtn = dlg.querySelector('[data-action="sync-send"]');
+    syncBtn.click();
+    await waitFor(() => !dlg.querySelector('[data-action="send-anyway"]').disabled, 'send anyway enabled');
+    assertEqual(syncBtn.getAttribute('aria-busy'), 'true', 'still busy while the sync goes on');
+    finish({ ok: false });
+    await waitFor(() => [...document.querySelectorAll('#toasts .toast-text')].some((t) => t.textContent === 'تعذّرت المزامنة — يمكنك الإرسال على أي حال'), 'failure toast');
+    assert(!syncBtn.disabled && syncBtn.textContent === 'مزامنة الآن ثم الإرسال' && !syncBtn.hasAttribute('aria-busy'), 'the sync button is ready again');
+    assert(presendModal() && !sharePagesModal(), 'still asking');
+  });
+});
+
 test('pre-send: honor board and the reports WhatsApp button ask too; the report goes out after «إرسال على أي حال»', async () => {
   await withSendDb({}, async (root) => {
     await renderHonor(root);

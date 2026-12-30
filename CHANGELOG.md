@@ -9,6 +9,15 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.11.3] — 2026-12-30
+
+### Fixed
+- **Sending a report could wait over a minute on a weak connection:** «مزامنة الآن ثم الإرسال» awaited the whole sync
+  (each request may take up to the 60-second timeout, after any run already in progress). It now waits at most 8 s,
+  then says the internet is slow and enables «إرسال على أي حال» while the sync goes on; a sync that ends while the
+  question is open goes on to the share dialog as before. (Drawing the images was measured at under 2 s for 120
+  students with photos on a phone-speed CPU.)
+
 ## [1.11.2] — 2026-12-30
 
 ### Fixed
