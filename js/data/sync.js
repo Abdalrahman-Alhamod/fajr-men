@@ -20,7 +20,8 @@
 // (a 429's Retry-After replaces the step's delay). The backoff resets on success and on a manual run. A run where every pulled row was skipped still advances, and
 // reports `unknown` without backoff.
 // After a successful run, with `publish` on (the app), the parent pages are published without waiting
-// (data/parent-publish.js).
+// (data/parent-publish.js): a manual run publishes at once; an automatic one at most every 30 minutes, and a publish
+// that spacing skipped runs when it ends (a timer) or when the app goes to the background, whichever comes first.
 // Triggers (startSync): app start, `online`, back to visible, 20 s after the last local write (the `fajr:outbox`
 // event repo.js dispatches whenever a transaction queues keys; the ones applyRemote causes are ignored) and every
 // 5 min while visible. While a retry is pending, only `online` and manual runs bypass it.
@@ -86,7 +87,7 @@ const defaults = () => ({
 let deps = defaults();
 let started = false;
 let off = []; // listener removers
-let retryTimer = null, debounceTimer = null, periodicTimer = null;
+let retryTimer = null, debounceTimer = null, periodicTimer = null, publishTimer = null;
 let failures = 0;
 let applying = 0;
 let current = null; // the running run
@@ -178,8 +179,8 @@ export function onSyncStatus(fn) {
  * configuration. Tests inject `fetch`, `now`, `visibility`, `online`, `setTimeout`/`clearTimeout`, and may pass
  * `triggers: false` to only configure (no listeners, no start run, no periodic timer; retries are still scheduled).
  * `publish: true` (the app) publishes the parent pages after each successful run (data/parent-publish.js, at most
- * once every 30 minutes, from every device but a «ماسح» scanner); off by default, so engine tests switching devices
- * never race a publisher.
+ * once every 30 minutes but at once after a manual run, from every device but a «ماسح» scanner); off by default, so
+ * engine tests switching devices never race a publisher.
  * @param {{fetch?: typeof fetch, now?: () => number, visibility?: () => string, online?: () => boolean,
  *   setTimeout?: (fn: () => void, ms: number) => any, clearTimeout?: (id: any) => void, triggers?: boolean,
  *   publish?: boolean}} [opts]
@@ -202,6 +203,7 @@ export function startSync(opts = {}) {
   if (!triggers || typeof window === 'undefined') return;
   const on = (target, type, fn) => { target.addEventListener(type, fn); off.push(() => target.removeEventListener(type, fn)); };
   on(window, 'online', () => trigger('online'));
+  on(window, 'pagehide', () => flushPublish());
   on(window, 'fajr:outbox', () => {
     refresh();
     if (applying) return; // a key queued by our own applyRemote: the run pushes it before it ends
@@ -210,7 +212,7 @@ export function startSync(opts = {}) {
   });
   if (typeof document !== 'undefined') {
     on(document, 'visibilitychange', () => {
-      if (deps.visibility() === 'visible') { trigger('visible'); armPeriodic(); } else clearPeriodic();
+      if (deps.visibility() === 'visible') { trigger('visible'); armPeriodic(); } else { clearPeriodic(); flushPublish(); }
     });
   }
   trigger('start');
@@ -223,11 +225,32 @@ export function startSync(opts = {}) {
  */
 export function stopSync() {
   for (const f of off.splice(0)) f();
-  for (const t of [retryTimer, debounceTimer, periodicTimer]) if (t !== null) deps.clearTimeout(t);
-  retryTimer = debounceTimer = periodicTimer = null;
+  for (const t of [retryTimer, debounceTimer, periodicTimer, publishTimer]) if (t !== null) deps.clearTimeout(t);
+  retryTimer = debounceTimer = periodicTimer = publishTimer = null;
   channel?.close();
   channel = null;
   started = false;
+}
+
+// ---------- parent pages ----------
+
+/** Publish the parent pages after a successful run; `force` (a manual run, the app going away) skips the 30-minute
+ * spacing. A run the spacing skipped is scheduled for when it ends. @param {boolean} force */
+function publishAfterRun(force) {
+  if (publishTimer !== null) deps.clearTimeout(publishTimer);
+  publishTimer = null;
+  publishParents({ fetch: deps.fetch, now: deps.now, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout, force })
+    .then((r) => {
+      if (r?.skipped !== 'soon' || !started || publishTimer !== null) return;
+      publishTimer = deps.setTimeout(() => { publishTimer = null; publishAfterRun(false); }, Math.max(0, r.wait || 0) + 1000);
+    })
+    .catch(() => {});
+}
+
+/** The app goes to the background (or closes) with a skipped publish still due: publish it now. */
+function flushPublish() {
+  if (publishTimer === null || !deps.publish) return;
+  publishAfterRun(true);
 }
 
 function clearPeriodic() {
@@ -346,9 +369,7 @@ async function run(reason) {
     setPhase(allSkipped ? 'error' : 'idle', allSkipped ? 'unknown' : null);
     await refresh();
     // Parent pages (data/parent-publish.js): fired and forgotten, so the run and its lock never wait for it.
-    if (res.ok && deps.publish) {
-      publishParents({ fetch: deps.fetch, now: deps.now, setTimeout: deps.setTimeout, clearTimeout: deps.clearTimeout }).catch(() => {});
-    }
+    if (res.ok && deps.publish) publishAfterRun(reason === 'manual');
     return res;
   } catch (e) {
     return fail(e, state, counts);

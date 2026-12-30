@@ -299,6 +299,130 @@ test('parent publish: the sync engine fires it after a successful run, without w
   } finally { await cleanup(); }
 });
 
+test('parent publish: `force` skips the 30-minute spacing; a skipped run says how long to wait', async () => {
+  try {
+    const s = await setup();
+    const t0 = noonToday();
+    const { c, day } = await threeStudents(t0);
+    let t = t0;
+    const opts = { fetch: s.fake.fetch, now: () => t };
+    assertEqual((await publishParents(opts)).uploaded, 3);
+    await repo.markPresent(c.id, day, 'manual');
+    t = t0 + 10 * 60_000;
+    const r = await publishParents(opts);
+    assertEqual([r.skipped, r.wait], ['soon', PUBLISH_EVERY - 10 * 60_000], 'skipped, with the time left');
+    const f = await publishParents({ ...opts, force: true });
+    assertEqual([f.uploaded, f.changed], [1, 1], 'forced: the late scan goes out at once');
+    assertEqual(puts(s.fake).length, 2);
+  } finally { await cleanup(); }
+});
+
+test('parent publish: a run cut short (the app closed meanwhile) does not hold back the next one', async () => {
+  try {
+    const s = await setup();
+    const t0 = noonToday();
+    const { c, day } = await threeStudents(t0);
+    let t = t0;
+    const opts = { fetch: s.fake.fetch, now: () => t };
+    assertEqual((await publishParents(opts)).uploaded, 3);
+    assertEqual((await repo.getParentPublish()).done, true, 'a finished run');
+    // As a run killed after claiming its time: the book says not done.
+    await repo.setParentPublish({ ...(await repo.getParentPublish()), at: t0 + 60_000, done: false });
+    await repo.markPresent(c.id, day, 'manual');
+    t = t0 + 2 * 60_000;
+    assertEqual((await publishParents(opts)).uploaded, 1, 'not held back by the cut-short run');
+    t = t0 + 3 * 60_000;
+    assertEqual((await publishParents(opts)).skipped, 'soon', 'a finished run spaces the next one again');
+  } finally { await cleanup(); }
+});
+
+test('parent publish: a run that throws still waits out the spacing (no rebuild on every sync)', async () => {
+  try {
+    const s = await setup();
+    const t0 = noonToday();
+    const { c } = await threeStudents(t0);
+    await repo.updateStudent(c.id, { photo: new Blob([new Uint8Array(64)], { type: 'image/jpeg' }), photoAt: 1 });
+    let t = t0;
+    const r = await publishParents({ fetch: s.fake.fetch, now: () => t, thumb: () => { throw new Error('boom'); } });
+    assertEqual(r.skipped, 'failed', 'the run threw');
+    assertEqual((await repo.getParentPublish()).done, true, 'it still counts');
+    t = t0 + 60_000;
+    assertEqual((await publishParents({ fetch: s.fake.fetch, now: () => t })).skipped, 'soon', 'the next run waits');
+  } finally { await cleanup(); }
+});
+
+/** Timers the test fires by hand: [{fn, ms}]. */
+function handTimers() {
+  const list = [];
+  return {
+    list,
+    setTimeout: (fn, ms) => { const e = { fn, ms }; list.push(e); return e; },
+    clearTimeout: (e) => { const i = list.indexOf(e); if (i >= 0) list.splice(i, 1); },
+  };
+}
+
+test('parent publish: a scan after the last publish reaches the parents (manual sync at once; else when the spacing ends, or when the app is hidden)', async () => {
+  try {
+    const s = await setup();
+    const t0 = noonToday();
+    const { a, b, c, day } = await threeStudents(t0);
+    let t = t0;
+    const timers = handTimers();
+    sync.startSync({ fetch: s.fake.fetch, now: () => t, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, triggers: false, publish: true });
+    // The morning: an automatic run publishes everyone.
+    assert((await sync.syncNow({ reason: 'write' })).ok);
+    await publishIdle();
+    assertEqual(puts(s.fake).length, 1, 'first publish');
+    const pidC = (await cardParentIds(c.id, c.name)).pid;
+    const dayOf = async (pid, pkey, d) => (await decryptSnapshot(pkey, s.fake.parent(pid).data)).months.flatMap((m) => m.days).find((x) => x.d === d)?.s;
+
+    // A late scan, then «مزامنة الآن» 5 minutes later: published at once.
+    await repo.markPresent(c.id, day, 'manual');
+    t = t0 + 5 * 60_000;
+    assert((await sync.syncNow({ reason: 'manual' })).ok);
+    await publishIdle();
+    assertEqual(puts(s.fake).length, 2, 'the manual sync published');
+    assertEqual(await dayOf(pidC, (await cardParentIds(c.id, c.name)).pkey, day), 'p', 'the parent sees the late scan');
+
+    // A later scan with only an automatic run: skipped now, a timer for when the spacing ends.
+    await repo.markPresent(b.id, addDays(day, 1), 'manual');
+    t = t0 + 10 * 60_000;
+    assert((await sync.syncNow({ reason: 'write' })).ok);
+    await publishIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    assertEqual(puts(s.fake).length, 2, 'automatic run within 30 minutes: not yet');
+    const timer = timers.list.find((e) => e.ms > 60_000);
+    assert(timer, 'a publish is scheduled');
+    assertEqual(timer.ms, PUBLISH_EVERY - 5 * 60_000 + 1000, 'when the spacing ends');
+    t = t0 + 5 * 60_000 + PUBLISH_EVERY + 1000;
+    timers.list.splice(timers.list.indexOf(timer), 1);
+    timer.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    await publishIdle();
+    assertEqual(puts(s.fake).length, 3, 'published when the spacing ended');
+
+    // Again skipped, and the app goes to the background: published at once, the timer dropped.
+    await repo.markPresent(a.id, addDays(day, 1), 'manual');
+    t += 60_000;
+    assert((await sync.syncNow({ reason: 'periodic' })).ok);
+    await publishIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    assertEqual(puts(s.fake).length, 3, 'skipped again');
+    let vis = 'visible';
+    sync.startSync({ fetch: s.fake.fetch, now: () => t, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, visibility: () => vis, online: () => true, publish: true });
+    await sync.syncIdle();
+    await publishIdle();
+    await new Promise((r) => setTimeout(r, 0));
+    assert(timers.list.some((e) => e.ms > 5 * 60_000 && e.ms <= PUBLISH_EVERY + 1000), 'a publish is due (not the 5-minute periodic timer)');
+    vis = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 0));
+    await publishIdle();
+    assertEqual(puts(s.fake).length, 4, 'published when the app was hidden');
+    assert(!timers.list.some((e) => e.ms > 5 * 60_000 && e.ms <= PUBLISH_EVERY + 1000), 'the timer is gone');
+  } finally { sync.stopSync(); await cleanup(); }
+});
+
 test('parent publish: a published child opens in the portal from the card text alone; a rename publishes under a new pid', async () => {
   try {
     const s = await setup();

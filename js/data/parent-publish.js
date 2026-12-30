@@ -11,8 +11,9 @@
 // the time; this device's clock is never sent. The group-wide work (session days, presence, the month's ranking) is
 // done once per run (makeSnapshotContext).
 //
-// Bookkeeping (repo meta `parent-publish`, device-local, cleared when the group is left): {group, at, hashes, refused}. `at` is
-// claimed before the work, so a failing run also waits 30 minutes. Hashes are stored per uploaded chunk of ≤ 100: on a
+// Bookkeeping (repo meta `parent-publish`, device-local, cleared when the group is left): {group, at, done, hashes, refused}.
+// `at` is claimed before the work, so a failing run also waits 30 minutes (unless forced); `done` is false until the run
+// ends, so a run cut short (the app closed right after «مزامنة الآن») does not hold back the next one. Hashes are stored per uploaded chunk of ≤ 100: on a
 // failure (offline, rate limited, 507 group_full, 409 no_data, …) the rest keep their old hashes and go out next time,
 // quietly. A chunk the server always rejects (422: an app/server mismatch) is therefore retried only every 30 minutes,
 // by design: a cheap bounded retry, never a loop. A pid the server refuses (another group's) counts as done: retrying
@@ -23,6 +24,8 @@
 // The child's photo (since 1.10) goes in as a small thumbnail (photoThumb: 96 px, WebP or JPEG). The hash stands for
 // the photo by its version (photoAt and size), not by the thumbnail's bytes, so only the changed students' photos are
 // ever drawn, and every supervisor's device gets the same tag for the same photo.
+// A run skipped by the 30-minute spacing is not lost: sync.js runs it again when the spacing ends (while the app is
+// open), and at once when the app goes to the background; a manual sync («مزامنة الآن») publishes at once (force).
 // It never throws to its caller (sync.js fires it and forgets), and never logs (keys and names stay private).
 
 import * as repo from './repo.js';
@@ -52,16 +55,21 @@ const thumbCache = new Map();
  * @property {(fn: () => void, ms: number) => any} [setTimeout]
  * @property {(id: any) => void} [clearTimeout]
  * @property {(blob: Blob) => Promise<string>} [thumb] the photo thumbnail maker (tests)
+ * @property {boolean} [force] publish now, without waiting out PUBLISH_EVERY (a manual sync, the app going to the
+ *   background with a publish still due: what was scanned since the last run reaches the parents at once)
  */
 
 /**
  * Publish the changed parent snapshots. A call while one is running shares it.
  * @param {PublishOpts} [opts]
- * @returns {Promise<{uploaded: number, changed: number, skipped?: 'off'|'role'|'soon'|'failed'}>}  'role': a scanner;
- *   `changed`: snapshots that differed from the last upload; `uploaded`: those the server answered for (stored, or
- *   equal to the stored content)
+ * @returns {Promise<{uploaded: number, changed: number, skipped?: 'off'|'role'|'soon'|'failed', wait?: number}>}
+ *   'role': a scanner; `changed`: snapshots that differed from the last upload; `uploaded`: those the server answered
+ *   for (stored, or equal to the stored content); with 'soon', `wait`: the ms until a run is allowed again
  */
 export function publishParents(opts = {}) {
+  // A forced call during a run waits for it, then runs itself: the running one may have read the data before the
+  // latest scans.
+  if (running && opts.force) return running.then(() => publishParents(opts));
   if (!running) running = publish(opts).catch(() => ({ uploaded: 0, changed: 0, skipped: /** @type {const} */ ('failed') }))
     .finally(() => { running = null; });
   return running;
@@ -96,77 +104,84 @@ async function publish(o) {
   const t = now();
   const prev = await repo.getParentPublish();
   const same = prev && prev.group === state.group;
-  if (same && prev.format === SNAPSHOT_FORMAT && Number.isFinite(prev.at) && t >= prev.at && t - prev.at < PUBLISH_EVERY) {
-    return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('soon') };
+  if (!o.force && same && prev.done !== false && prev.format === SNAPSHOT_FORMAT && Number.isFinite(prev.at) && t >= prev.at && t - prev.at < PUBLISH_EVERY) {
+    return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('soon'), wait: PUBLISH_EVERY - (t - prev.at) };
   }
   /** @type {Record<string, string>} */
   const old = same && prev.hashes && typeof prev.hashes === 'object' ? prev.hashes : {};
   const refused = new Set(same && Array.isArray(prev.refused) ? prev.refused : []);
-  const book = { group: state.group, at: t, format: SNAPSHOT_FORMAT, hashes: { ...old }, refused: [...refused] };
+  const book = { group: state.group, at: t, done: false, format: SNAPSHOT_FORMAT, hashes: { ...old }, refused: [...refused] };
   if (!(await repo.setParentPublish(book))) return { uploaded: 0, changed: 0, skipped: /** @type {const} */ ('off') };
 
-  const [students, records, settings] = await Promise.all([repo.listStudents(), repo.listAttendance(), repo.getSettings()]);
-  const logo = await logoDataUrl(settings.mosqueLogo);
-  const snapSettings = { ...settings, mosqueLogo: logo };
-  const today = todayYmd(new Date(t));
-  const ctx = makeSnapshotContext({ students, records, settings: snapSettings, today });
-  const live = {};
-  const changed = [];
-  for (let i = 0; i < students.length; i++) {
-    if (i && i % YIELD_EVERY === 0) await new Promise((r) => setTimeout(r, 0));
-    const student = students[i];
-    const snap = buildSnapshot({ student, now: t }, ctx);
-    const [hash, ids] = await Promise.all([snapshotHash(student.photo instanceof Blob ? { ...snap, photo: photoVersion(student) } : snap), cardParentIds(student.id, student.name)]);
-    live[ids.pid] = old[ids.pid];
-    if (old[ids.pid] !== hash) changed.push({ pid: ids.pid, pkey: ids.pkeyBytes, hash, snap, student });
-  }
-  // Only the changed students' photos are drawn; one that cannot be read leaves the initials.
-  // The real maker's results are kept in memory for the next runs (a new day changes every snapshot, not the photos).
-  const thumb = o.thumb || photoThumb;
-  const cache = o.thumb ? new Map() : thumbCache;
-  for (let i = 0; i < changed.length; i++) {
-    const c = changed[i];
-    if (!(c.student.photo instanceof Blob)) continue;
-    const key = `${c.student.id}|${photoVersion(c.student)}`;
-    let photo = cache.get(key);
-    if (photo === undefined) {
-      if (i && i % YIELD_EVERY === 0) await new Promise((r) => setTimeout(r, 0));
-      photo = await thumb(c.student.photo).catch(() => '');
-    }
-    cache.set(key, photo);
-    if (isSnapshotPhoto(photo)) c.snap = buildSnapshot({ student: c.student, now: t, photo }, ctx);
-  }
-  const keep = new Set(students.map((x) => `${x.id}|${photoVersion(x)}`));
-  for (const k of [...cache.keys()]) if (!keep.has(k)) cache.delete(k);
-  // Forget the students gone since (their pids would never be asked again).
-  book.hashes = Object.fromEntries(Object.entries(live).filter(([, h]) => h !== undefined));
-  for (const pid of refused) if (!Object.hasOwn(live, pid)) refused.delete(pid);
-  book.refused = [...refused];
-
-  const call = { server: state.server, token: state.token, fetch: o.fetch, setTimeout: o.setTimeout, clearTimeout: o.clearTimeout };
-  let uploaded = 0;
+  // Whatever happens below counts for the spacing (a run that throws waits too); only a run the closing page cut
+  // short leaves `done` false.
+  let left = false;
   try {
-    for (let i = 0; i < changed.length; i += api.MAX_PARENT_ITEMS) {
-      const part = changed.slice(i, i + api.MAX_PARENT_ITEMS);
-      const items = await Promise.all(part.map(async (c) => ({
-        pid: c.pid, data: await encryptSnapshot(c.pkey, c.snap), tag: await snapshotTag(c.pkey, c.hash),
-      })));
-      // A refused pid is another group's, an unwritten one already holds this content: done all the same.
-      const answer = await api.putParent(call, items);
-      const no = new Set(Array.isArray(answer?.refused) ? answer.refused : []);
-      for (const c of part) {
-        book.hashes[c.pid] = c.hash;
-        if (no.has(c.pid)) refused.add(c.pid); else refused.delete(c.pid);
-      }
-      book.refused = [...refused];
-      uploaded += part.length;
-      if (!(await repo.setParentPublish(book))) break; // the group was left meanwhile
+    const [students, records, settings] = await Promise.all([repo.listStudents(), repo.listAttendance(), repo.getSettings()]);
+    const logo = await logoDataUrl(settings.mosqueLogo);
+    const snapSettings = { ...settings, mosqueLogo: logo };
+    const today = todayYmd(new Date(t));
+    const ctx = makeSnapshotContext({ students, records, settings: snapSettings, today });
+    const live = {};
+    const changed = [];
+    for (let i = 0; i < students.length; i++) {
+      if (i && i % YIELD_EVERY === 0) await new Promise((r) => setTimeout(r, 0));
+      const student = students[i];
+      const snap = buildSnapshot({ student, now: t }, ctx);
+      const [hash, ids] = await Promise.all([snapshotHash(student.photo instanceof Blob ? { ...snap, photo: photoVersion(student) } : snap), cardParentIds(student.id, student.name)]);
+      live[ids.pid] = old[ids.pid];
+      if (old[ids.pid] !== hash) changed.push({ pid: ids.pid, pkey: ids.pkeyBytes, hash, snap, student });
     }
-  } catch (_) {
-    // Offline, rate limited, group_full, a 422, …: what was not sent keeps its old hash and goes out on a later run.
+    // Only the changed students' photos are drawn; one that cannot be read leaves the initials.
+    // The real maker's results are kept in memory for the next runs (a new day changes every snapshot, not the photos).
+    const thumb = o.thumb || photoThumb;
+    const cache = o.thumb ? new Map() : thumbCache;
+    for (let i = 0; i < changed.length; i++) {
+      const c = changed[i];
+      if (!(c.student.photo instanceof Blob)) continue;
+      const key = `${c.student.id}|${photoVersion(c.student)}`;
+      let photo = cache.get(key);
+      if (photo === undefined) {
+        if (i && i % YIELD_EVERY === 0) await new Promise((r) => setTimeout(r, 0));
+        photo = await thumb(c.student.photo).catch(() => '');
+      }
+      cache.set(key, photo);
+      if (isSnapshotPhoto(photo)) c.snap = buildSnapshot({ student: c.student, now: t, photo }, ctx);
+    }
+    const keep = new Set(students.map((x) => `${x.id}|${photoVersion(x)}`));
+    for (const k of [...cache.keys()]) if (!keep.has(k)) cache.delete(k);
+    // Forget the students gone since (their pids would never be asked again).
+    book.hashes = Object.fromEntries(Object.entries(live).filter(([, h]) => h !== undefined));
+    for (const pid of refused) if (!Object.hasOwn(live, pid)) refused.delete(pid);
+    book.refused = [...refused];
+
+    const call = { server: state.server, token: state.token, fetch: o.fetch, setTimeout: o.setTimeout, clearTimeout: o.clearTimeout };
+    let uploaded = 0;
+    try {
+      for (let i = 0; i < changed.length; i += api.MAX_PARENT_ITEMS) {
+        const part = changed.slice(i, i + api.MAX_PARENT_ITEMS);
+        const items = await Promise.all(part.map(async (c) => ({
+          pid: c.pid, data: await encryptSnapshot(c.pkey, c.snap), tag: await snapshotTag(c.pkey, c.hash),
+        })));
+        // A refused pid is another group's, an unwritten one already holds this content: done all the same.
+        const answer = await api.putParent(call, items);
+        const no = new Set(Array.isArray(answer?.refused) ? answer.refused : []);
+        for (const c of part) {
+          book.hashes[c.pid] = c.hash;
+          if (no.has(c.pid)) refused.add(c.pid); else refused.delete(c.pid);
+        }
+        book.refused = [...refused];
+        uploaded += part.length;
+        if (!(await repo.setParentPublish(book))) { left = true; break; } // the group was left meanwhile
+      }
+    } catch (_) {
+      // Offline, rate limited, group_full, a 422, …: what was not sent keeps its old hash and goes out on a later run.
+    }
+    return { uploaded, changed: changed.length };
+  } finally {
+    book.done = true; // the pruned hashes, and the run counts for the 30-minute spacing
+    if (!left) await repo.setParentPublish(book).catch(() => {});
   }
-  if (uploaded === 0) await repo.setParentPublish(book).catch(() => {}); // the pruned hashes
-  return { uploaded, changed: changed.length };
 }
 
 /** The version of a student's photo, for the hash: '' without one. @param {any} s */

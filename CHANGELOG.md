@@ -9,6 +9,14 @@ All notable changes to «رجال الفجر» are documented here. The format f
 
 <!-- Add entries under Added / Changed / Fixed / Removed / Security; move them to a new version section on release. -->
 
+## [1.11.2] — 2026-12-30
+
+### Fixed
+- **Parent pages missed late scans:** the publisher ran at most once every 30 minutes even after «مزامنة الآن», so a
+  child scanned after the morning's first publish showed absent in «بوابة الأهل» while the app showed him present. A
+  manual sync now publishes at once; a publish the 30-minute spacing skipped runs when the spacing ends, or as soon as
+  the app goes to the background; a run cut short by closing the app no longer holds back the next one.
+
 ## [1.11.1] — 2026-12-13
 
 ### Changed
